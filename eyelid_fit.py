@@ -85,8 +85,11 @@ def upper_lid_shading(values, indices, bone_names):
             local = bones - {"Head_J", "Head_J__offset"}
             for side in ("L_", "R_"):
                 pattern = side + r"(?:eyerush_(?:root|mid|tips)|eyelid_up\d+|eyeblow\d+)"
+                # Mirrored lids can share a few influences with the opposite lash root.
+                opposite = "R_" if side == "L_" else "L_"
                 if {side+"eyerush_mid", side+"eyerush_root"} <= local and all(
-                        re.fullmatch(pattern, name) for name in local):
+                        re.fullmatch(pattern, name) or re.fullmatch(opposite + r"(?:eyerush_root|eyelid_up\d+)", name)
+                        for name in local):
                     islands.append(vertices)
                     break
     if not support or not islands:

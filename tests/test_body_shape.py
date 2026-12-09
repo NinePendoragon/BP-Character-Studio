@@ -70,3 +70,31 @@ class OrbitalSkinningTests(unittest.TestCase):
             self.assertEqual(weights.sum(axis=1).tolist(), [255, 255])
             with self.assertRaisesRegex(ValueError, "顶点顺序"):
                 source_weights(model, b"", cooked(positions[::-1]))
+
+
+class SharedFacialBindTests(unittest.TestCase):
+    def test_reference_pivot_preserves_independent_child_world_bind(self):
+        from unittest.mock import patch
+        import numpy as np
+        from face_surface import set_joint_frames
+
+        def translated(x):
+            frame = np.eye(4)
+            frame[0, 3] = x
+            return frame
+
+        def local(node):
+            return np.asarray(node["matrix"]).reshape(4, 4).T
+
+        nodes = [{"name": "Head_J", "children": [1]},
+                 {"name": "mouth_root", "children": [2]}, {"name": "lip"}]
+        doc = {"skins": [{"joints": [0, 1, 2]}], "nodes": nodes}
+        bones = {("Head_J", None): 0, ("mouth_root", 0): 1, ("lip", 1): 2}
+        worlds = [translated(2), translated(2.099), translated(2.13)]
+        reference = (["Head_J", "mouth_root", "lip"],
+                     [translated(0), translated(.1), translated(.15)])
+        with patch("face_surface.load", return_value=(doc, b"")), patch("face_surface.frames", return_value=reference):
+            set_joint_frames(doc, bones, worlds, {1: ("mouth_root", 0)}, "face", worlds[0])
+        np.testing.assert_allclose(local(nodes[0]) @ local(nodes[1]), translated(2.1))
+        np.testing.assert_allclose(worlds[1], translated(2.1))
+        np.testing.assert_allclose(worlds[1] @ local(nodes[2]), translated(2.13))

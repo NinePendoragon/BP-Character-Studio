@@ -109,7 +109,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     weight = 0.0
     if gradient:
         gradient_image = bpy.data.images.load(str(gradient), check_existing=True)
-        if hair_mesh and gradient.stem.lower() == "c000_gra_000_mask":
+        if hair_mesh:
             from hair_gradient import height_ramp
             import re
             material = re.sub(r"\.\d{3}$", "", name)
@@ -118,7 +118,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             data = np.empty(gw * gh * 4, np.float32)
             gradient_image.pixels.foreach_get(data)
             # Sample the authored curve with the same texel mapping as the UV bake.
-            curve = data.reshape(gh, gw, 4)[(np.arange(height)*gh//height)[::-1], 0, 0]
+            atlas = data.reshape(gh, gw, 4)[::-1, :, 0]
+            curve = atlas[:, 0] if gradient.stem.lower() == "c000_gra_000_mask" else atlas
             weight = height_ramp(hair_mesh,material,width,height,height_setting,
                                  range_setting,curve,hair_offset)
         else:

@@ -14,7 +14,8 @@ def height_ramp(mesh_name, material, width, height, center, spread, curve, offse
             uv = array(doc, binary, attrs["TEXCOORD_0"]).astype(float)
             uv[:, 1] = 1 - uv[:, 1]
             uv *= (width, height)
-            elevation = array(doc, binary, attrs["POSITION"])[:, 1] * 100
+            position = array(doc, binary, attrs["POSITION"])
+            elevation = position[:, 1] * 100
             for tri in array(doc, binary, prim["indices"]).reshape(-1, 3):
                 a, b, c = uv[tri]
                 low = np.maximum(0, np.ceil(np.min(uv[tri], axis=0)-0.5).astype(int))
@@ -36,5 +37,20 @@ def height_ramp(mesh_name, material, width, height, center, spread, curve, offse
                 z = ha + u*(hb-ha) + v*(hc-ha)
                 t = np.clip(0.5 + (center+offset-z)/max(spread,0.01), 0, 1)
                 patch = ramp[y:Y,x:X]
-                patch[inside] = np.interp(t[inside], np.linspace(0,1,len(curve)),curve)
+                if curve.ndim == 1:
+                    patch[inside] = np.interp(t[inside], np.linspace(0,1,len(curve)),curve)
+                else:
+                    # Pattern masks wrap around the head. Sample the angle after
+                    # interpolating position to avoid a discontinuity inside triangles.
+                    pa, pb, pc = position[tri][:, [0, 2]]
+                    plane = pa + u[inside, None]*(pb-pa) + v[inside, None]*(pc-pa)
+                    angle = .5 - np.arctan2(plane[:, 0], plane[:, 1]) / (2*np.pi)
+                    h, w = curve.shape
+                    sx = angle*w - .5
+                    sy = np.clip(t[inside]*h - .5, 0, h-1)
+                    ix, iy = np.floor(sx).astype(int), np.floor(sy).astype(int)
+                    fx, fy = sx-ix, sy-iy
+                    j = np.minimum(iy+1, h-1)
+                    patch[inside] = ((1-fy)*((1-fx)*curve[iy, ix%w]+fx*curve[iy, (ix+1)%w])
+                                     + fy*((1-fx)*curve[j, ix%w]+fx*curve[j, (ix+1)%w]))
     return ramp

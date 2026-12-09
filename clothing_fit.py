@@ -145,20 +145,55 @@ def covered_underwear(scene, replacement):
     return hidden
 
 
-def mask_covered_cloth(body):
+def covered_stockings(scene):
+    from skin_coverage import boot_enclosed_faces, covered_faces
+    shoes, stockings = [], []
+    for obj in scene.objects:
+        slot = obj.get("bp_slot")
+        if obj.type != "MESH" or slot not in ("upper", "lower", "shoes"):
+            continue
+        mesh = obj.data
+        selected = []
+        for face in mesh.polygons:
+            mat = mesh.materials[face.material_index] if face.material_index < len(mesh.materials) else None
+            if not mat or len(face.vertices) != 3:
+                continue
+            name = mat.name.lower()
+            if "outline" in name:
+                continue
+            if slot == "shoes" and "_sho_" in name:
+                shoes.append([tuple(obj.matrix_world @ mesh.vertices[i].co) for i in face.vertices])
+            elif "_socks" in name:
+                selected.append(face)
+        if selected:
+            stockings.append((obj, selected))
+    count = 0
+    for obj, faces in stockings:
+        triangles = [[tuple(obj.matrix_world @ obj.data.vertices[i].co) for i in face.vertices] for face in faces]
+        hidden = covered_faces(triangles, shoes, tolerance=.012)
+        hidden |= boot_enclosed_faces(triangles, shoes)
+        if hidden.any():
+            attr = obj.data.attributes.new("bp_covered_sock", "BOOLEAN", "FACE")
+            for i in np.flatnonzero(hidden):
+                attr.data[faces[i].index].value = True
+            count += int(hidden.sum())
+    return count
+
+
+def mask_covered_cloth(body, attribute="bp_covered_inner_cloth", label="下装遮挡内衣"):
     import bpy
-    group = bpy.data.node_groups.new("BP 下装遮挡", "GeometryNodeTree")
+    group = bpy.data.node_groups.new("BP " + label, "GeometryNodeTree")
     group.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     source = group.nodes.new("NodeGroupInput")
     output = group.nodes.new("NodeGroupOutput")
     attr = group.nodes.new("GeometryNodeInputNamedAttribute")
     attr.data_type = "BOOLEAN"
-    attr.inputs["Name"].default_value = "bp_covered_inner_cloth"
+    attr.inputs["Name"].default_value = attribute
     cut = group.nodes.new("GeometryNodeDeleteGeometry")
     cut.domain = "FACE"
     group.links.new(source.outputs["Geometry"], cut.inputs["Geometry"])
     group.links.new(attr.outputs["Attribute"], cut.inputs["Selection"])
     group.links.new(cut.outputs["Geometry"], output.inputs["Geometry"])
-    modifier = body.modifiers.new("下装遮挡内衣", "NODES")
+    modifier = body.modifiers.new(label, "NODES")
     modifier.node_group = group

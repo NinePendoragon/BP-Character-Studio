@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
-from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn
+from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, unique_asset, umodel, warn
 
 
 def resolve(a):
@@ -165,6 +165,13 @@ def run(save):
         raise CharacterResourceError(f"{save.stem}：{exc}") from exc
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import underwear_coverage
+    from clothing_fit import claims_underwear
+    upper_package = costume_packages.get("upper")
+    if upper_package and "lower" in parts:
+        upper_asset = unique_asset(cache / "part-presets", upper_package + ".uasset", companion=".uexp")
+        if upper_asset and claims_underwear(upper_asset, "Lower"):
+            print(f"{upper_package} occupies Lower: skipping {parts.pop('lower')}", flush=True)
+            costume_packages.pop("lower", None)
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
     inner_mesh = None
     if omit_inner_mesh:
@@ -307,7 +314,7 @@ def run(save):
     restore_materials(export_texture)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
-    from clothing_fit import covered_underwear, mask_covered_cloth
+    from clothing_fit import covered_stockings, covered_underwear, mask_covered_cloth
     from assemble import join_character
     from part_presets import load_part_presets
     from hair_shader import bind_height
@@ -323,6 +330,7 @@ def run(save):
     from makeup import apply as apply_makeup
     apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
+    covered_socks = covered_stockings(bpy.context.scene)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
     smooth_body_seams(bpy.context.scene)
@@ -330,6 +338,9 @@ def run(save):
     mark_surfaces(bpy.context.scene)
     body = join_character()
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
+    if covered_socks:
+        mask_covered_cloth(body, "bp_covered_sock", "鞋筒遮挡袜子")
+        print(f"Shoe-covered stocking faces: {covered_socks}", flush=True)
     if covered_cloth:
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
         mask_covered_cloth(body)

@@ -35,6 +35,39 @@ def frames(doc, binary):
     return names, np.linalg.inv(inverse)
 
 
+def set_joint_frames(doc, bones, transforms, conflicts, face, head):
+    """Resolve shared pivots before deriving both local rest and inverse bind matrices."""
+    joints = doc["skins"][0]["joints"]
+    nodes = doc["nodes"]
+    if conflicts:
+        from paths import warn
+        reference = {}
+        if face:
+            source, data = load(face)
+            names, rest = frames(source, data)
+            align = head @ np.linalg.inv(rest[names.index("Head_J")])
+            by_node = dict(zip(source["skins"][0]["joints"], names))
+            parents = {child: by_node.get(i) for i, node in enumerate(source["nodes"])
+                       for child in node.get("children", [])}
+            reference = {(name, parents.get(i)): align @ frame
+                         for (i, name), frame in zip(by_node.items(), rest)}
+        for idx in sorted(conflicts):
+            name, parent = conflicts[idx]
+            parent_name = nodes[joints[parent]]["name"] if parent is not None else None
+            frame = reference.get((name, parent_name))
+            if frame is None:
+                warn(f"{name}：共享骨骼在脸部参考骨架中没有匹配的父子关系，沿用首个部件的绑定姿势")
+            else:
+                transforms[idx] = frame
+                print(f"Shared facial bind: {name} from {face}", flush=True)
+    # Children can have unique pivots even when their parent is shared. Derive
+    # every local from its final parent without moving vertices in head space.
+    for (_, parent), idx in bones.items():
+        world = transforms[idx]
+        local = world if parent is None else np.linalg.solve(transforms[parent], world)
+        nodes[joints[idx]]["matrix"] = local.T.flatten().tolist()
+
+
 def lash_index_groups(indices):
     """Give the reverse winding its own glTF primitive so Blender retains both faces."""
     faces = indices.reshape(-1, 3)
@@ -82,6 +115,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     lid_masks = {}
     bones = {}
     transforms = []
+    conflicts = {}
     for slot in ("line", "eye", "nose", "mouth", "brow"):
         src, data = load(parts[slot])
         extra = {}
@@ -111,13 +145,12 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 idx = len(transforms)
                 bones[key] = idx
                 transforms.append(world)
-                local = world if parent is None else np.linalg.solve(transforms[parent], world)
                 node = len(doc["nodes"])
-                doc["nodes"].append({"name": name, "matrix": local.T.flatten().tolist(), "children": []})
+                doc["nodes"].append({"name": name, "children": []})
                 doc["skins"][0]["joints"].append(node)
                 doc["nodes"][1 if parent is None else doc["skins"][0]["joints"][parent]]["children"].append(node)
             elif not np.allclose(transforms[idx], world, atol=0.0001):
-                raise ValueError("Incompatible facial bind frame: " + name)
+                conflicts[idx] = key
             remap.append(idx)
         for section, prim in enumerate(src["meshes"][0]["primitives"]):
             material = src["materials"][prim["material"]]["name"]
@@ -229,6 +262,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
             "attributes": attrs, "indices": append(indices, "SCALAR", 5125), "material": mat_index,
         })
         print(f"Facial skin {material}: {shared} shared boundary vertices", flush=True)
+    set_joint_frames(doc, bones, transforms, conflicts, parts.get("face"), head)
     ibm = np.linalg.inv(np.asarray(transforms)).transpose(0,2,1).astype("<f4").reshape(-1,16)
     doc["skins"][0]["inverseBindMatrices"] = append(ibm,"MAT4",5126)
     if adjustments is not None or neutral:

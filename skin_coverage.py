@@ -151,3 +151,37 @@ def limit_displacement(points, targets, faces):
         scale[np.unique(faces[bad])] *= 0.5
     # For very small triangles restoring the authored surface is safer.
     return source.copy()
+
+
+def boot_enclosed_faces(inner, outer, allowance=.012):
+    """Test horizontal rays around the stocking, including slight protrusions."""
+    inner = np.asarray(inner, dtype=float).reshape(-1, 3, 3)
+    outer = np.asarray(outer, dtype=float).reshape(-1, 3, 3)
+    if not len(inner) or not len(outer):
+        return np.zeros(len(inner), dtype=bool)
+    # A cuff encloses the leg from all sides. A shoe tongue or a knee
+    # guard in front of an exposed stocking does not satisfy this test.
+    samples = np.concatenate((inner, inner.mean(axis=1, keepdims=True)), axis=1)
+    points, inverse = np.unique(samples.reshape(-1, 3), axis=0, return_inverse=True)
+    enclosed = np.ones(len(points), dtype=bool)
+    for angle in np.arange(8) * np.pi / 4:
+        ray = np.array([np.cos(angle), np.sin(angle), 0])
+        lateral = np.array([-ray[1], ray[0], 0])
+        u, z, depth = outer @ lateral, outer[:, :, 2], outer @ ray
+        du, dz = u[:, 1:] - u[:, :1], z[:, 1:] - z[:, :1]
+        det = du[:, 0]*dz[:, 1] - du[:, 1]*dz[:, 0]
+        valid = abs(det) > 1e-12
+        lo, hi = u.min(axis=1), u.max(axis=1)
+        bottom, top = z.min(axis=1), z.max(axis=1)
+        for i in np.flatnonzero(enclosed):
+            p = points[i]
+            x = p @ lateral
+            hit = valid & (lo <= x) & (x <= hi) & (bottom <= p[2]) & (p[2] <= top)
+            dx, dy = x-u[hit, 0], p[2]-z[hit, 0]
+            a = (dx*dz[hit, 1]-dy*du[hit, 1])/det[hit]
+            b = (dy*du[hit, 0]-dx*dz[hit, 0])/det[hit]
+            d = depth[hit]
+            gap = d[:, 0] + a*(d[:, 1]-d[:, 0]) + b*(d[:, 2]-d[:, 0]) - p@ray
+            enclosed[i] = np.any((a >= -1e-6) & (b >= -1e-6) & (a+b <= 1.000001)
+                                 & (gap >= -allowance) & (gap <= .16))
+    return enclosed[inverse.reshape(len(inner), 4)].all(axis=1)
