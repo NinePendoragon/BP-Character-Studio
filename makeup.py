@@ -1,0 +1,181 @@
+"""Build character-specific makeup layers using the cooked EyeColorTable rows."""
+import colorsys
+import re
+import struct
+from part_presets import fname, names_from_header
+
+
+def color_rows(asset):
+    names = names_from_header(asset.read_bytes())
+    data = asset.with_suffix(".uexp").read_bytes()
+    start = data.index(fname(names,"EyeColorTable")+fname(names,"ArrayProperty"))
+    size, = struct.unpack_from("<i",data,start+16)
+    array = data[start+33:start+33+size]
+    count, = struct.unpack_from("<i",array)
+    base = (fname(names,"BaseColor")+fname(names,"StructProperty")+struct.pack("<ii",16,0)
+            +fname(names,"LinearColor")+bytes(17))
+    matches = list(re.finditer(re.escape(base),array))
+    if len(matches) != count:
+        raise ValueError("Incomplete EyeColorTable")
+    rows = []
+    for i, match in enumerate(matches):
+        row = array[match.end():matches[i+1].start() if i+1<count else len(array)]
+        limits = {}
+        for axis in ("Saturation","Value"):
+            for suffix in ("Min","Max","Puls","Minus"):
+                integral = suffix in ("Min","Max")
+                tag = (fname(names,axis+suffix)+fname(names,"IntProperty" if integral else "FloatProperty")
+                       +struct.pack("<ii",4,0)+bytes(1))
+                limits[axis+suffix], = struct.unpack_from("<i" if integral else "<f",row,row.index(tag)+len(tag))
+        rows.append((struct.unpack_from("<3f",row),limits))
+    return rows
+
+
+def row_color(part, rows, field="parts_color", *, limit_steps=True):
+    index = part.get(field+"_id")
+    if not isinstance(index,int) or not 0 <= index < len(rows):
+        return None
+    rgb, params = rows[index]
+    h,s,v = colorsys.rgb_to_hsv(*rgb)
+    def adjust(axis, base, setting):
+        step = max(params[axis+"Min"], min(params[axis+"Max"], setting)) if limit_steps else setting
+        return max(0,min(1,base + step * params[axis+("Puls" if step >= 0 else "Minus")]))
+    return colorsys.hsv_to_rgb(h,adjust("Saturation",s,part.get(field+"_s",0)),
+                               adjust("Value",v,part.get(field+"_v",0)))
+
+
+def layers(appearance, rows, table):
+    from makeup_mapping import Mapping
+    for slot, role in (("makeup_paint1","Paint1"), ("makeup_paint2","Paint2"), ("makeup_lip","Lip")):
+        part = appearance.get(slot,{})
+        part_name = part.get("parts_name", "").casefold()
+        if not part_name or part_name.endswith("_def"):
+            continue
+        rgb = row_color(part, rows)
+        if rgb is None:
+            continue
+        row = table.get(part_name)
+        if row is not None:
+            asset, mapping = row.mask, row.mapping
+        else:
+            m = re.fullmatch(r"([fm])_(lip|pnt)_(\d{2}|epd)_(\d{3})", part_name)
+            if not m:
+                continue
+            sex, kind, family, number = m.groups()
+            prefix = sex.upper() if kind == "lip" or family == "02" else "C"
+            asset = f"{prefix}000_fmk_{kind}_{family}_{number}_MSK"
+            mapping = Mapping()
+            print(f"Makeup row unavailable: {part_name}; using original face UV", flush=True)
+        if asset:
+            yield role, asset, rgb, bool(part.get("parts_mirror")), mapping
+
+
+def apply(appearance, cache, export, exe, pak):
+    import bpy
+    manager = next((cache/"part-presets").rglob("BP_CharaCreateColorManager.uasset"), None)
+    if not manager:
+        return
+    if not any(appearance.get(slot,{}).get("parts_name","").lower().startswith(("f_", "m_"))
+               for slot in ("makeup_lip","makeup_paint1","makeup_paint2")):
+        return
+    try:
+        rows = color_rows(manager)
+    except (ValueError, OSError, struct.error) as exc:
+        print(f"Makeup color table unavailable: {exc}", flush=True)
+        return
+    from makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
+    from materials import material_scalar
+    from part_presets import extract
+    table = {}
+    asset = extract(["DT_MakeupDB"], cache/"part-presets", exe, pak).get("DT_MakeupDB")
+    if asset:
+        try:
+            table = read_table(asset)
+        except (ValueError, OSError, struct.error) as exc:
+            print(f"Makeup projection table unavailable: {exc}", flush=True)
+    selected = []
+    for role, asset, rgb, mirror, mapping in layers(appearance, rows, table):
+        path = next(cache.rglob(asset+".tga"), None)
+        if path is None:
+            export(asset)
+            path = next(cache.rglob(asset+".tga"), None)
+        if path:
+            selected.append((role, path, rgb, mirror, mapping))
+            if mapping.projected and role != "Lip":
+                print(f"{role} {asset}: head projection, scale={mapping.scale:g}, "
+                      f"offset=({mapping.offset_x:g}, {mapping.offset_z:g})", flush=True)
+        else:
+            print("Makeup mask unavailable:", asset, flush=True)
+    if not selected:
+        return
+    scene = bpy.context.scene
+    body = next(o for o in scene.objects if o.type == "ARMATURE" and o.get("bp_slot") == "upper")
+    pivot = (body.matrix_world @ body.data.bones["Head_J"].matrix_local).translation
+    faces = [obj for obj in scene.objects if obj.type == "MESH" and
+             obj.get("bp_slot") in {"face_surface", "head_back", "face"} and obj.data.uv_layers]
+    if any(mapping.projected and role != "Lip" for role, _, _, _, mapping in selected):
+        bind_coordinates(faces, pivot)
+    mats = {m for obj in faces for m in obj.data.materials if m and m.name.startswith("M_CH_skin_")}
+    for mat in mats:
+        props = next(cache.rglob(re.sub(r"\.\d{3}$","",mat.name)+".props.txt"), None)
+        if not props:
+            continue
+        definitions = props.read_text(errors="replace")
+        tree = mat.node_tree
+        shader = next(n for n in tree.nodes if n.type=="BSDF_PRINCIPLED")
+        socket = shader.inputs["Base Color"]
+        for role, path, rgb, mirror, mapping in selected:
+            if f"Name={role}Mask " not in definitions or not socket.links:
+                continue
+            source = socket.links[0].from_socket
+            tex = tree.nodes.new("ShaderNodeTexImage")
+            tex.label = role+"Mask"
+            tex.image = bpy.data.images.load(str(path),check_existing=True)
+            tex.image.colorspace_settings.name = "Non-Color"
+            if mapping.projected and role != "Lip":
+                height = material_scalar(mat.name, "MakeUpProjHeight", 5)
+                radius = material_scalar(mat.name, "MakeUpProjRadius", 10)
+                vertical = material_scalar(mat.name, "PaintProjScaleV", 1)
+                if radius <= 0:
+                    raise ValueError("Invalid face projection radius")
+                coords = projection_node(tree, height, radius, vertical, mapping, mirror)
+                tex.extension = "CLIP"
+                mat["bp_"+role+"UV"] = "head projection"
+            else:
+                uv = tree.nodes.new("ShaderNodeUVMap")
+                uv.uv_map = "UVMap"
+                coords = uv.outputs["UV"]
+                if mirror:
+                    flip = tree.nodes.new("ShaderNodeVectorMath")
+                    flip.operation = "MULTIPLY_ADD"
+                    flip.inputs[1].default_value = (-1,1,1)
+                    flip.inputs[2].default_value = (1,0,0)
+                    tree.links.new(coords, flip.inputs[0])
+                    coords = flip.outputs[0]
+                mat["bp_"+role+"UV"] = uv.uv_map
+            tree.links.new(coords, tex.inputs["Vector"])
+            mix = tree.nodes.new("ShaderNodeMixRGB")
+            mix.label = role+"Color"
+            tree.links.new(source,mix.inputs[1])
+            weight = tex.outputs["Color"]
+            fade = material_scalar(mat.name, role+"Fade", 0) if role != "Lip" else 0
+            if fade:
+                for obj in faces:
+                    if mat in list(obj.data.materials):
+                        bind_fade(obj.data)
+                attr = tree.nodes.new("ShaderNodeAttribute")
+                attr.attribute_name = "bp_makeup_fade"
+                strength = tree.nodes.new("ShaderNodeMath")
+                strength.operation = "MULTIPLY_ADD"
+                tree.links.new(attr.outputs["Fac"], strength.inputs[0])
+                strength.inputs[1].default_value = fade
+                strength.inputs[2].default_value = 1-fade
+                product = tree.nodes.new("ShaderNodeMath")
+                product.operation = "MULTIPLY"
+                tree.links.new(weight, product.inputs[0])
+                tree.links.new(strength.outputs[0], product.inputs[1])
+                weight = product.outputs[0]
+            tree.links.new(weight,mix.inputs[0])
+            mix.inputs[2].default_value = (*rgb,1)
+            tree.links.new(mix.outputs[0],socket)
+            mat["bp_"+role+"Color"] = list(rgb)

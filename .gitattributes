@@ -1,0 +1,2 @@
+# Preserve distributed bytes across Windows and Linux checkouts.
+* -text

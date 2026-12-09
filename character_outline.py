@@ -1,0 +1,88 @@
+"""Toggle only outline faces supplied by the source character meshes."""
+import re
+
+from ear_outline import PREFIX, style
+
+NATIVE = "bp_native_outline"
+
+
+def ink_shader(mat, rgb):
+    # Inverted hulls must disappear on their camera-facing outside wall.
+    mat.diffuse_color = (*rgb, 1)
+    mat.use_backface_culling = True
+    mat.use_nodes = True
+    tree = mat.node_tree
+    tree.nodes.clear()
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    ink = tree.nodes.new("ShaderNodeEmission")
+    ink.inputs["Color"].default_value = (*rgb, 1)
+    transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
+    geometry = tree.nodes.new("ShaderNodeNewGeometry")
+    rays = tree.nodes.new("ShaderNodeLightPath")
+    hide = tree.nodes.new("ShaderNodeMath")
+    hide.operation = "MAXIMUM"
+    tree.links.new(geometry.outputs["Backfacing"], hide.inputs[0])
+    tree.links.new(rays.outputs["Is Shadow Ray"], hide.inputs[1])
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    tree.links.new(hide.outputs[0], mix.inputs[0])
+    tree.links.new(ink.outputs[0], mix.inputs[1])
+    tree.links.new(transparent.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], out.inputs["Surface"])
+
+
+def mark_surfaces(scene):
+    prepared = set()
+    for obj in scene.objects:
+        slot = obj.get("bp_slot")
+        if obj.type != "MESH" or not slot or slot.startswith("accessory"):
+            continue
+        mesh = obj.data
+        native = {i for i, mat in enumerate(mesh.materials) if mat and mat.name.startswith(PREFIX)}
+        for i in native:
+            mat = mesh.materials[i]
+            if mat not in prepared:
+                name = re.sub(r"\.\d{3}$", "", mat.name[len(PREFIX):])
+                definition, _, _ = style(name)
+                rgb = definition["pbrMetallicRoughness"]["baseColorFactor"][:3]
+                ink_shader(mat, rgb)
+                prepared.add(mat)
+
+        if native:
+            attr = mesh.attributes.get(NATIVE) or mesh.attributes.new(NATIVE, "BOOLEAN", "FACE")
+            attr.data.foreach_set("value", [p.material_index in native for p in mesh.polygons])
+
+
+def add_outline_switch(body, enabled):
+    import bpy
+
+    tree = bpy.data.node_groups.new("BP 角色描边", "GeometryNodeTree")
+    tree.is_modifier = True
+    interface = tree.interface
+    interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    option = interface.new_socket(name="启用描边", in_out="INPUT", socket_type="NodeSocketBool")
+    option.default_value = enabled
+    interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    nodes = tree.nodes
+    link = tree.links.new
+    source = nodes.new("NodeGroupInput")
+    output = nodes.new("NodeGroupOutput")
+
+    native = nodes.new("GeometryNodeInputNamedAttribute")
+    native.data_type = "BOOLEAN"
+    native.inputs["Name"].default_value = NATIVE
+
+    clean = nodes.new("GeometryNodeDeleteGeometry")
+    clean.domain = "FACE"
+    link(source.outputs["Geometry"], clean.inputs["Geometry"])
+    link(native.outputs["Attribute"], clean.inputs["Selection"])
+    switch = nodes.new("GeometryNodeSwitch")
+    switch.input_type = "GEOMETRY"
+    link(source.outputs[option.name], switch.inputs["Switch"])
+    link(clean.outputs["Geometry"], switch.inputs["False"])
+    link(source.outputs["Geometry"], switch.inputs["True"])
+    link(switch.outputs["Output"], output.inputs["Geometry"])
+    modifier = body.modifiers.new("角色描边", "NODES")
+    modifier.node_group = tree
+    modifier[option.identifier] = bool(enabled)
+    for item in body.modifiers:
+        item.show_expanded = item == modifier
