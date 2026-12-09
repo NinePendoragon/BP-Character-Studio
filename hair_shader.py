@@ -72,19 +72,29 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches):
 
 
 def strand_coverage(tree, image):
-    """M_CH_ToonHair writes saturate((DiffuseMap.r - .5) * 10) per fragment."""
-    image.colorspace_settings.name = "Non-Color"
+    """Filter texel coverage so the game's narrow DI ramp keeps soft subpixel edges."""
+    import bpy
+    import numpy as np
+
+    width, height = image.size
+    name = "BP strand coverage " + image.name
+    coverage = bpy.data.images.get(name)
+    if coverage is None:
+        image.colorspace_settings.name = "Non-Color"
+        pixels = np.empty((height, width, 4), dtype=np.float32)
+        image.pixels.foreach_get(pixels.ravel())
+        light = np.clip((pixels[..., 0] - 0.5) * 10, 0, 1)
+        pixels[..., :3] = light[..., None]
+        pixels[..., 3] = 1
+        coverage = bpy.data.images.new(name, width, height, alpha=False)
+        coverage.colorspace_settings.name = "Non-Color"
+        coverage.pixels.foreach_set(pixels.ravel())
+        coverage.update()
+        coverage.pack()
     tex = tree.nodes.new("ShaderNodeTexImage")
-    tex.label = "Game hair DI (primary UV)"
-    tex.image = image
+    tex.label = "Game DI strand coverage · native texels"
+    tex.image = coverage
+    tex.interpolation = "Linear"
     uv = tree.nodes.new("ShaderNodeTexCoord")
     tree.links.new(uv.outputs["UV"], tex.inputs["Vector"])
-    channels = tree.nodes.new("ShaderNodeSeparateColor")
-    tree.links.new(tex.outputs["Color"], channels.inputs[0])
-    ramp = tree.nodes.new("ShaderNodeMapRange")
-    ramp.label = "DI red · strand light coverage"
-    ramp.clamp = True
-    ramp.inputs["From Min"].default_value = 0.5
-    ramp.inputs["From Max"].default_value = 0.6
-    tree.links.new(channels.outputs["Red"], ramp.inputs["Value"])
-    return ramp.outputs["Result"]
+    return tex.outputs["Color"]

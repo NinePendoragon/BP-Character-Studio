@@ -18,3 +18,55 @@ class PectoralBindingTests(unittest.TestCase):
                 for factors in scales.values():
                     for actual, target in zip(factors, expected):
                         self.assertAlmostEqual(actual, target)
+
+
+class OrbitalPoseTests(unittest.TestCase):
+    def test_part_pose_branches_and_saved_eye_angle(self):
+        import numpy as np
+        from face_shape import apply_poses
+
+        def delta(x):
+            return dict(Translation=np.array([x, 0., 0.]), Scale3D=np.zeros(3),
+                        Rotation=np.array([0., 0., 0., 1.]))
+
+        neutral = {"eye": {"L_eyelid_up2": delta(1), "jaw_root": delta(100)},
+                   "brow": {"eyeblow_center": delta(3), "L_eyelid_up2": delta(200)}}
+        slider = {"DFM_E_tare": {"L_eyelid_up2": delta(2)}}
+        for angle, x in ((0, .01), (-.5, .02)):
+            with self.subTest(angle=angle):
+                nodes = [{"name": n, "matrix": np.eye(4).flatten().tolist()} for n in
+                         ("L_eye_root", "L_eyelid_up2", "eyeblow_center", "jaw_root")]
+                nodes[0]["children"] = [1]
+                changed = apply_poses(nodes, {"eye_angle": angle}, slider, neutral)
+                self.assertEqual(changed, {"L_eyelid_up2", "eyeblow_center"})
+                self.assertAlmostEqual(nodes[1]["matrix"][12], x)
+                self.assertAlmostEqual(nodes[2]["matrix"][12], .03)
+                self.assertEqual(nodes[3]["matrix"][12], 0)
+
+
+class OrbitalSkinningTests(unittest.TestCase):
+    def test_restores_extra_cooked_weights_only_on_matching_vertices(self):
+        import struct
+        from unittest.mock import patch
+        import numpy as np
+        from orbital_weights import source_weights
+
+        positions = np.array([[1, 2, 3], [4, 5, 6]], dtype="<f4")
+        exported = {
+            "POSITION": positions[:, [0, 2, 1]] * .01,
+            "JOINTS_0": np.array([[9, 3, 4, 5], [8, 0, 0, 0]], dtype="<u2"),
+            "WEIGHTS_0": np.array([[102, 71, 51, 31], [255, 0, 0, 0]], dtype="u1"),
+        }
+        model = {"meshes": [{"primitives": [{"attributes": {k: k for k in exported}}]}]}
+        skin = bytes([1, 2, 3, 4, 0, 0, 0, 0, 100, 70, 50, 30, 5, 0, 0, 0,
+                      0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0])
+        def cooked(points):
+            return (struct.pack("<4I", 12, 2, 12, 2) + points.tobytes()
+                    + struct.pack("<6I", 8, 16, 2, 0, 1, 32) + skin)
+        with patch("face_surface.array", side_effect=lambda doc, buf, key: exported[key]):
+            joints, weights = source_weights(model, b"", cooked(positions))[0]
+            self.assertEqual(list(joints[0, :5]), [9, 3, 4, 5, 8])
+            self.assertEqual(list(weights[0, :5]), [100, 70, 50, 30, 5])
+            self.assertEqual(weights.sum(axis=1).tolist(), [255, 255])
+            with self.assertRaisesRegex(ValueError, "顶点顺序"):
+                source_weights(model, b"", cooked(positions[::-1]))

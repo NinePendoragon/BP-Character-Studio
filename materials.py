@@ -13,12 +13,12 @@ def textures(name, fetch_missing=None):
     props = unique_asset(CACHE, name + ".props.txt")
     if props:
         for key, asset in PARAM.findall(props.read_text(errors="replace")):
-            if key in ROLES:
+            if key in ROLES or (key == "MatCap" and material_switch(name, "EnableMatCap")):
                 path = CACHE / (asset.split(".", 1)[0].lstrip("/") + ".tga")
                 if fetch_missing and not path.is_file():
                     fetch_missing(asset.split(".", 1)[0], path)
                 if path.is_file():
-                    refs.setdefault(ROLES[key], set()).add(path)
+                    refs.setdefault(ROLES.get(key, key), set()).add(path)
                 else:
                     warn(f"{name} 缺少 {key} 贴图：{path.relative_to(CACHE).as_posix()}")
     result = {role: paths.pop() for role, paths in refs.items() if len(paths) == 1}
@@ -58,6 +58,115 @@ def material_chain(material):
             path = CACHE / (package.lstrip("/") + ".props.txt")
         else:
             path = unique_asset(CACHE, parent[1].rsplit(".", 1)[-1] + ".props.txt")
+
+
+def material_switch(name, key):
+    for props in material_chain(name):
+        for block in re.findall(r"StaticSwitchParameters\[\d+\]\s*=\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", props):
+            if (re.search(r"Name=" + re.escape(key) + r"(?=\s|})", block)
+                    and re.search(r"bOverride\s*=\s*true", block)):
+                return bool(re.search(r"Value\s*=\s*true", block))
+    return False
+
+
+def has_upper_shader(name):
+    return any(re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(?:Armor|ArmorOuter|Outer)\.", props, re.M)
+               for props in material_chain(name))
+
+
+def upper_matcap(tree, shader, base, maps, material):
+    """Camera-space overlay from the AvatarArmor variant, masked by SP red."""
+    import bpy
+
+    def sample(role):
+        image = bpy.data.images.load(str(maps[role]), check_existing=True)
+        tex = next((n for n in tree.nodes if n.type == "TEX_IMAGE" and n.image == image), None)
+        if tex is None:
+            tex = tree.nodes.new("ShaderNodeTexImage")
+            tex.image = image
+        return tex
+
+    def gamma(color, power):
+        node = tree.nodes.new("ShaderNodeGamma")
+        node.inputs["Gamma"].default_value = power
+        tree.links.new(color, node.inputs["Color"])
+        return node.outputs[0]
+
+    normal = tree.nodes.new("ShaderNodeVectorTransform")
+    normal.vector_type = "NORMAL"
+    normal.convert_from = "WORLD"
+    normal.convert_to = "CAMERA"
+    geometry = tree.nodes.new("ShaderNodeNewGeometry")
+    tree.links.new(geometry.outputs["Normal"], normal.inputs[0])
+    uv = tree.nodes.new("ShaderNodeVectorMath")
+    uv.operation = "MULTIPLY_ADD"
+    uv.inputs[1].default_value = (0.5, 0.5, 0)
+    uv.inputs[2].default_value = (0.5, 0.5, 0)
+    tree.links.new(normal.outputs[0], uv.inputs[0])
+    cap = sample("MatCap")
+    cap.extension = "EXTEND"
+    tree.links.new(uv.outputs[0], cap.inputs["Vector"])
+    gain = tree.nodes.new("ShaderNodeVectorMath")
+    gain.operation = "SCALE"
+    gain.inputs["Scale"].default_value = material_scalar(material, "MatCapIntensity", 1.0)
+    tree.links.new(cap.outputs["Color"], gain.inputs[0])
+    overlay = tree.nodes.new("ShaderNodeMixRGB")
+    overlay.blend_type = "OVERLAY"
+    overlay.inputs[0].default_value = 1
+    tree.links.new(gamma(base.outputs["Color"], 1 / 2.2), overlay.inputs[1])
+    tree.links.new(gamma(gain.outputs[0], 1 / 2.2), overlay.inputs[2])
+    channels = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(sample("Specular mask").outputs["Color"], channels.inputs[0])
+    mix = tree.nodes.new("ShaderNodeMixRGB")
+    mix.label = "Game armor MatCap · SP red"
+    tree.links.new(channels.outputs["Red"], mix.inputs[0])
+    tree.links.new(base.outputs["Color"], mix.inputs[1])
+    tree.links.new(gamma(overlay.outputs[0], 2.2), mix.inputs[2])
+    tree.links.new(mix.outputs[0], shader.inputs["Base Color"])
+
+
+def upper_shadow_detail(tree, shader, maps, material, vertex_color):
+    """Approximate the game's separate AO and diffuse-shadow outputs in Blender."""
+    import bpy
+    base = shader.inputs["Base Color"].links[0].from_socket
+    tex = tree.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
+    tex.image.colorspace_settings.name = "Non-Color"
+    tex.image.alpha_mode = "CHANNEL_PACKED"
+    packed = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(tex.outputs["Color"], packed.inputs[0])
+    ao = packed.outputs["Red"]
+    if vertex_color:
+        vertex = tree.nodes.new("ShaderNodeVertexColor")
+        vertex.layer_name = vertex_color
+        channels = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(vertex.outputs["Color"], channels.inputs[0])
+        product = tree.nodes.new("ShaderNodeMath")
+        product.operation = "MULTIPLY"
+        tree.links.new(ao, product.inputs[0])
+        tree.links.new(channels.outputs["Blue"], product.inputs[1])
+        ao = product.outputs[0]
+    threshold = material_scalar(material, "AOThreshold", 0.5)
+    gate = tree.nodes.new("ShaderNodeMapRange")
+    gate.clamp = True
+    gate.inputs["From Min"].default_value = threshold - 0.5 / 255
+    gate.inputs["From Max"].default_value = threshold + 0.5 / 255
+    tree.links.new(ao, gate.inputs["Value"])
+    visibility = tree.nodes.new("ShaderNodeMath")
+    visibility.operation = "MULTIPLY"
+    tree.links.new(gate.outputs[0], visibility.inputs[0])
+    tree.links.new(packed.outputs["Green"], visibility.inputs[1])
+    scale = tree.nodes.new("ShaderNodeMath")
+    scale.operation = "MULTIPLY_ADD"
+    scale.inputs[1].default_value = 0.3
+    scale.inputs[2].default_value = 0.7
+    tree.links.new(visibility.outputs[0], scale.inputs[0])
+    shaded = tree.nodes.new("ShaderNodeVectorMath")
+    shaded.label = "Clothing creases · Blender shadow approximation"
+    shaded.operation = "SCALE"
+    tree.links.new(base, shaded.inputs[0])
+    tree.links.new(scale.outputs[0], shaded.inputs["Scale"])
+    tree.links.new(shaded.outputs[0], shader.inputs["Base Color"])
 
 
 def material_double_sided(material, fallback):
@@ -134,7 +243,27 @@ def apply_face_detail(mat, maps):
     mix = tree.nodes.new("ShaderNodeMixRGB")
     mix.label = "Face DI blue - tint coverage"
     tree.links.new(channels.outputs["Blue"], mix.inputs[0])
-    tree.links.new(sample(maps["Base Color"]).outputs["Color"], mix.inputs[1])
+    base = sample(maps["Base Color"]).outputs["Color"]
+    if maps["Base Color"].stem.casefold() == "default_white_d":
+        from face_outline import outline_material
+        ink = outline_material("M_CH_Outline_nose_C000", material_chain("M_CH_Outline_nose_C000"))
+        if ink is not None:
+            # Blender has no BP toon composition pass. Use the native face ink
+            # for the crease on the detached lid only; respect authored diffuse maps.
+            fold = tree.nodes.new("ShaderNodeMixRGB")
+            fold.label = "Upper lid · facial ink / skin"
+            fold.inputs[1].default_value = ink["pbrMetallicRoughness"]["baseColorFactor"]
+            tree.links.new(channels.outputs["Green"], fold.inputs[0])
+            tree.links.new(dyed, fold.inputs[2])
+            lid = tree.nodes.new("ShaderNodeAttribute")
+            lid.attribute_name = "bp_upper_lid"
+            local = tree.nodes.new("ShaderNodeMixRGB")
+            local.label = "Upper lid · original eye island"
+            tree.links.new(lid.outputs["Fac"], local.inputs[0])
+            tree.links.new(base, local.inputs[1])
+            tree.links.new(fold.outputs[0], local.inputs[2])
+            base = local.outputs[0]
+    tree.links.new(base, mix.inputs[1])
     tree.links.new(dyed, mix.inputs[2])
     tree.links.new(mix.outputs[0], target)
 
@@ -177,6 +306,8 @@ def apply(export_texture=None):
                     tree.links.remove(link)
                 target.default_value = value
         for role, path in maps.items():
+            if role == "MatCap":
+                continue  # The armor surface creates this color sampler after the dye bake.
             image = bpy.data.images.load(str(path), check_existing=True)
             node = next((n for n in tree.nodes if n.type == "TEX_IMAGE" and n.image == image), None)
             if node is None:

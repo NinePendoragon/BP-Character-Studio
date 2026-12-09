@@ -5,65 +5,28 @@ from pathlib import Path
 
 import numpy as np
 from part_presets import extract, fname, names_from_header
+from player_parts import name_at, properties
 
 
-def pose_asset(appearance, cache, exe, pak):
+def pose_asset(part, cache, exe, pak, field="FacialPoseAssetDfm"):
+    if not part:
+        return None
     folder = cache / "body-shape"
     folder.mkdir(exist_ok=True)
-    db = "DT_CharaPartsDB"
-    table = extract([db], folder, exe, pak).get(db)
-    if table is None:
-        raise ValueError(f"Missing {db}")
-    head = table.read_bytes()
-    ns = names_from_header(head)
-    data = table.with_suffix(".uexp").read_bytes()
-    key = appearance.get("face", {}).get("parts_name")
-    if not key:
-        return None
-    # Walk just the selected row; a null body variant uses the same-sex base.
-    if key not in ns:
-        return None
-    row = data.find(fname(ns, key) + fname(ns, "bForceAddCharaCreateViewerList"))
-    if row < 0:
-        return None
-    pos = row + 8
-    refs = {}
-    while True:
-        field, number = struct.unpack_from("<ii", data, pos)
-        if number or not 0 <= field < len(ns):
-            raise ValueError("Invalid face part row")
-        if ns[field] == "None":
-            break
-        kind = ns[struct.unpack_from("<i", data, pos + 8)[0]]
-        size, index = struct.unpack_from("<ii", data, pos + 16)
-        pos += 24 + {"EnumProperty": 8, "BoolProperty": 1, "ByteProperty": 8}.get(kind, 0)
-        pos += 1 + (16 if data[pos] else 0)
-        if size < 0 or pos + size > len(data) or index:
-            raise ValueError("Invalid face part property")
-        if kind == "ObjectProperty" and size == 4:
-            refs[ns[field]], = struct.unpack_from("<i", data, pos)
-        pos += size
-    sex = ("M", "F")[appearance["gender"]]
-    body_type = appearance.get("body_type")
-    variant = (f"{sex}{(body_type - 1) % 6}00" if isinstance(body_type, int) and 1 <= body_type <= 12
-               else sex + "000")
-    ref = refs.get(variant) or refs.get(sex + "000")
-    if not ref:
-        return None
-    from body_shape import import_name
-    part = import_name(head, ns, ref)
-    cp = extract([part], folder, exe, pak).get(part)
+    cp = extract([part], cache / "part-presets", exe, pak).get(part)
     if cp is None:
         raise ValueError(f"Missing {part}")
     ns = names_from_header(cp.read_bytes())
-    if "FacialPoseAssetDfm" not in ns:
+    fields, _ = properties(ns, cp.with_suffix(".uexp").read_bytes())
+    if field not in fields:
         return None
-    tag = fname(ns, "FacialPoseAssetDfm") + fname(ns, "SoftObjectProperty")
-    data = cp.with_suffix(".uexp").read_bytes()
-    name, number = struct.unpack_from("<ii", data, data.index(tag) + 25)
-    if not 0 <= name < len(ns) or number:
-        raise ValueError(f"Invalid FacialPoseAssetDfm in {part}")
-    asset = Path(ns[name]).name.split(".")[0]
+    kind, payload = fields[field]
+    if kind != "SoftObjectProperty":
+        raise ValueError(f"Invalid {field} in {part}")
+    reference = name_at(ns, payload, 0)
+    if reference == "None":
+        return None
+    asset = Path(reference.partition(".")[0]).name
     path = extract([asset], folder, exe, pak).get(asset)
     if path is None:
         raise ValueError(f"Missing {asset} for {part}")
@@ -148,21 +111,26 @@ def rotation(q):
                      [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]])
 
 
-def apply_poses(nodes, appearance, poses):
+def apply_poses(nodes, appearance, poses, neutral=None):
     # UE local -> UModel glTF local. Additive translations are in the parent's
     # frame, rotations pre-multiply the current local rotation, scale is additive.
     swap = np.eye(3)[[0, 2, 1]]
     targets = {node["name"]:node for node in nodes if "matrix" in node}
     changed = set()
+    layers = []
+    if neutral:
+        from eyelid_fit import orbital_layers
+        layers.extend((tracks, 1.0) for tracks in orbital_layers(nodes, neutral))
     for field, category in (("eye_angle", "E"), ("eyebrow_angle", "B")):
         amount = appearance.get(field, 0)
         if not isinstance(amount, (float, int)) or not math.isfinite(amount) or abs(amount) > 1:
             raise ValueError(f"Invalid {field}: {amount!r}")
-        if amount == 0:
+        if amount == 0 or poses is None:
             continue
         label = f"DFM_{category}_" + ("turi" if amount > 0 else "tare")
-        weight = abs(amount)
-        for name, delta in poses[label].items():
+        layers.append((poses[label], abs(amount)))
+    for tracks, weight in layers:
+        for name, delta in tracks.items():
             node = targets.get(name)
             if node is None:
                 continue

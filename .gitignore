@@ -33,6 +33,7 @@
 !/makeup_mapping.py
 !/materials.py
 !/mesh-names.json
+!/orbital_weights.py
 !/part_presets.py
 !/paths.py
 !/player_parts.py
@@ -63,3 +64,5 @@
 !/tests/test_body_shape.py
 !/hair_outline.py
 !/tests/test_hair_outline.py
+!/tools/audit_part_catalog.py
+!/tests/test_eyelid_shading.py

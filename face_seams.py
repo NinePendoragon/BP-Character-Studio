@@ -35,8 +35,8 @@ def join_patches(patches):
 
     def compatible(i, j):
         for k, v in attrs.items():
-            if k == "JOINTS_0":
-                weights = attrs["WEIGHTS_0"][i]
+            if k in ("JOINTS_0", "JOINTS_1"):
+                weights = attrs["WEIGHTS_" + k[-1]][i]
                 if not np.array_equal(v[i][weights != 0], v[j][weights != 0]):
                     return False
             elif k == "POSITION":

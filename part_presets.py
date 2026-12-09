@@ -28,6 +28,12 @@ def fname(names, key):
     return struct.pack("<ii", names.index(key), 0)
 
 
+def numbered_name(names, index, number):
+    if not 0 <= index < len(names) or number < 0:
+        raise ValueError("Invalid UE name reference")
+    return names[index] if number == 0 else f"{names[index]}_{number - 1}"
+
+
 def read_presets(asset):
     names = names_from_header(asset.read_bytes())
     data = asset.with_suffix(".uexp").read_bytes()

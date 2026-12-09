@@ -50,7 +50,7 @@ def lash_index_groups(indices):
     return [indices]
 
 
-def build(save, output, parts=None, adjustments=None):
+def build(save, output, parts=None, adjustments=None, neutral=None, orbital_packages=None, bind_points=None, lid_points=None):
     appearance = appearances(save)[0] if save is not None else {}
     if parts is None:
         parts, _ = resolve(appearance)
@@ -79,10 +79,22 @@ def build(save, output, parts=None, adjustments=None):
     from ear_outline import PREFIX, prepare_shells
     lash_faces = 0
     skin_pieces = defaultdict(list)
+    lid_masks = {}
     bones = {}
     transforms = []
     for slot in ("line", "eye", "nose", "mouth", "brow"):
         src, data = load(parts[slot])
+        extra = {}
+        if slot in (orbital_packages or {}):
+            from orbital_weights import source_weights
+            from paths import warn
+            try:
+                extra = source_weights(src, data, orbital_packages[slot].with_suffix(".uexp").read_bytes())
+            except (OSError, ValueError) as exc:
+                warn(f"{parts[slot]}：无法恢复原始眼部骨骼权重，沿用 glTF 权重（{exc}）")
+            if extra:
+                restored = sum(np.count_nonzero(w[:, 4:].any(axis=1)) for _, w in extra.values())
+                print(f"{parts[slot]}: restored native skin weights on {restored} vertices", flush=True)
         data = prepare_shells(src, data)
         names, rest = frames(src, data)
         align = head @ np.linalg.inv(rest[names.index("Head_J")])
@@ -107,7 +119,7 @@ def build(save, output, parts=None, adjustments=None):
             elif not np.allclose(transforms[idx], world, atol=0.0001):
                 raise ValueError("Incompatible facial bind frame: " + name)
             remap.append(idx)
-        for prim in src["meshes"][0]["primitives"]:
+        for section, prim in enumerate(src["meshes"][0]["primitives"]):
             material = src["materials"][prim["material"]]["name"]
             index_accessor = prim["indices"]
             indices = array(src, data, index_accessor)
@@ -147,7 +159,7 @@ def build(save, output, parts=None, adjustments=None):
                     v[:] = v @ align[:3,:3].T + align[:3,3]
                 elif key in ("NORMAL","TANGENT"):
                     v[:,:3] = v[:,:3] @ align[:3,:3].T
-                elif key == "JOINTS_0":
+                elif key in ("JOINTS_0", "JOINTS_1"):
                     v = np.asarray(remap, dtype="<u2")[v]
                     component = 5123
                 elif key == "COLOR_0":
@@ -156,17 +168,30 @@ def build(save, output, parts=None, adjustments=None):
                     if acc.get("normalized"):
                         v = v.astype("<f4") / np.iinfo(v.dtype).max
                         component = 5126
-                if skin:
-                    values[key] = v
-                    formats[key] = (acc["type"], component, bool(acc.get("normalized") and component != 5126))
-                    continue
-                attrs[key] = append(v, acc["type"], component, key == "POSITION")
-                if acc.get("normalized") and component != 5126:
-                    doc["accessors"][-1]["normalized"] = True
+                values[key] = v
+                formats[key] = (acc["type"], component, bool(acc.get("normalized") and component != 5126))
+            if section in extra:
+                game_joints, weights = extra[section]
+                values.update(WEIGHTS_0=weights[:, :4], WEIGHTS_1=weights[:, 4:],
+                              JOINTS_1=np.asarray(remap, dtype="<u2")[game_joints[:, 4:]])
+                formats.update(WEIGHTS_0=("VEC4", 5121, True), WEIGHTS_1=("VEC4", 5121, True),
+                               JOINTS_1=("VEC4", 5123, False))
             if skin:
-                layout = tuple(sorted(formats.items()))
+                # Extra influences do not split the shared skin into separate primitives.
+                layout = tuple(sorted((k, f) for k, f in formats.items() if k not in ("JOINTS_1", "WEIGHTS_1")))
+                if slot == "eye":
+                    from eyelid_fit import upper_lid_shading
+                    joint_names = [doc["nodes"][j]["name"] for j in doc["skins"][0]["joints"]]
+                    values["_LID"] = upper_lid_shading(values, indices, joint_names)
+                else:
+                    values["_LID"] = np.zeros(len(values["POSITION"]), dtype="<f4")
                 skin_pieces[material, layout].append((slot, values, indices))
                 continue
+            for key, v in values.items():
+                kind, component, normalized = formats[key]
+                attrs[key] = append(v, kind, component, key == "POSITION")
+                if normalized:
+                    doc["accessors"][-1]["normalized"] = True
             groups = [indices]
             if "eyelash" in material.lower():
                 groups = lash_index_groups(indices)
@@ -183,7 +208,15 @@ def build(save, output, parts=None, adjustments=None):
                     "material": material_index,
                 })
     for (material, layout), patches in skin_pieces.items():
+        if any("JOINTS_1" in values for _, values, _ in patches):
+            layout += (("JOINTS_1", ("VEC4", 5123, False)), ("WEIGHTS_1", ("VEC4", 5121, True)))
+            for _, values, _ in patches:
+                if "JOINTS_1" not in values:
+                    n = len(values["POSITION"])
+                    values["JOINTS_1"] = np.zeros((n, 4), dtype="<u2")
+                    values["WEIGHTS_1"] = np.zeros((n, 4), dtype="u1")
         values, indices, shared = join_patches(patches)
+        lid_masks[len(doc["meshes"][0]["primitives"])] = values.pop("_LID")
         attrs = {}
         for key, (kind, component, normalized) in layout:
             if key not in values:
@@ -198,14 +231,26 @@ def build(save, output, parts=None, adjustments=None):
         print(f"Facial skin {material}: {shared} shared boundary vertices", flush=True)
     ibm = np.linalg.inv(np.asarray(transforms)).transpose(0,2,1).astype("<f4").reshape(-1,16)
     doc["skins"][0]["inverseBindMatrices"] = append(ibm,"MAT4",5126)
-    if adjustments is not None:
+    if adjustments is not None or neutral:
         from face_shape import apply_poses
-        changed = apply_poses(doc["nodes"], appearance, adjustments)
+        changed = apply_poses(doc["nodes"], appearance, adjustments, neutral)
         print(f"Face angles: eye={appearance.get('eye_angle', 0)}, brow={appearance.get('eyebrow_angle', 0)}, "
               f"{len(changed)} matching pose tracks", flush=True)
     for node in doc["nodes"]:
         if node.get("children") == []:
             del node["children"]
+    if bind_points is not None or lid_points is not None:
+        # The glTF importer emits one vertex for each used index, in ascending
+        # order within each primitive when merge_vertices is disabled.
+        for i, prim in enumerate(doc["meshes"][0]["primitives"]):
+            used = np.unique(array(doc, buf, prim["indices"]))
+            if lid_points is not None:
+                lid_points.append(lid_masks[i][used] if i in lid_masks else np.zeros(len(used), dtype="<f4"))
+            if bind_points is None:
+                continue
+            positions = array(doc, buf, prim["attributes"]["POSITION"])[used]
+            relative = positions - head[:3, 3]
+            bind_points.append((relative[:, [0, 2, 1]] * 100).astype("<f4"))
     buf.extend(bytes(-len(buf)%4))
     doc["buffers"] = [{"byteLength":len(buf)}]
     meta = json.dumps(doc,separators=(",",":")).encode()

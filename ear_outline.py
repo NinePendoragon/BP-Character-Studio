@@ -78,12 +78,19 @@ def prepare_shells(model, source):
     return source
 
 
-def prepare(model, folder):
+def prepare(model, folder, glove_upper=None):
     if len(model["buffers"]) != 1:
         return False
     source = (folder / model["buffers"][0]["uri"]).read_bytes()
+    original = source
+    if glove_upper:
+        from face_surface import load
+        from skin_boundaries import align_glove_ring
+        source, vertices, gap = align_glove_ring(load(glove_upper), (model, source))
+        if vertices:
+            print(f"Wrist skin: aligned {vertices} bind vertices, largest correction {gap*1000:.4f} mm", flush=True)
     binary = prepare_shells(model, source)
-    if binary is source:
+    if binary is original:
         return False
     model["buffers"][0] = {"byteLength": len(binary),
                            "uri": "data:application/octet-stream;base64," + base64.b64encode(binary).decode("ascii")}

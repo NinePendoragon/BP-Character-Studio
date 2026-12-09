@@ -1,11 +1,14 @@
 """Resource selection checks that run without Blender or game data."""
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import paths
+from part_presets import fname
+from player_parts import Part, outfit_mesh, read_part, read_part_table, saved_packages
 from character import prepare_textures
 from makeup import mask_path
 from materials import textures
@@ -25,6 +28,102 @@ class AssetSelectionTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+    def test_numbered_creation_row_and_body_specific_import(self):
+        names = ["None", "mou_0", "bForceAddCharaCreateViewerList", "BoolProperty",
+                 "F000", "F300", "ObjectProperty", "CP_Fallback", "CP_Mouth",
+                 "PartsLocation", "EnumProperty", "Loc", "Loc::Mouth"]
+        header = bytearray(136)
+        struct.pack_into("<ii", header, 60, 2, 80)
+        struct.pack_into("<ii", header, 100, names.index("CP_Fallback"), 0)
+        struct.pack_into("<ii", header, 128, names.index("CP_Mouth"), 502)
+        table = self.write("Parts.uasset", header)
+        row = struct.pack("<ii", names.index("mou_0"), 502)
+        row += fname(names, names[2]) + fname(names, "BoolProperty") + bytes(10)
+        for field, ref in [("F000", -1), ("F300", -2)]:
+            row += fname(names, field) + fname(names, "ObjectProperty")
+            row += struct.pack("<iiBi", 4, 0, 0, ref)
+        row += fname(names, "PartsLocation") + fname(names, "EnumProperty")
+        row += struct.pack("<ii", 8, 0) + fname(names, "Loc") + bytes(1) + fname(names, "Loc::Mouth")
+        self.write("Parts.uexp", fname(names, "None") + struct.pack("<ii", 0, 1) + row + fname(names, "None"))
+        save = {"gender": 1, "body_type": 10, "mouth": {"parts_name": "mou_0_501"}}
+        with patch("player_parts.names_from_header", return_value=names):
+            self.assertEqual(saved_packages(read_part_table(table), save, ["mouth"]), {"mouth": "CP_Mouth_501"})
+            save["body_type"] = 2
+            self.assertEqual(saved_packages(read_part_table(table), save, ["mouth"]), {"mouth": "CP_Fallback"})
+            save["mouth"]["parts_name"] = "mou_0_0501"
+            with self.assertRaisesRegex(ValueError, "mou_0_0501"):
+                saved_packages(read_part_table(table), save, ["mouth"])
+
+    def test_mirrored_list_and_numbered_mesh_reference(self):
+        base = "/Game/Model/SK_CH_mou_501"
+        flipped = "/Game/Model/SK_CH_flip"
+        names = ["MeshList", "MeshMirrorList", "ArrayProperty", "SoftObjectProperty",
+                 base + ".SK_CH_mou", flipped + ".SK_CH_flip", "None"]
+        def mesh_list(field, index, number):
+            tag = fname(names, field) + fname(names, "ArrayProperty")
+            payload = struct.pack("<iiii", 1, index, number, 0)
+            return (tag + struct.pack("<ii", len(payload), 0)
+                    + fname(names, "SoftObjectProperty") + bytes(1) + payload)
+        cp = self.write("Part.uasset")
+        regular = mesh_list("MeshList", 4, 502)
+        self.write("Part.uexp", regular + mesh_list("MeshMirrorList", 5, 0) + fname(names, "None"))
+        with patch("player_parts.names_from_header", return_value=names):
+            self.assertEqual(read_part(cp).meshes, (base,))
+            self.assertEqual(read_part(cp).mirrored, (flipped,))
+            self.write("Part.uexp", regular + fname(names, "None"))
+            self.assertEqual(outfit_mesh("hair", read_part(cp), {}, {}, True), base)
+
+    def test_hat_changes_mirrored_hair_and_line_changes_beard(self):
+        hair = Part(("base", "cap"), ("flip", "cap_flip"), 0, -1, -1, [])
+        hat = Part(("hat",), (), 0, 1, -1, [])
+        beard = Part(("round", "long"), (), 0, -1, -1, [("Line", "CP_Long", 1)])
+        self.assertEqual(outfit_mesh("hair", hair, {"hat": hat}, {}, True), "cap_flip")
+        self.assertEqual(outfit_mesh("beard", beard, {}, {"Line": "CP_Long"}, False), "long")
+        self.assertEqual(outfit_mesh("beard", beard, {}, {"Line": "CP_Other"}, False), "round")
+
+    def test_absent_body_variant_cannot_borrow_other_gender_or_slot(self):
+        rows = {"test": ("Upper", {"M000": "CP_Male"})}
+        save = {"gender": 1, "body_type": 10, "upper": {"parts_name": "test"}}
+        with self.assertRaisesRegex(ValueError, "F300"):
+            saved_packages(rows, save, ["upper"])
+        save["hat"] = save["upper"]
+        with self.assertRaisesRegex(ValueError, "hat=test"):
+            saved_packages(rows, save, ["hat"])
+
+    def test_package_and_export_object_can_have_different_names(self):
+        paths.mesh_refs["SK_Alternate"] = "/Game/Hat/SK_Package.SK_Alternate"
+        path = self.write("Game/Hat/SK_Alternate.gltf")
+        with patch.object(paths, "CACHE", self.root):
+            self.assertEqual(paths.mesh_file("SK_Alternate"), path)
+
+    def test_null_mesh_entry_and_empty_beard_are_visible_slot_choices(self):
+        hat = Part(("cap", None), (), 0, -1, -1, [("Upper", "CP_Hood", 1)])
+        self.assertIsNone(outfit_mesh("hat", hat, {}, {"Upper": "CP_Hood"}, False))
+        beard = Part((), (), 0, -1, -1, [])
+        self.assertIsNone(outfit_mesh("beard", beard, {}, {}, False))
+
+    def test_upper_shader_preserves_base_and_prioritizes_red_last(self):
+        import numpy as np
+        from dye_textures import upper_albedo, srgb_to_linear
+        base = np.array([[[.25, .4, .6, .8]] * 3], dtype=np.float32)
+        mask = np.array([[[1, 1, 1], [0, 0, 1], [.5, .5, .5]]])
+        detail = np.array([[[0, 0, 0], [1, 1, 1], [.2, .8, .5]]])
+        inks = np.array([[.1, .1, .1], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        result = upper_albedo(base, mask, inks, detail)
+        last = .5 * inks[1] + .25 * inks[2] + .125 * (inks[0] + inks[3])
+        expected = base[..., :3] * np.array([[1, 1, 1], inks[3], .5 + .5 * last])
+        np.testing.assert_allclose(srgb_to_linear(result[..., :3]), expected, atol=1e-6)
+        np.testing.assert_array_equal(result[..., 3], base[..., 3])
+
+    def test_armor_switch_requires_active_override(self):
+        from materials import material_switch
+        switch = "StaticSwitchParameters[0] = { Value = true ParameterInfo = { Name=EnableMatCap } bOverride = true }"
+        disabled = switch.replace("Value = true", "Value = false")
+        with patch("materials.material_chain", return_value=[disabled, switch]):
+            self.assertFalse(material_switch("coat", "EnableMatCap"))
+        with patch("materials.material_chain", return_value=[disabled.replace("bOverride = true", "bOverride = false"), switch]):
+            self.assertTrue(material_switch("coat", "EnableMatCap"))
 
     def test_patch_footer_and_mods_select_new_cache(self):
         pak = self.write('paks/base.pak')

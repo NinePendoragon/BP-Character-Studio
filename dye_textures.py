@@ -40,6 +40,18 @@ def outfit_layers(base, mask, inks, detail):
     return paint
 
 
+def upper_albedo(base, mask, inks, detail):
+    """Avatar clothing shader's linear albedo before lighting and MatCap."""
+    # The original shader lerps black -> blue -> green -> red, in that order.
+    # Keeping the three lerps matters on antialiased boundaries with overlapping masks.
+    tint = inks[0]
+    for channel in (2, 1, 0):
+        tint = tint + mask[..., channel:channel + 1] * (inks[channel + 1] - tint)
+    out = base.copy()
+    out[..., :3] = linear_to_srgb(base[..., :3] * (1 + detail[..., 2:3] * (tint - 1)))
+    return out
+
+
 def hair_dye_weights(mask, switches, gradient):
     channels = np.clip(mask[..., :4], 0, 1)
     if channels.shape[-1] == 3:
@@ -61,7 +73,7 @@ def pattern_weight(ramp, height, spread):
 
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
          height_setting=0, range_setting=0, shadows=None, outfit=False, hair_mesh=None, hair_offset=0, highlight_uv="",
-         switches=(0,0,0,0), iris=False):
+         switches=(0,0,0,0), iris=False, game_upper=False, vertex_color=""):
     import bpy
     name = mat.name
     source = bpy.data.images.load(str(maps["Base Color"]),check_existing=True)
@@ -127,7 +139,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         shadow_pixels = composite(base, mask, np.asarray(shadows, dtype=np.float32))
     if detail is not None:
         detail.alpha_mode = "CHANNEL_PACKED"
-        out = outfit_layers(base, mask, inks, pixels(detail,True))
+        layers = upper_albedo if game_upper else outfit_layers
+        out = layers(base, mask, inks, pixels(detail, True))
     else:
         out = composite(base, mask, inks)
         if strand_light is not None:
@@ -152,6 +165,12 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     shader=next((n for n in tree.nodes if n.type=="BSDF_PRINCIPLED"),None)
     if shader:
         tree.links.new(node.outputs["Color"],shader.inputs["Base Color"])
+    if shader and game_upper:
+        from materials import upper_matcap, upper_shadow_detail
+        if "MatCap" in maps and "Specular mask" in maps:
+            upper_matcap(tree, shader, node, maps, name)
+        upper_shadow_detail(tree, shader, maps, name, vertex_color)
+        tree.nodes.active = node
     if shadows is not None and shader:
         shadow_pixels[...,:3] = linear_to_srgb(shadow_pixels[...,:3])
         shade = bpy.data.images.new("BP hair shadow "+name,width,height,alpha=True)

@@ -2,7 +2,7 @@
 import math
 import struct
 
-from part_presets import fname, names_from_header
+from part_presets import fname, names_from_header, numbered_name
 
 
 def read_groups(asset):
@@ -100,9 +100,7 @@ def import_name(header, names, ref):
     if not -count <= ref < 0:
         raise ValueError("Invalid body data import")
     index, number = struct.unpack_from("<ii", header, table + 28 * (-ref - 1) + 20)
-    if number or not 0 <= index < len(names):
-        raise ValueError("Unexpected player bone scale data reference")
-    return names[index]
+    return numbered_name(names, index, number)
 
 
 AXES = {"XYZ_Scale": (0, 1, 2), "YZ_Scale": (1, 2), "X_Scale": (0,),

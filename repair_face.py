@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import bpy
 import json
+import numpy as np
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
@@ -32,7 +33,7 @@ def verified_face(objects, expected_lashes):
     return mesh, rig
 
 
-def apply(resolved_parts=None, adjustments=None):
+def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=None):
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = {"eye","line","mouth","nose","brow"}
@@ -41,14 +42,32 @@ def apply(resolved_parts=None, adjustments=None):
         save = Path(folder)/"appearance.json"
         save.write_text(json.dumps({"characreate":appearance}))
         asset = Path(folder)/"face.glb"
-        expected_lashes = build(save, asset, resolved_parts, adjustments)
+        bind_points, lid_points = [], []
+        expected_lashes = build(save, asset, resolved_parts, adjustments, neutral, orbital_packages, bind_points, lid_points)
         old = [o for o in scene.objects if o.get("bp_slot") in parts | {"face_surface"}]
         before = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=str(asset), merge_vertices=False)
+        # The game skins the authored normals along with positions. Importing
+        # the neutral translation/rotation as rest lets glTF do that before
+        # Blender encodes custom normals in the deformed triangle frames.
+        bpy.ops.import_scene.gltf(filepath=str(asset), merge_vertices=False,
+                                  guess_original_bind_pose=False)
         new = set(bpy.data.objects) - before
         mesh, rig = verified_face(new, expected_lashes)
-        from eyelid_fit import mark_face_overlays
-        mark_face_overlays(mesh)
+        points = np.concatenate(bind_points)
+        if len(points) != len(mesh.data.vertices):
+            raise ValueError("Face vertex count changed during neutral pose import")
+        attr = mesh.data.attributes.new("bp_makeup_bind_cm", "FLOAT_VECTOR", "POINT")
+        attr.data.foreach_set("vector", np.ascontiguousarray(points).ravel())
+        lids = np.concatenate(lid_points)
+        if lids.any():
+            lid = mesh.data.attributes.new("bp_upper_lid", "FLOAT", "POINT")
+            lid.data.foreach_set("value", lids)
+            print(f"Upper eyelid shading: {np.count_nonzero(lids)} vertices on backed eye skin", flush=True)
+        # glTF sets camera culling only. The single-sided facial skin, brows and
+        # lash cards also use their front faces in the game's shadow pass.
+        for material in mesh.data.materials:
+            if material and any(k in material.name.lower() for k in ("_skin_", "_brw_", "eyelash")):
+                material.use_backface_culling_shadow = material.use_backface_culling
         for obj in (mesh, rig):
             obj["bp_slot"] = "face_surface"
         # Track head motion relative to the body's bind frame.

@@ -141,3 +141,96 @@ def smooth_body_seams(scene):
     print(f"Skin seams: {len(edges)} matched edges, max gap {gap:.4f} mm, "
           f"{sum(map(len, edits))} adjusted corners, max stored normal error {max_error:.3f} deg",
           flush=True)
+
+
+def align_glove_ring(upper, glove, tolerance=8e-5):
+    """Snap only a closed loop of matching skin edges in the common bind frame."""
+    from face_surface import array
+    from ear_outline import append_vectors
+
+    def boundary(doc, buf):
+        nodes = [n for n in doc["nodes"] if "mesh" in n]
+        if (len(nodes) != 1 or len(doc["meshes"]) != 1 or "skin" not in nodes[0]
+                or any(k in nodes[0] for k in ("matrix", "scale", "translation", "rotation"))
+                or doc["nodes"].index(nodes[0]) not in doc["scenes"][doc.get("scene", 0)]["nodes"]):
+            return {}, {}, []
+        skin = doc["skins"][nodes[0]["skin"]]
+        bind = array(doc, buf, skin["inverseBindMatrices"])
+        joints = [(doc["nodes"][j]["name"], tuple(np.round(matrix, 6)))
+                  for j, matrix in zip(skin["joints"], bind)]
+        positions, weights, edges = {}, defaultdict(set), defaultdict(list)
+        for prim in doc["meshes"][0]["primitives"]:
+            if "_skin_" not in doc["materials"][prim["material"]]["name"].lower():
+                continue
+            attrs = prim["attributes"]
+            if not {"JOINTS_0", "WEIGHTS_0"} <= attrs.keys() or "JOINTS_1" in attrs:
+                return {}, {}, []
+            verts = array(doc, buf, attrs["POSITION"])
+            ids = array(doc, buf, prim["indices"]).reshape(-1, 3)
+            js, ws = (array(doc, buf, attrs[key]) for key in ("JOINTS_0", "WEIGHTS_0"))
+            keys = [tuple(v) for v in np.rint(verts.astype(float) * 1e6).astype(int)]
+            for i in np.unique(ids):
+                k = keys[i]
+                positions[k] = verts[i]
+                weights[k].add(tuple(sorted((joints[j], float(w)) for j, w in zip(js[i], ws[i]) if w)))
+            for a, b, c in ids:
+                for i, j in ((a, b), (b, c), (c, a)):
+                    edge = keys[i], keys[j]
+                    edges[tuple(sorted(edge))].append(edge)
+        return positions, weights, [v[0] for v in edges.values() if len(v) == 1]
+
+    up, uw, uedges = boundary(*upper)
+    doc, buf = glove
+    gp, gw, gedges = boundary(doc, buf)
+    if not uedges or not gedges:
+        return buf, 0, 0.0
+    upper_ends = np.array([[up[b], up[a]] for a, b in uedges])
+    neighbours, targets = defaultdict(set), defaultdict(set)
+    for a, b in gedges:
+        neighbours[a].add(b)
+        neighbours[b].add(a)
+        distances = np.linalg.norm(upper_ends - [gp[a], gp[b]], axis=2).max(axis=1)
+        hits = np.flatnonzero(distances <= tolerance)
+        if len(hits) == 1:
+            right, left = uedges[hits[0]]
+            if uw[left] == gw[a] and uw[right] == gw[b]:
+                targets[a].add(left)
+                targets[b].add(right)
+
+    replacements = {}
+    remaining = set(neighbours)
+    upper_edge_set = set(uedges)
+    while remaining:
+        stack = [remaining.pop()]
+        ring = set(stack)
+        while stack:
+            todo = neighbours[stack.pop()] & remaining
+            remaining.difference_update(todo)
+            ring.update(todo)
+            stack.extend(todo)
+        if not all(len(neighbours[k]) == 2 and len(targets[k]) == 1 for k in ring):
+            continue
+        mapping = {k: next(iter(targets[k])) for k in ring}
+        if len(set(mapping.values())) != len(ring) or not all(
+                (mapping[b], mapping[a]) in upper_edge_set for a, b in gedges if a in ring):
+            continue
+        for k, dest in mapping.items():
+            if not np.array_equal(gp[k], up[dest]):
+                replacements[k] = up[dest]
+    if not replacements:
+        return buf, 0, 0.0
+    binary = bytearray(buf)
+    for accessor in {p["attributes"]["POSITION"] for p in doc["meshes"][0]["primitives"]}:
+        verts = array(doc, buf, accessor)
+        changed = False
+        for i, coord in enumerate(np.rint(verts.astype(float) * 1e6).astype(int)):
+            target = replacements.get(tuple(coord))
+            if target is not None:
+                verts[i] = target
+                changed = True
+        if changed:
+            updated = append_vectors(doc, binary, verts, bounds=True)
+            for prim in doc["meshes"][0]["primitives"]:
+                if prim["attributes"]["POSITION"] == accessor:
+                    prim["attributes"]["POSITION"] = updated
+    return binary, len(replacements), max(float(np.linalg.norm(v - gp[k])) for k, v in replacements.items())

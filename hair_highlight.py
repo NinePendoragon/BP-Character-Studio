@@ -33,7 +33,7 @@ def highlight_mask(tree, image, uv_name, material):
     coords = uv.outputs["UV"]
     start = sample(coords, "Closest")
     channels = node("ShaderNodeSeparateColor", "Centroid offsets")
-    tree.links.new(start.outputs["Color"], channels.inputs[0])
+    tree.links.new(sample(coords, "Linear").outputs["Color"], channels.inputs[0])
     geometry = node("ShaderNodeNewGeometry", "View relative to hair surface")
     dot = node("ShaderNodeVectorMath", "Facing")
     dot.operation = "DOT_PRODUCT"
@@ -60,15 +60,40 @@ def highlight_mask(tree, image, uv_name, material):
     tree.links.new(coords, shifted.inputs[0])
     tree.links.new(delta.outputs[0], shifted.inputs[1])
     dest = shifted.outputs["Vector"]
-    same_id = node("ShaderNodeMath", "Stay inside the original highlight ID")
-    same_id.operation = "COMPARE"
-    tree.links.new(start.outputs["Alpha"], same_id.inputs[0])
-    destination_id = sample(dest,"Closest").outputs["Alpha"]
-    tree.links.new(destination_id, same_id.inputs[1])
-    same_id.inputs[2].default_value = 0.5/255
-    intensity = node("ShaderNodeSeparateColor", "Painted highlight intensity")
-    tree.links.new(sample(dest,"Linear").outputs["Color"], intensity.inputs[0])
-    empty = math("LESS_THAN", destination_id, 0.5/255)
-    allowed = math("MAXIMUM", same_id.outputs[0], empty)
-    painted = math("MULTIPLY", intensity.outputs["Red"], allowed)
+    # Bilinear coverage after the ID test. Testing one nearest ID for an entire
+    # bilinear red sample produces a whole-texel step beside another island.
+    def vector(op, source, other=None, add=None):
+        n = node("ShaderNodeVectorMath", op)
+        n.operation = op
+        connect(source, n.inputs[0])
+        if other is not None:
+            connect(other, n.inputs[1])
+        if add is not None:
+            connect(add, n.inputs[2])
+        return n.outputs[0]
+
+    texels = vector("MULTIPLY_ADD", dest, (width, height, 0), (-0.5, -0.5, 0))
+    phase = node("ShaderNodeSeparateXYZ", "Subtexel position")
+    tree.links.new(vector("FRACTION", texels), phase.inputs[0])
+    rows = []
+    for y in (0, 1):
+        taps = []
+        for x in (0, 1):
+            # Continuous offsets preserve the UV derivatives used for mip selection.
+            uv = vector("ADD", dest, ((x - 0.5) / width, (y - 0.5) / height, 0))
+            tex = sample(uv, "Closest")
+            region = tex.outputs["Alpha"]
+            same = node("ShaderNodeMath", "Match painted island")
+            same.operation = "COMPARE"
+            connect(start.outputs["Alpha"], same.inputs[0])
+            connect(region, same.inputs[1])
+            same.inputs[2].default_value = 0.5 / 255
+            allowed = math("MAXIMUM", same.outputs[0], math("LESS_THAN", region, 0.5 / 255))
+            red = node("ShaderNodeSeparateColor", "Highlight coverage")
+            tree.links.new(tex.outputs["Color"], red.inputs[0])
+            taps.append(math("MULTIPLY", red.outputs["Red"], allowed))
+        rows.append(math("ADD", taps[0], math("MULTIPLY", phase.outputs["X"],
+                                             math("SUBTRACT", taps[1], taps[0]))))
+    painted = math("ADD", rows[0], math("MULTIPLY", phase.outputs["Y"],
+                                        math("SUBTRACT", rows[1], rows[0])))
     return math("MULTIPLY", painted, material_scalar(material, "SpecularIntensity", 1.0))

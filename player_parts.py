@@ -1,77 +1,215 @@
-"""Resolve the primary skeletal mesh from the cooked player part definition."""
+"""Resolve saved parts through the cooked character tables and their mesh lists."""
 import struct
-from part_presets import extract, fname, names_from_header
+from dataclasses import dataclass
+from body_shape import import_name
+from part_presets import extract, names_from_header, numbered_name
+from paths import mesh_refs, warn
 
-COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear"}
-
-
-def primary_mesh(asset):
-    names = names_from_header(asset.read_bytes())
-    data = asset.with_suffix(".uexp").read_bytes()
-    if not {"MeshList", "ArrayProperty", "SoftObjectProperty"} <= set(names):
-        return None
-    pos = data.find(fname(names, "MeshList") + fname(names, "ArrayProperty"))
-    if pos < 0 or data[pos+24:pos+33] != fname(names, "SoftObjectProperty") + bytes(1):
-        return None
-    size, index = struct.unpack_from("<ii", data, pos+16)
-    payload = data[pos+33:pos+33+size]
-    if index or len(payload) < 4:
-        return None
-    count, = struct.unpack_from("<i", payload)
-    if not 0 < count <= 256:
-        return None
-    selected = 0
-    if {"DefaultMeshID", "IntProperty"} <= set(names):
-        tag = (fname(names, "DefaultMeshID") + fname(names, "IntProperty")
-               + struct.pack("<ii", 4, 0) + bytes(1))
-        start = data.find(tag)
-        if start >= 0:
-            selected, = struct.unpack_from("<i", data, start+len(tag))
-    if not 0 <= selected < count:
-        return None
-    cursor = 4
-    for row in range(selected+1):
-        if cursor+12 > len(payload):
-            return None
-        ref, number, length = struct.unpack_from("<iii", payload, cursor)
-        cursor += 12 + abs(length)*(2 if length < 0 else 1)
-        if cursor > len(payload):
-            return None
-    if not 0 <= ref < len(names) or number or length:
-        return None
-    path = names[ref]
-    mesh = path.rsplit("/",1)[-1].split(".")[-1]
-    return path.split(".", 1)[0] if path.startswith("/Game/") and mesh.startswith("SK_CH_") else None
+COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"}
+# Upper must be imported first because the face is assembled in its bind space.
+LOCATIONS = {
+    "upper": "Upper", "lower": "Lower", "gloves": "Gloves", "shoes": "Shoes",
+    "body": "Body", "face": "Face", "line": "Line", "eye": "Eye", "nose": "Nose",
+    "mouth": "Mouth", "brow": "Brow", "hair": "Hair", "hat": "Hat",
+    "underwear": "Underwear", "underwear_upper": "UnderwearUpper", "beard": "Beard",
+    "head_back": "BackOfHead",
+}
+MAIN_TABLE = "DT_CharaPartsDB"
+INNER_TABLE = "DT_CharaPartsUnderwearDB"
 
 
-def resolve_costume(appearance, parts, missing, cache, exe, pak):
-    guessed = dict(parts)
-    sex = "F" if appearance["gender"] == 1 else "M"
+def name_at(names, data, pos):
+    return numbered_name(names, *struct.unpack_from("<ii", data, pos))
+
+
+def properties(names, data, pos=0):
+    """Read a cooked UE4 tagged struct up to its None terminator."""
+    result = {}
+    while True:
+        field = name_at(names, data, pos)
+        pos += 8
+        if field == "None":
+            return result, pos
+        kind = name_at(names, data, pos)
+        size, index = struct.unpack_from("<ii", data, pos + 8)
+        pos += 16
+        extra = {"BoolProperty": 1, "ByteProperty": 8, "EnumProperty": 8,
+                 "StructProperty": 24, "ArrayProperty": 8, "SetProperty": 8,
+                 "MapProperty": 16}.get(kind, 0)
+        pos += extra
+        pos += 1 + (16 if data[pos] else 0)
+        if size < 0 or pos + size > len(data) or index:
+            raise ValueError(f"Invalid cooked property {field}")
+        result[field] = kind, data[pos:pos + size]
+        pos += size
+
+
+def read_part_table(table):
+    header = table.read_bytes()
+    names = names_from_header(header)
+    data = table.with_suffix(".uexp").read_bytes()
+    _, pos = properties(names, data)
+    guid, count = struct.unpack_from("<ii", data, pos)
+    if guid or not 0 <= count <= len(data) // 16:
+        raise ValueError(f"Unsupported character table {table.stem}")
+    pos += 8
+    rows = {}
+    for _ in range(count):
+        key = name_at(names, data, pos)
+        fields, pos = properties(names, data, pos + 8)
+        location = name_at(names, fields["PartsLocation"][1], 0).split("::")[-1]
+        refs = {}
+        for field, (kind, value) in fields.items():
+            if kind == "ObjectProperty":
+                ref, = struct.unpack("<i", value)
+                if ref:
+                    refs[field] = import_name(header, names, ref)
+        if key in rows:
+            raise ValueError(f"Duplicate row {key} in {table.stem}")
+        rows[key] = location, refs
+    return rows
+
+
+def saved_packages(rows, appearance, slots):
+    sex = ("M", "F")[appearance["gender"]]
+    body = appearance.get("body_type")
+    base = sex + "000"
+    variant = f"{sex}{(body - 1) % 6}00" if isinstance(body, int) and 1 <= body <= 12 else base
     packages = {}
-    for slot in COSTUME:
-        part = appearance.get(slot, {}).get("parts_name")
-        if not part or part == "None":
+    for slot in slots:
+        key = (appearance.get(slot) or {}).get("parts_name")
+        if slot == "head_back" and not key:
+            key = "bhd_000"
+        if not key or key == "None":
             continue
-        guess = guessed.get(slot, "SK_CH_" + sex + "000_" + part.replace("udw_", "udp_", 1))
-        packages[slot] = "CP_" + guess.removeprefix("SK_")
-    folder = cache / "part-presets"
-    folder.mkdir(exist_ok=True)
-    assets = extract(packages.values(), folder, exe, pak)
-    for slot, package in packages.items():
-        if package not in assets:
-            continue
-        try:
-            ref = primary_mesh(assets[package])
-        except (ValueError, OSError, struct.error) as exc:
-            print(f"Cannot read {package} mesh selection: {exc}", flush=True)
-            continue
-        if ref:
-            from paths import mesh_refs
-            mesh = ref.rsplit("/", 1)[-1]
-            if mesh in mesh_refs and mesh_refs[mesh] != ref:
-                raise ValueError(f"同一角色包含不同路径的同名网格：{mesh}")
-            mesh_refs[mesh] = ref
-            parts[slot] = mesh
-            if slot in missing:
-                missing.remove(slot)
+        if slot == "underwear" and key.startswith("udw_") and key not in rows:
+            key = "udp_" + key[4:]
+        location, refs = rows.get(key, (None, {}))
+        if location != LOCATIONS[slot] and not (slot == "underwear" and location == "UnderwearUpper"):
+            raise ValueError(f"{slot}={key} 在游戏部件表中没有对应槽位")
+        package = refs.get(variant) or refs.get(base)
+        if not package:
+            raise ValueError(f"{slot}={key} 在游戏部件表中没有 {variant} 或 {base} 的资源")
+        packages[slot] = package
     return packages
+
+
+def mesh_list(names, data):
+    count, = struct.unpack_from("<i", data)
+    pos = 4
+    if not 0 <= count <= (len(data) - pos) // 12:
+        raise ValueError("Invalid mesh list size")
+    refs = []
+    for _ in range(count):
+        path = name_at(names, data, pos)
+        subpath_size, = struct.unpack_from("<i", data, pos + 8)
+        pos += 12
+        if subpath_size:
+            raise ValueError(f"Unsupported mesh subobject in {path}")
+        if path == "None":
+            refs.append(None)
+            continue
+        package, sep, obj = path.partition(".")
+        if not package.startswith("/Game/") or not sep or not obj.startswith("SK_"):
+            raise ValueError(f"Invalid mesh reference {path}")
+        refs.append(package if obj == package.rsplit("/", 1)[-1] else path)
+    if pos != len(data):
+        raise ValueError("Unexpected data after mesh list")
+    return tuple(refs)
+
+
+@dataclass
+class Part:
+    meshes: tuple
+    mirrored: tuple
+    default: int
+    hair_type: int
+    inner_type: int
+    coordinates: list
+
+
+def read_part(asset):
+    header = asset.read_bytes()
+    names = names_from_header(header)
+    fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
+    def integer(field, default):
+        return struct.unpack("<i", fields[field][1])[0] if field in fields else default
+    def meshes(field):
+        return mesh_list(names, fields[field][1]) if field in fields else ()
+    coords = []
+    if "CoordinateList" in fields:
+        data = fields["CoordinateList"][1]
+        count, = struct.unpack_from("<i", data)
+        if count:
+            # UE's inner StructProperty tag contains a struct name, GUID and GUID flag.
+            if name_at(names, data, 12) != "StructProperty" or data[52] or count < 0:
+                raise ValueError(f"Unsupported CoordinateList in {asset.stem}")
+            pos = 53
+            for _ in range(count):
+                row, pos = properties(names, data, pos)
+                target = name_at(names, row["TargetLocation"][1], 0).split("::")[-1]
+                ref, = struct.unpack("<i", row["TargetParts"][1])
+                mesh_id, = struct.unpack("<i", row["MeshID"][1])
+                coords.append((target, import_name(header, names, ref) if ref else None, mesh_id))
+            if pos != len(data):
+                raise ValueError(f"Invalid CoordinateList in {asset.stem}")
+    return Part(meshes("MeshList"), meshes("MeshMirrorList"), integer("DefaultMeshID", 0),
+                integer("HairType", -1), integer("UnderwearType", -1), coords)
+
+
+def outfit_mesh(slot, part, equipped, locations, mirrored):
+    options = part.mirrored if mirrored and part.mirrored else part.meshes
+    if not options:
+        return None
+    index = part.default
+    for location, target, mesh_id in part.coordinates:
+        if locations.get(location) == target:
+            if not 0 <= mesh_id < len(options):
+                warn(f"{slot} 与 {location} 的搭配规则指定 MeshID={mesh_id}，列表中没有此项，已跳过该部件")
+                return None
+            index = mesh_id
+            break
+    if len(options) > 1:
+        if slot == "hair":
+            index = max([index] + [p.hair_type for p in equipped.values()])
+        elif slot in {"underwear", "underwear_upper"}:
+            index = max([index] + [p.inner_type for p in equipped.values()])
+    if not 0 <= index < len(options):
+        raise ValueError(f"{slot} 选择 MeshID={index}，部件只提供 {len(options)} 项网格")
+    return options[index]
+
+
+def resolve_parts(appearance, cache, exe, pak):
+    tables_folder = cache / "body-shape"
+    presets_folder = cache / "part-presets"
+    for folder in (tables_folder, presets_folder):
+        folder.mkdir(parents=True, exist_ok=True)
+    needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
+                      for s in ("underwear", "underwear_upper"))
+    required = [MAIN_TABLE, INNER_TABLE] if needs_inner else [MAIN_TABLE]
+    tables = extract(required, tables_folder, exe, pak)
+    if absent := set(required) - tables.keys():
+        raise ValueError("缺少角色部件表 " + ", ".join(sorted(absent)))
+    rows = read_part_table(tables[MAIN_TABLE])
+    if needs_inner:
+        rows.update(read_part_table(tables[INNER_TABLE]))
+    packages = saved_packages(rows, appearance, LOCATIONS)
+    assets = extract(packages.values(), presets_folder, exe, pak)
+    if absent := set(packages.values()) - assets.keys():
+        raise ValueError("缺少存档引用的游戏部件 " + ", ".join(sorted(absent)))
+    equipped = {slot: read_part(assets[name]) for slot, name in packages.items()}
+    locations = {LOCATIONS[slot]: name for slot, name in packages.items()}
+    parts = {}
+    for slot, cp in packages.items():
+        part = equipped[slot]
+        ref = outfit_mesh(slot, part, equipped, locations, slot == "hair" and appearance.get("hair_mirror"))
+        if ref is None:
+            print(f"{slot}: {cp} 未指定可见网格", flush=True)
+            continue
+        name = ref.rsplit("/", 1)[-1].split(".")[-1]
+        if name in mesh_refs and mesh_refs[name] != ref:
+            raise ValueError(f"同一角色包含不同路径的同名网格：{name}")
+        parts[slot] = name
+        mesh_refs[name] = ref
+        print(f"{slot}: {cp} -> {ref}", flush=True)
+    return parts, packages

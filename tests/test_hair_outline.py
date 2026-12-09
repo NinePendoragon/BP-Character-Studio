@@ -63,6 +63,21 @@ class HairOutlineTests(unittest.TestCase):
         np.testing.assert_array_equal(got[:, 3], 1)
         self.assertEqual(source.colorspace_settings.name, "Non-Color")
 
+    def test_strand_coverage_is_filtered_after_converting_native_texels(self):
+        from hair_shader import strand_coverage
+        source = MagicMock(size=(3, 1))
+        source.name = "hair_DI"
+        di = np.float32([[.45, 0, 0, 1], [.55, 0, 0, 1], [.75, 0, 0, 1]])
+        source.pixels.foreach_get.side_effect = lambda buf: np.copyto(buf, di.ravel())
+        images = MagicMock()
+        images.get.return_value = None
+        with patch.dict("sys.modules", bpy=SimpleNamespace(data=SimpleNamespace(images=images))):
+            strand_coverage(MagicMock(), source)
+        images.new.assert_called_once_with("BP strand coverage hair_DI", 3, 1, alpha=False)
+        coverage = images.new.return_value.pixels.foreach_set.call_args.args[0].reshape(3, 4)
+        np.testing.assert_allclose(coverage[:, 0], [0, .5, 1], atol=1e-6)
+        images.new.return_value.pack.assert_called_once()
+
     def test_multiline_master_highlight_parameter_and_instance_precedence(self):
         from materials import material_scalar
 

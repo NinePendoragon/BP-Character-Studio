@@ -13,45 +13,10 @@ from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, m
 
 
 def resolve(a):
-    names = set(json.loads((HERE / "mesh-names.json").read_text()))
-    sex = {0: "M", 1: "F"}[a["gender"]]
-    face = a["face_type"]
-    selected = {}
-    missing = []
-    for slot in ("upper", "lower", "gloves", "shoes", "face", "line", "eye", "nose",
-                 "mouth", "brow", "hair", "hat", "underwear", "beard"):
-        part = a.get(slot, {}).get("parts_name")
-        if not part or part == "None":
-            continue
-        prefix = sex + "000"
-        if slot in {"line", "eye", "nose", "mouth", "brow"}:
-            prefix = f"{sex}{face}00"
-            part = re.sub(r"_(\d)_", r"_0\1_", part)
-        if part == "face_root":
-            part = f"fac_{face:03}"
-        if slot == "hair":
-            part = part.replace("har_f_", "har_").replace("har_m_", "har_")
-            for short, full in (("pny","pony"), ("twn","twin"), ("sht","short")):
-                part = part.replace(f"har_{short}_", f"har_{full}_")
-            if a.get("hair_mirror"):
-                part += "_FLP"
-        if slot == "underwear":
-            part = part.replace("udw_", "udp_", 1)
-        mesh = f"SK_CH_{prefix}_{part}"
-        if slot == "shoes" and mesh not in names and mesh + "_hl_" in names:
-            mesh += "_hl_"
-        if slot.startswith("accessory") and mesh not in names:
-            mesh = f"SK_CH_C000_{part}"
-        if slot.startswith("accessory") and mesh not in names:
-            mesh = f"SM_CH_C000_{part}"
-        if mesh in names:
-            selected[slot] = mesh
-        else:
-            missing.append(slot)
-    head_back = f"SK_CH_{sex}000_hdb_001"
-    if head_back in names:
-        selected["head_back"] = head_back
-    return selected, missing
+    """Shared entry for standalone mesh repair scripts."""
+    from player_parts import resolve_parts
+    parts, _ = resolve_parts(a, CACHE, umodel(), PAK_DIR)
+    return parts, []
 
 
 def static_accessory(cache, name, export):
@@ -82,7 +47,7 @@ def static_accessory(cache, name, export):
     return asset
 
 
-def import_part(asset, slot, *, rebuilding_face=False):
+def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
     if asset.suffix.lower() != ".gltf" or slot.startswith("accessory") or replaced:
@@ -92,7 +57,8 @@ def import_part(asset, slot, *, rebuilding_face=False):
     model = json.loads(asset.read_text(encoding="utf-8"))
     from ear_outline import prepare
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
-    restored = has_outline and prepare(model, asset.parent)
+    prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper)
+    restored = any(m.get("name", "").startswith("BP outline ") for m in model.get("materials", []))
     outlines = {i for i, mat in enumerate(model.get("materials", []))
                 if mat.get("name", "").lower().startswith("m_ch_outline_")
                 and mat["name"].lower() != "m_ch_outline_nose_c000"}
@@ -103,7 +69,7 @@ def import_part(asset, slot, *, rebuilding_face=False):
         if surface:
             removed += len(primitives) - len(surface)
             mesh["primitives"] = surface
-    if not removed and not restored:
+    if not removed and not prepared:
         bpy.ops.import_scene.gltf(filepath=str(asset))
         return
     # The glTF's relative buffer URIs must resolve next to the original.
@@ -152,6 +118,10 @@ def prepare_textures(appearance, parts, cache, export):
     return selected
 
 
+class CharacterResourceError(ValueError):
+    pass
+
+
 def run(save):
     import bpy
     rows = appearances(save)
@@ -159,11 +129,18 @@ def run(save):
         raise ValueError("Expected one character with appearance data in the save")
     if len(rows) > 1:
         import tempfile
+        failures = []
         for index, row in enumerate(rows, 1):
             with tempfile.TemporaryDirectory() as folder:
                 single = Path(folder) / f"{save.stem}-{index}.json"
                 single.write_text(json.dumps({"characreate": row}))
-                run(single)
+                try:
+                    run(single)
+                except CharacterResourceError as exc:
+                    failures.append(str(exc))
+                    print(exc, flush=True)
+        if failures:
+            raise CharacterResourceError("\n".join(failures))
         return
     from ear_outline import style
     style.cache_clear()
@@ -172,7 +149,7 @@ def run(save):
     quality_notes.clear()
     mesh_paths = {}
     appearance = rows[0]
-    parts, missing = resolve(appearance)
+    missing = []
     exe = umodel()
     cache = CACHE
     cache.mkdir(parents=True, exist_ok=True)
@@ -181,19 +158,18 @@ def run(save):
     key = pak_key(pak.resolve())
     if key:
         os.environ["BP_CHARACTER_KEY"] = key
-    from player_parts import resolve_costume
-    costume_packages = resolve_costume(appearance, parts, missing, cache, exe, pak)
+    from player_parts import COSTUME, resolve_parts
+    try:
+        parts, packages = resolve_parts(appearance, cache, exe, pak)
+    except (OSError, ValueError) as exc:
+        raise CharacterResourceError(f"{save.stem}：{exc}") from exc
+    costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import underwear_coverage
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
     inner_mesh = None
     if omit_inner_mesh:
         inner_mesh = parts.pop("underwear", None)
-        if "underwear" in missing:
-            missing.remove("underwear")
         print(f"Equipped clothing occupies the underwear slot: skipping {inner_mesh or costume_packages['underwear']} including its skin", flush=True)
-    required_missing = [slot for slot in missing if not slot.startswith("accessory")]
-    if required_missing:
-        raise ValueError("Unresolved character parts: " + ", ".join(required_missing))
     if not parts:
         raise ValueError("No matching meshes")
     def export_texture(asset):
@@ -207,7 +183,7 @@ def run(save):
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
     for slot, name in parts.items():
-        def export_mesh(package=mesh_refs.get(name, name)):
+        def export_mesh(package=mesh_refs.get(name, name).split(".", 1)[0]):
             args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
                     "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
             code = subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
@@ -232,10 +208,14 @@ def run(save):
                 if name in mesh_refs and mesh_file(name, required=False) is None:
                     # Older UModel builds search by basename. Verify the full output path below.
                     export_mesh(name)
-                asset = mesh_file(name)
+                asset = mesh_file(name, required=False)
+                if asset is None:
+                    raise CharacterResourceError(
+                        f"{save.stem}：{slot} / {packages[slot]} 缺少游戏网格或 UModel 未能导出 {mesh_refs[name]}")
         mesh_paths[slot] = asset.relative_to(cache).as_posix()
         before = set(bpy.data.objects)
-        import_part(asset, slot, rebuilding_face=rebuilding_face)
+        import_part(asset, slot, rebuilding_face=rebuilding_face,
+                    glove_upper=parts.get("upper") if slot == "gloves" else None)
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
         if rig is None:
@@ -292,6 +272,7 @@ def run(save):
                     tex.image = bpy.data.images.load(str(paths[0]), check_existing=True)
                     tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
                     material["bp_diffuse"] = paths[0].stem
+    bpy.context.scene["bp_part_packages"] = json.dumps(packages)
     bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
     if inner_mesh:
         bpy.context.scene["bp_replaced_inner_mesh"] = inner_mesh
@@ -304,13 +285,21 @@ def run(save):
         from face_shape import pose_asset, read_poses
         adjustments = None
         if appearance.get("eye_angle") or appearance.get("eyebrow_angle"):
-            asset = pose_asset(appearance, cache, exe, pak)
+            asset = pose_asset(packages.get("face"), cache, exe, pak)
             if asset:
                 adjustments = read_poses(asset)
                 bpy.context.scene["bp_face_shape_source"] = asset.stem
             else:
                 print("Face angles: selected face has no FacialPoseAssetDfm", flush=True)
-        rebuild_face(parts, adjustments)
+        from eyelid_fit import neutral_poses
+        neutral, sources = neutral_poses(packages, cache, exe, pak)
+        bpy.context.scene["bp_orbital_poses"] = json.dumps(sources)
+        print("Neutral eye and brow: " + ", ".join(sources.values()), flush=True)
+        from part_presets import extract
+        orbital_cache = cache / "orbital-meshes"
+        orbital_cache.mkdir(exist_ok=True)
+        orbital = extract([parts[s] for s in ("eye", "brow")], orbital_cache, exe, pak)
+        rebuild_face(parts, adjustments, neutral, {s: orbital[parts[s]] for s in ("eye", "brow") if parts[s] in orbital})
     else:
         warn("面部组件不完整，已跳过面部重建")
     from materials import apply as restore_materials
@@ -340,8 +329,6 @@ def run(save):
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     mark_surfaces(bpy.context.scene)
     body = join_character()
-    from eyelid_fit import mask_face_overlays
-    mask_face_overlays(body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
     if covered_cloth:
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
@@ -351,6 +338,15 @@ def run(save):
     from body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
     eevee = bpy.context.scene.eevee
+    eevee.shadow_ray_count = max(eevee.shadow_ray_count, 4)
+    eevee.shadow_step_count = max(eevee.shadow_step_count, 12)
+    eevee.use_shadow_jitter_viewport = True
+    if bpy.context.scene.world:
+        bpy.context.scene.world.use_sun_shadow_jitter = True
+    for light in bpy.data.lights:
+        if light.use_shadow:
+            light.use_shadow_jitter = True
+    eevee.taa_render_samples = max(eevee.taa_render_samples, 128)
     if 0 < eevee.taa_samples < 64:
         eevee.taa_samples = 64
     # Store a character-sized view in the startup workspace.
@@ -388,7 +384,7 @@ def run(save):
             space.overlay.show_relationship_lines = False
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
-    report = {"pak_version": cache.name, "meshes": mesh_paths, "materials": materials_used,
+    report = {"pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,
               "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
                            "evaluated_faces": visible_outlines},
               "selected_textures": selected,

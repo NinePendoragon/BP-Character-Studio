@@ -189,6 +189,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         setting = re.search(r"Name=BundleHairGradationHeightOffset\s*\}\s*ParameterValue\s*=\s*([-\d.]+)", props.read_text(errors="replace"))
                         if setting:
                             offset = float(setting[1])
+                from materials import has_upper_shader
+                game_upper = (slot == "upper" and "skin" not in lower
+                              and {"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      tint_from_mask=hair_mask, gradient=gradient, hair_mesh=hair_mesh, hair_offset=offset,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
@@ -196,9 +199,13 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                      range_setting=a.get("hair_gradation_range",0),
                      shadows=shadow if hair_mask else None,
                      switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
+                     game_upper=game_upper,
+                     vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
                      outfit=slot in {"upper","lower","gloves","shoes"} and "skin" not in lower)
                 if not baked:
                     warn(f"{name}：未能烘焙染色贴图")
+                elif game_upper:
+                    mat["bp_albedo_method"] = "Game D × lerp(white, ID dye, DI blue)"
                 elif slot in {"upper","lower","gloves","shoes"} and "skin" not in lower and {"Dye mask", "Packed detail"} <= maps.keys():
                     warn(f"{name}：服装细节使用近似混合强度 37%")
             else:

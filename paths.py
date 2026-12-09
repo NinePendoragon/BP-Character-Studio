@@ -64,7 +64,10 @@ def unique_asset(root, filename, *, companion=None):
 def mesh_file(name, *, required=True):
     ref = mesh_refs.get(name)
     if ref:
-        path = CACHE / (ref.lstrip("/") + ".gltf")
+        package, _, obj = ref.partition(".")
+        path = CACHE / (package.lstrip("/") + ".gltf")
+        if obj:
+            path = path.with_name(obj + ".gltf")
         path = path if path.is_file() else None
     else:
         path = unique_asset(CACHE, name + ".gltf")

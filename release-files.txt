@@ -14,6 +14,7 @@ ear_outline.py
 export-character.cmd
 export-character.ps1
 eyelid_fit.py
+orbital_weights.py
 face_outline.py
 face_seams.py
 face_shape.py

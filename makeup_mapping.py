@@ -93,8 +93,9 @@ def bind_coordinates(objects, pivot):
     for obj in objects:
         mesh = obj.data
         attr = mesh.attributes.get("bp_makeup_bind_cm")
-        if attr is None:
-            attr = mesh.attributes.new("bp_makeup_bind_cm", "FLOAT_VECTOR", "POINT")
+        if attr is not None:
+            continue  # Reconstructed face already carries original game bind positions.
+        attr = mesh.attributes.new("bp_makeup_bind_cm", "FLOAT_VECTOR", "POINT")
         points = np.asarray([tuple(obj.matrix_world @ v.co - pivot) for v in mesh.vertices])
         points *= (100, -100, 100)
         attr.data.foreach_set("vector", np.ascontiguousarray(points, dtype=np.float32).ravel())
