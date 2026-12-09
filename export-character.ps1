@@ -69,11 +69,11 @@ function Get-ToolPaths {
     }
 }
 
-function Save-ToolPaths($blender, $umodel, $paks) {
+function Save-ToolPaths($blender, $umodel, $paks, $outlines = $saved.outlines) {
     $configDir = Split-Path -Parent $config
     try {
         [IO.Directory]::CreateDirectory($configDir) | Out-Null
-        $settings = @{blender=$blender; umodel=$umodel; paks=$paks} | ConvertTo-Json
+        $settings = @{blender=$blender; umodel=$umodel; paks=$paks; outlines=$outlines} | ConvertTo-Json
         $temp = Join-Path $configDir ([IO.Path]::GetRandomFileName())
         try {
             [IO.File]::WriteAllText($temp, $settings)

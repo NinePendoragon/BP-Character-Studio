@@ -19,13 +19,13 @@
 
 ## 为用户发布更新
 
-1. 在 `VERSION` 写入新的版本标签，例如 `v0.1.0-beta.4` 或 `v0.1.0`。有新增或删除的运行文件时，同步修改 `release-files.txt`。
+1. 在 `VERSION` 写入新的版本标签，例如 `v0.1.0-beta.5` 或 `v0.1.0`。有新增或删除的运行文件时，同步修改 `release-files.txt`。
 2. 在源码目录运行 `python3 tools/package_release.py`（Windows 也可以用 `py -3 tools/package_release.py`）。Windows 压缩包会生成在项目目录的上一级。在 Windows PowerShell 运行 `.\tests\test-update.ps1` 可验证本地更新流程。
 3. 在本仓库创建与 `VERSION` 同名的 GitHub Release，把打好的 `BP-Character-Studio-<版本标签>.zip` 作为附件上传并发布。测试版勾选 **Set as a pre-release**。应用从已发布的 Release 读取附件及其校验值。
 
 ## 当前版本
 
-本版为 Windows x64 测试版 0.1.0 Beta 3。身体、服装、脸和头发合并到角色网格中，配饰默认跳过。游戏光照、部分头发高光和服装材质为近似还原，当前验证集中在 Blender 4.4.1 和已有角色样本上。
+本版为 Windows x64 测试版 0.1.0 Beta 7。头发现在读取游戏 DI 红通道的发束暗纹及材质中的高光参数。图形界面首次使用默认开启描边，之后记住导出时的选择。发型染色烘焙保留游戏 DI 和 ID 的原始尺寸。普通玩家发型的描边读取游戏网格中的发束权重，并随观察距离调整线宽与遮挡。修正了女性胸围滑杆的骨骼绑定，胸部及其衣料会围绕游戏指定的蒙皮关节变形。身体、服装、脸和头发合并到角色网格中，配饰默认跳过。游戏光照、部分头发高光和服装材质为近似还原，当前验证集中在 Blender 4.4.1 和已有角色样本上。
 
 ## 源码入口
 

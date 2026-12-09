@@ -337,7 +337,7 @@ def run(save):
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
     smooth_body_seams(bpy.context.scene)
-    from character_outline import mark_surfaces, add_outline_switch
+    from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     mark_surfaces(bpy.context.scene)
     body = join_character()
     from eyelid_fit import mask_face_overlays
@@ -357,6 +357,13 @@ def run(save):
     from mathutils import Vector, Euler
     import math
     visible_body = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    outline_faces = count_outline_faces(body.data)
+    visible_outlines = count_outline_faces(visible_body.data)
+    if outlines_enabled and visible_outlines == 0:
+        warn("已选择描边，但最终网格没有可显示的游戏描边面")
+    elif not outlines_enabled and visible_outlines:
+        warn("描边已关闭，但求值后的网格仍有描边面")
+    print(f"Native outline faces: {visible_outlines} enabled / {outline_faces} available", flush=True)
     corners = [visible_body.matrix_world @ Vector(v) for v in visible_body.bound_box]
     center = sum(corners, Vector((0, 0, 0))) / 8
     height = max(p.z for p in corners) - min(p.z for p in corners)
@@ -382,6 +389,8 @@ def run(save):
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
     report = {"pak_version": cache.name, "meshes": mesh_paths, "materials": materials_used,
+              "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
+                           "evaluated_faces": visible_outlines},
               "selected_textures": selected,
               "warnings": sorted(quality_notes)}
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)

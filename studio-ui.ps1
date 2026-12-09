@@ -15,7 +15,11 @@ $ui.BlenderPath.Text = [string]$Paths.blender
 $ui.UModelPath.Text = [string]$Paths.umodel
 $ui.PaksPath.Text = [string]$Paths.paks
 $ui.Settings.IsExpanded = !($Paths.blender -and $Paths.umodel -and $Paths.paks)
-$ui.Outlines.IsChecked = $env:BP_OUTLINE -eq '1'
+$ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
+    $env:BP_OUTLINE -eq '1'
+} elseif ($saved.outlines -is [bool]) {
+    $saved.outlines
+} else { $true }
 $ui.OpenFolder.IsEnabled = [IO.Directory]::Exists($outputFolder)
 $jobState = @{ process=$null; streams=@(); cancelled=$false; blender='' }
 $timer = New-Object Windows.Threading.DispatcherTimer
@@ -115,6 +119,8 @@ function Add-LogLine([string]$line) {
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq $outputFolder) {
             $notes = @($result.warnings | Where-Object { $_ -is [string] })
             $name = [IO.Path]::GetFileName($path)
+            $state = if ($name -like '*-outline-on.blend') { '描边已开启' } else { '描边已关闭' }
+            $name = "$state  ·  $name"
             $summary = if ($notes.Count) { "$name  ·  $($notes.Count) 项提示" } else { $name }
             $item = [pscustomobject]@{FullName=$path; Name=$summary; Warnings=$notes}
             [void]$ui.Models.Items.Add($item)
@@ -179,7 +185,7 @@ function Start-Export {
     if (!$paks) { throw '请选择包含 .pak 文件的蓝色协议游戏包目录。' }
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw 'AES 密钥应为 64 位十六进制，可带 0x 前缀。' }
-    Save-ToolPaths $blender $umodel $paks
+    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked)
     $scriptFile = Join-Path $PSScriptRoot 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender

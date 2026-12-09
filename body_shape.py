@@ -127,7 +127,12 @@ def bone_scales(groups, sliders):
             factor = scale_value(value, neutral, row["MinValue"], row["DefaultValue"], row["MaxValue"])
             if factor <= 0:
                 raise ValueError("Non-positive bone scale")
+            # The player CustomBoneScaleLocal binding maps source ID 26
+            # (L_Pectoral_OPT002) to the two skinned OPT003 joints. Scaling
+            # their parent also scales the rest offset to the breast pivot.
             name = row["BoneID"]
+            if name == "L_Pectoral_OPT002":
+                name = "L_Pectoral_OPT003"
             pair = name.replace("L_", "R_", 1) if name.startswith(("L_", "HLP_L_")) else name
             for target in dict.fromkeys((name, pair)):
                 scale = result.setdefault(target, [1., 1., 1.])

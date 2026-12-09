@@ -75,7 +75,7 @@ def material_scalar(material, key, fallback):
     number = r"([-+.\deE]+)"
     for props in material_chain(material):
         override = re.search(r"Name="+key+r"\s*\}\s*ParameterValue\s*=\s*"+number, props)
-        default = re.search(r"Value="+number+r", Name="+key+r",", props)
+        default = re.search(r"Value\s*=\s*"+number+r"(?:,\s*|\s+)Name\s*=\s*"+re.escape(key)+r"(?=,|\s|})", props)
         if override or default:
             return float((override or default)[1])
     return fallback

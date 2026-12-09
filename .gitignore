@@ -60,3 +60,6 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/windows-update.yml
+!/tests/test_body_shape.py
+!/hair_outline.py
+!/tests/test_hair_outline.py

@@ -69,3 +69,22 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches):
         return blend.outputs[0]
 
     return palette(inks), palette(shadows)
+
+
+def strand_coverage(tree, image):
+    """M_CH_ToonHair writes saturate((DiffuseMap.r - .5) * 10) per fragment."""
+    image.colorspace_settings.name = "Non-Color"
+    tex = tree.nodes.new("ShaderNodeTexImage")
+    tex.label = "Game hair DI (primary UV)"
+    tex.image = image
+    uv = tree.nodes.new("ShaderNodeTexCoord")
+    tree.links.new(uv.outputs["UV"], tex.inputs["Vector"])
+    channels = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(tex.outputs["Color"], channels.inputs[0])
+    ramp = tree.nodes.new("ShaderNodeMapRange")
+    ramp.label = "DI red · strand light coverage"
+    ramp.clamp = True
+    ramp.inputs["From Min"].default_value = 0.5
+    ramp.inputs["From Max"].default_value = 0.6
+    tree.links.new(channels.outputs["Red"], ramp.inputs["Value"])
+    return ramp.outputs["Result"]

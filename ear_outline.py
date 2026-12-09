@@ -5,6 +5,7 @@ from functools import lru_cache
 import numpy as np
 
 from face_outline import outline_material
+from hair_outline import HAIR_MATERIAL, WEIGHTS
 from materials import material_chain, material_scalar
 
 PREFIX = "BP outline "
@@ -18,6 +19,20 @@ def style(material):
     if definition is not None and width_cm is not None and width_cm > 0 and power is not None:
         return definition, width_cm / 100, power
     return None
+
+
+def append_vectors(model, binary, values, *, bounds=False):
+    binary.extend(bytes(-len(binary) % 4))
+    offset = len(binary)
+    binary.extend(values.astype("<f4").tobytes())
+    view = len(model["bufferViews"])
+    model["bufferViews"].append({"buffer": 0, "byteOffset": offset,
+                                 "byteLength": len(binary) - offset, "target": 34962})
+    acc = {"bufferView": view, "componentType": 5126, "count": len(values), "type": "VEC3"}
+    if bounds:
+        acc.update(min=values.min(0).tolist(), max=values.max(0).tolist())
+    model["accessors"].append(acc)
+    return len(model["accessors"]) - 1
 
 
 def prepare_shells(model, source):
@@ -39,23 +54,17 @@ def prepare_shells(model, source):
                 continue
             definition, width, power = settings
             colors = array(model, source, attrs["COLOR_0"])
-            red = colors[:, :1].astype(np.float32)
+            weights = colors[:, :3].astype(np.float32)
             if colors.dtype.kind != "f":
-                red /= np.iinfo(colors.dtype).max
+                weights /= np.iinfo(colors.dtype).max
+            red = weights[:, :1]
             positions = array(model, source, attrs["POSITION"])
             positions -= array(model, source, attrs["NORMAL"]) * (red * power * width)
             if not binary:
                 binary.extend(source)
-            binary.extend(bytes(-len(binary) % 4))
-            offset = len(binary)
-            binary.extend(positions.astype("<f4").tobytes())
-            view = len(model["bufferViews"])
-            model["bufferViews"].append({"buffer": 0, "byteOffset": offset,
-                                         "byteLength": positions.nbytes, "target": 34962})
-            attrs["POSITION"] = len(model["accessors"])
-            model["accessors"].append({"bufferView": view, "componentType": 5126, "count": len(positions),
-                                       "type": "VEC3", "min": positions.min(0).tolist(),
-                                       "max": positions.max(0).tolist()})
+            attrs["POSITION"] = append_vectors(model, binary, positions, bounds=True)
+            if name.casefold() == HAIR_MATERIAL:
+                attrs[WEIGHTS] = append_vectors(model, binary, weights)
             del attrs["COLOR_0"]
             if name not in new_materials:
                 new_materials[name] = len(materials)

@@ -21,6 +21,7 @@ face_surface.py
 game-palette.json
 hair_gradient.py
 hair_highlight.py
+hair_outline.py
 hair_palette.py
 hair_shader.py
 iris_material.py

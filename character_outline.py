@@ -2,11 +2,13 @@
 import re
 
 from ear_outline import PREFIX, style
+from hair_outline import HAIR_MATERIAL, WEIGHTS, connect_displacement, read_profile
+from paths import warn
 
 NATIVE = "bp_native_outline"
 
 
-def ink_shader(mat, rgb):
+def ink_shader(mat, rgb, profile=None):
     # Inverted hulls must disappear on their camera-facing outside wall.
     mat.diffuse_color = (*rgb, 1)
     mat.use_backface_culling = True
@@ -28,6 +30,8 @@ def ink_shader(mat, rgb):
     tree.links.new(ink.outputs[0], mix.inputs[1])
     tree.links.new(transparent.outputs[0], mix.inputs[2])
     tree.links.new(mix.outputs[0], out.inputs["Surface"])
+    if profile is not None:
+        connect_displacement(mat, out, geometry, profile)
 
 
 def mark_surfaces(scene):
@@ -44,12 +48,29 @@ def mark_surfaces(scene):
                 name = re.sub(r"\.\d{3}$", "", mat.name[len(PREFIX):])
                 definition, _, _ = style(name)
                 rgb = definition["pbrMetallicRoughness"]["baseColorFactor"][:3]
-                ink_shader(mat, rgb)
+                profile = None
+                if name.casefold() == HAIR_MATERIAL:
+                    if mesh.attributes.get(WEIGHTS) is None:
+                        raise ValueError(f"{name} 导入时丢失了游戏描边顶点权重")
+                    profile = read_profile(name)
+                    if profile is None:
+                        warn(f"{name} 缺少距离或深度参数，使用近景描边")
+                ink_shader(mat, rgb, profile)
                 prepared.add(mat)
 
         if native:
             attr = mesh.attributes.get(NATIVE) or mesh.attributes.new(NATIVE, "BOOLEAN", "FACE")
             attr.data.foreach_set("value", [p.material_index in native for p in mesh.polygons])
+
+
+def count_outline_faces(mesh):
+    attr = mesh.attributes.get(NATIVE)
+    if attr is None:
+        return 0
+    import numpy as np
+    flags = np.empty(len(attr.data), dtype=np.bool_)
+    attr.data.foreach_get("value", flags)
+    return int(np.count_nonzero(flags))
 
 
 def add_outline_switch(body, enabled):
