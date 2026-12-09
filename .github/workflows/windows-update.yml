@@ -1,0 +1,14 @@
+name: Windows updater test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check-update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build portable package
+        run: python tools/package_release.py
+      - name: Test portable updates in Windows PowerShell
+        shell: powershell
+        run: ./tests/test-update.ps1

@@ -1,4 +1,5 @@
 """Resolve occupied inner clothing slots from cooked player part definitions."""
+from paths import unique_asset
 import numpy as np
 
 
@@ -90,7 +91,7 @@ def underwear_coverage(packages, cache):
         package = packages.get(slot)
         if not package:
             continue
-        asset = next(folder.rglob(package + ".uasset"), None)
+        asset = unique_asset(folder, package + ".uasset", companion=".uexp")
         if asset and asset.with_suffix(".uexp").is_file():
             try:
                 for location in ("Underwear", "UnderwearUpper"):
@@ -102,7 +103,7 @@ def underwear_coverage(packages, cache):
     if not lower or not packages.get("underwear"):
         return lower, False
 
-    inner = next(folder.rglob(packages["underwear"] + ".uasset"), None)
+    inner = unique_asset(folder, packages["underwear"] + ".uasset", companion=".uexp")
     if inner and inner.with_suffix(".uexp").is_file():
         try:
             names = names_from_header(inner.read_bytes())

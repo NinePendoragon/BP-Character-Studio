@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
-from paths import iris_texture_stem, CACHE, umodel
+from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn
 
 
 def resolve(a):
@@ -120,6 +120,38 @@ def import_part(asset, slot, *, rebuilding_face=False):
         print(f"Excluded {removed} outline section(s) from {slot} ({asset.stem})", flush=True)
 
 
+def prepare_textures(appearance, parts, cache, export):
+    from lash_mask import asset_name as eyelash_asset
+    lash = eyelash_asset(appearance)
+    requests = []
+    if lash:
+        requests.append((lash, "Eyelash", "睫毛遮罩"))
+    for eye, side in (("eye_left", "左眼"), ("eye_right", "右眼")):
+        iris = re.fullmatch(r"[fm]_Iris_(\d+)", appearance.get(eye, {}).get("parts_name", ""), re.I)
+        if iris:
+            for suffix in ("D", "ID"):
+                requests.append((f"{iris_texture_stem(iris[1])}_{suffix}", "Eye", side + "虹膜"))
+    grad = re.fullmatch(r"[fm]_hairgradation_(\d+)", appearance.get("hair_gradation_parts_name", ""), re.I)
+    if grad and "hair" in parts:
+        requests.append((f"C000_gra_{grad[1]}_MASK", "Hair", "头发渐变"))
+    attempted = set()
+    selected = {}
+    for name, category, label in requests:
+        path = selected_texture(cache, name, category)
+        if path is None and name not in attempted:
+            attempted.add(name)
+            ref = f"/Game/Character/Common/Material/{category}/Texture/{name}"
+            export(ref)
+            if not selected_texture(cache, name, category):
+                export(name)
+            path = selected_texture(cache, name, category)
+        if path:
+            selected[name] = path.relative_to(cache).as_posix()
+        else:
+            warn(f"缺少{label}贴图：{name}.tga")
+    return selected
+
+
 def run(save):
     import bpy
     rows = appearances(save)
@@ -133,12 +165,18 @@ def run(save):
                 single.write_text(json.dumps({"characreate": row}))
                 run(single)
         return
+    from ear_outline import style
+    style.cache_clear()
+    asset_index.cache_clear()
+    mesh_refs.clear()
+    quality_notes.clear()
+    mesh_paths = {}
     appearance = rows[0]
     parts, missing = resolve(appearance)
     exe = umodel()
     cache = CACHE
-    cache.mkdir(exist_ok=True)
-    pak = Path(os.environ.get("BP_PAK_DIR", HERE.parent / "BLUEPROTOCOL/Content/Paks"))
+    cache.mkdir(parents=True, exist_ok=True)
+    pak = PAK_DIR
     from paths import pak_key
     key = pak_key(pak.resolve())
     if key:
@@ -158,34 +196,23 @@ def run(save):
         raise ValueError("Unresolved character parts: " + ", ".join(required_missing))
     if not parts:
         raise ValueError("No matching meshes")
-    from lash_mask import asset_name as eyelash_asset
-    lash = eyelash_asset(appearance)
-    if lash and not next(cache.rglob(lash+".tga"), None):
-        result = subprocess.run([str(exe), "-export", "-game=ue4.27", "-path="+str(pak),
-                                 "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), lash],
-                                cwd=cache, stdout=subprocess.DEVNULL)
-        if result.returncode:
-            print("Missing eyelash mask:", lash, flush=True)
-    for eye in ("eye_left","eye_right"):
-        iris = re.fullmatch(r"[fm]_Iris_(\d+)", appearance.get(eye,{}).get("parts_name",""), re.I)
-        if iris:
-            for suffix in ("D","ID"):
-                asset_name = f"{iris_texture_stem(iris[1])}_{suffix}"
-                if not next(cache.rglob(asset_name+".tga"),None):
-                    result = subprocess.run([str(exe), "-export", "-game=ue4.27", "-path="+str(pak),
-                                             "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), asset_name],
-                                            cwd=cache,stdout=subprocess.DEVNULL)
-                    if result.returncode:
-                        print("Missing iris texture:",asset_name,flush=True)
+    def export_texture(asset):
+        args = [str(exe), "-export", "-game=ue4.27", "-path="+str(pak), "-out="+str(cache)]
+        if key:
+            args.append("-aes="+key)
+        subprocess.run(args + [asset], cwd=cache, stdout=subprocess.DEVNULL, check=False)
+        asset_index.cache_clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
     for slot, name in parts.items():
-        def export_mesh():
+        def export_mesh(package=mesh_refs.get(name, name)):
             args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
-                    "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), name]
-            return subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
+                    "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
+            code = subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
+            asset_index.cache_clear()
+            return code
 
         if slot.startswith("accessory") and name.startswith("SM_"):
             from static_mesh import recover
@@ -199,11 +226,14 @@ def run(save):
                 print(f"Static mesh unavailable: {slot} ({name}); continuing", flush=True)
                 continue
         else:
-            asset = next(cache.rglob(name + ".gltf"), None)
+            asset = mesh_file(name, required=False)
             if asset is None:
-                if export_mesh():
-                    raise RuntimeError("UModel failed on " + slot)
-                asset = next(cache.rglob(name + ".gltf"))
+                export_mesh()
+                if name in mesh_refs and mesh_file(name, required=False) is None:
+                    # Older UModel builds search by basename. Verify the full output path below.
+                    export_mesh(name)
+                asset = mesh_file(name)
+        mesh_paths[slot] = asset.relative_to(cache).as_posix()
         before = set(bpy.data.objects)
         import_part(asset, slot, rebuilding_face=rebuilding_face)
         objects = set(bpy.data.objects) - before
@@ -244,14 +274,14 @@ def run(save):
                 if not material or material.get("bp_diffuse"):
                     continue
                 original = re.sub(r"\.\d{3}$", "", material.name)
-                definitions = list(cache.rglob(original + ".mat"))
+                definitions = asset_index(cache).get(os.path.normcase(original + ".mat"), ())
                 diffuse = {line.partition("=")[2].strip()
                            for definition in definitions
                            for line in definition.read_text(errors="replace").splitlines()
                            if line.startswith("Diffuse=")}
                 if len(diffuse) != 1:
                     continue
-                paths = list(cache.rglob(diffuse.pop() + ".tga"))
+                paths = asset_index(cache).get(os.path.normcase(diffuse.pop() + ".tga"), ())
                 if len(paths) != 1:
                     continue
                 material.use_nodes = True
@@ -282,9 +312,10 @@ def run(save):
                 print("Face angles: selected face has no FacialPoseAssetDfm", flush=True)
         rebuild_face(parts, adjustments)
     else:
-        print("Facial rebuild skipped: required source meshes unavailable", flush=True)
+        warn("面部组件不完整，已跳过面部重建")
     from materials import apply as restore_materials
-    restore_materials()
+    selected = prepare_textures(appearance, parts, cache, export_texture)
+    restore_materials(export_texture)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
     from clothing_fit import covered_underwear, mask_covered_cloth
@@ -301,12 +332,7 @@ def run(save):
     eye_rows = load_game_palette(cache, exe, pak)
     apply_colors(appearance, presets, hair_tables, eye_rows, parts.get("hair"))
     from makeup import apply as apply_makeup
-    def export_makeup(asset):
-        args = [str(exe), "-export", "-game=ue4.27", "-path="+str(pak), "-out="+str(cache)]
-        if key:
-            args.append("-aes="+key)
-        subprocess.run(args+[asset],cwd=cache,stdout=subprocess.DEVNULL,check=False)
-    apply_makeup(appearance, cache, export_makeup, exe, pak)
+    apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
@@ -353,9 +379,15 @@ def run(save):
                                   else "MATERIAL")
             space.shading.studiolight_intensity = 0.7
             space.overlay.show_relationship_lines = False
+    materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
+                      if m and "bp_color_record" in m}
+    report = {"pak_version": cache.name, "meshes": mesh_paths, "materials": materials_used,
+              "selected_textures": selected,
+              "warnings": sorted(quality_notes)}
+    bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
     bpy.ops.file.pack_all()
     import datetime
-    folder = HERE / "output"
+    folder = STUDIO_HOME / "output"
     folder.mkdir(exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     outline_label = "outline-on" if outlines_enabled else "outline-off"
@@ -364,7 +396,7 @@ def run(save):
     if "FINISHED" not in saved or not dest.is_file():
         raise RuntimeError(f"Blender could not save {dest}")
     if os.environ.get("BP_STUDIO_GUI") == "1":
-        print("BP_STUDIO_MODEL " + json.dumps(str(dest.resolve()), ensure_ascii=True), flush=True)
+        print("BP_STUDIO_MODEL " + json.dumps({"path": str(dest.resolve()), "warnings": report["warnings"]}, ensure_ascii=True), flush=True)
 
 
 if __name__ == "__main__":

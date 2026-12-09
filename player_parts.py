@@ -41,7 +41,7 @@ def primary_mesh(asset):
         return None
     path = names[ref]
     mesh = path.rsplit("/",1)[-1].split(".")[-1]
-    return mesh if path.startswith("/Game/") and mesh.startswith("SK_CH_") else None
+    return path.split(".", 1)[0] if path.startswith("/Game/") and mesh.startswith("SK_CH_") else None
 
 
 def resolve_costume(appearance, parts, missing, cache, exe, pak):
@@ -61,11 +61,16 @@ def resolve_costume(appearance, parts, missing, cache, exe, pak):
         if package not in assets:
             continue
         try:
-            mesh = primary_mesh(assets[package])
+            ref = primary_mesh(assets[package])
         except (ValueError, OSError, struct.error) as exc:
             print(f"Cannot read {package} mesh selection: {exc}", flush=True)
             continue
-        if mesh:
+        if ref:
+            from paths import mesh_refs
+            mesh = ref.rsplit("/", 1)[-1]
+            if mesh in mesh_refs and mesh_refs[mesh] != ref:
+                raise ValueError(f"同一角色包含不同路径的同名网格：{mesh}")
+            mesh_refs[mesh] = ref
             parts[slot] = mesh
             if slot in missing:
                 missing.remove(slot)

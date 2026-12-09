@@ -3,7 +3,7 @@ import colorsys
 import json
 import re
 import struct
-from paths import iris_texture_stem, ROOT, CACHE
+from paths import iris_texture_stem, ROOT, CACHE, selected_texture, unique_asset, warn
 from materials import textures
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
@@ -63,7 +63,7 @@ def skin_rgb(part):
 
 
 def authored_colors(name):
-    props = next(CACHE.rglob(name + ".props.txt"), None)
+    props = unique_asset(CACHE, name + ".props.txt")
     if props is None:
         return {}
     return {key:tuple(map(float,rgb)) for key,*rgb in VECTOR.findall(props.read_text(errors="replace"))}
@@ -115,7 +115,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 iris = re.fullmatch(r"[fm]_Iris_(\d+)", part["parts_name"], re.I)
                 if iris:
                     for role, suffix in (("Base Color","D"),("Dye mask","ID")):
-                        path = next(CACHE.rglob(f"{iris_texture_stem(iris[1])}_{suffix}.tga"), None)
+                        path = selected_texture(CACHE, f"{iris_texture_stem(iris[1])}_{suffix}", "Eye")
                         if path:
                             maps[role] = path
                 source = "saved iris HSV, game mask order Black/Blue/Green/Red"
@@ -169,22 +169,27 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
             else:
                 continue
             if inks[0] is None:
+                warn(f"{name}：无法解析存档选定的配色")
                 continue
+            if "approximate" in source:
+                warn(f"{name}：使用近似配色")
+            elif "unverified" in source:
+                warn(f"{name}：染色饱和度和明度调整尚未验证")
             rgb = (*inks[0], 1)
             mat.diffuse_color = rgb
             if "Base Color" in maps:
                 hair_mask = (slot == "hair" and "Dye mask" in maps
                              and maps["Base Color"].stem.upper().endswith("_DI"))
                 grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask else None
-                gradient = next(CACHE.rglob(f"C000_gra_{grad_name[1]}_MASK.tga"),None) if grad_name else None
+                gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
                 offset = 0.0
                 if gradient:
-                    props = next(CACHE.rglob(name + ".props.txt"), None)
+                    props = unique_asset(CACHE, name + ".props.txt")
                     if props:
                         setting = re.search(r"Name=BundleHairGradationHeightOffset\s*\}\s*ParameterValue\s*=\s*([-\d.]+)", props.read_text(errors="replace"))
                         if setting:
                             offset = float(setting[1])
-                bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
+                baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      tint_from_mask=hair_mask, gradient=gradient, hair_mesh=hair_mesh, hair_offset=offset,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
                      height_setting=a.get("hair_gradation_height",0),
@@ -192,6 +197,10 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                      shadows=shadow if hair_mask else None,
                      switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      outfit=slot in {"upper","lower","gloves","shoes"} and "skin" not in lower)
+                if not baked:
+                    warn(f"{name}：未能烘焙染色贴图")
+                elif slot in {"upper","lower","gloves","shoes"} and "skin" not in lower and {"Dye mask", "Packed detail"} <= maps.keys():
+                    warn(f"{name}：服装细节使用近似混合强度 37%")
             else:
                 mat.use_nodes = True
                 shader = next((n for n in mat.node_tree.nodes if n.type=="BSDF_PRINCIPLED"),None)
@@ -200,6 +209,10 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
             if slot in {"face_surface", "head_back", "face"} and "_skin_" in lower:
                 from materials import apply_face_detail
                 apply_face_detail(mat, maps)
+            mat["bp_color_record"] = json.dumps({
+                "source": source, "colors": [[float(value) for value in ink] if ink is not None else None for ink in inks],
+                "maps": {role: path.relative_to(CACHE).as_posix() for role, path in maps.items()}
+            }, sort_keys=True)
             mat["bp_color_source"] = source
             mat["bp_saved_tint"] = True
     for screen in bpy.data.screens:

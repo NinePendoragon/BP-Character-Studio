@@ -1,7 +1,17 @@
-﻿param([switch]$Gui)
+﻿param([switch]$Gui, [string]$BaseDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-$game = Split-Path -Parent $PSScriptRoot
+if (!$BaseDirectory) {
+    $BaseDirectory = $PSScriptRoot
+    . (Join-Path $PSScriptRoot 'studio-update.ps1')
+    $active = Get-ActiveStudioDirectory $BaseDirectory
+    if ($active -ne $PSScriptRoot) {
+        & (Join-Path $active 'export-character.ps1') -Gui:$Gui -BaseDirectory $BaseDirectory
+        exit $LASTEXITCODE
+    }
+}
+$env:BP_STUDIO_HOME = $BaseDirectory
+$game = Split-Path -Parent $BaseDirectory
 $drive = [IO.Path]::GetPathRoot($PSScriptRoot)
 $config = Join-Path $env:LOCALAPPDATA 'BP Character Studio\paths.json'
 $saved = $null
@@ -45,8 +55,8 @@ function Get-ToolPaths {
     $blenderPaths = @($saved.blender, $install, (Get-Command blender.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source), (Join-Path $drive 'Blender\blender.exe'))
     $umodelPaths = @($saved.umodel)
     foreach ($name in 'umodel_64.exe', 'umodel.exe') {
-        $umodelPaths += Join-Path $PSScriptRoot $name
-        $umodelPaths += Join-Path $PSScriptRoot "umodel_win32\$name"
+        $umodelPaths += Join-Path $BaseDirectory $name
+        $umodelPaths += Join-Path $BaseDirectory "umodel_win32\$name"
         $umodelPaths += Join-Path $game "umodel_win32\$name"
         $umodelPaths += (Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
     }

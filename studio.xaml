@@ -16,7 +16,7 @@
   </Window.Resources>
   <DockPanel LastChildFill="True">
     <Border DockPanel.Dock="Top" Background="#153748" Padding="24,16">
-      <DockPanel><TextBlock DockPanel.Dock="Right" Foreground="#B4DBE3" VerticalAlignment="Center" Text="BP Character Studio"/>
+      <DockPanel><Button x:Name="CheckUpdate" DockPanel.Dock="Right" Content="检查更新"/>
         <TextBlock Foreground="White" FontWeight="SemiBold" FontSize="24" Text="角色模型导出"/></DockPanel>
     </Border>
     <Border DockPanel.Dock="Bottom" Background="White" Padding="22,14" BorderBrush="#D2DFE4" BorderThickness="0,1,0,0">
@@ -31,6 +31,7 @@
     </Border>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="22,18">
+        <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,10"/>
         <Border Padding="18" CornerRadius="6" Background="White" BorderBrush="#D2DFE4" BorderThickness="1">
           <StackPanel x:Name="Inputs">
             <TextBlock Text="角色存档" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
@@ -57,6 +58,8 @@
             <DockPanel><Button x:Name="OpenFolder" DockPanel.Dock="Right" Content="打开输出目录"/>
               <TextBlock FontSize="18" FontWeight="SemiBold" Text="导出结果" VerticalAlignment="Center"/></DockPanel>
             <ListBox x:Name="Models" DisplayMemberPath="Name" MaxHeight="120" Visibility="Collapsed" Margin="0,8,0,0" HorizontalContentAlignment="Stretch"/>
+            <TextBox x:Name="Quality" IsReadOnly="True" TextWrapping="Wrap" Visibility="Collapsed"
+                     MaxHeight="120" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" Foreground="#754314"/>
             <Button x:Name="OpenModel" Visibility="Collapsed" Content="在 Blender 中打开所选模型" HorizontalAlignment="Left" Margin="0,8,0,0"/>
             <Expander x:Name="Details" Header="运行日志" Margin="0,12,0,0">
               <TextBox x:Name="Log" Height="145" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Margin="0,6,0,0" IsReadOnly="True"

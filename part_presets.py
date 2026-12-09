@@ -1,4 +1,5 @@
 """Read named dye presets from cooked UE4 tagged CharaParts ColorList arrays."""
+from paths import asset_index, unique_asset, warn
 from pathlib import Path
 import re
 import struct
@@ -70,7 +71,15 @@ def read_presets(asset):
 
 
 def extract(names, folder, exe, pak):
-    assets = {p.stem:p for p in folder.rglob("*.uasset") if p.with_suffix(".uexp").is_file()}
+    names = set(names)
+    def available(requested):
+        result = {}
+        for name in requested:
+            path = unique_asset(folder, name + ".uasset", companion=".uexp")
+            if path:
+                result[name] = path
+        return result
+    assets = available(names)
     missing = sorted(set(names)-assets.keys())
     if missing and Path(exe).is_file() and pak.is_dir():
         args = [str(exe), "-save", "-game=ue4.27", "-path="+str(pak), "-out="+str(folder)]
@@ -80,10 +89,11 @@ def extract(names, folder, exe, pak):
             run = subprocess.run(args+[package], cwd=folder, stdout=subprocess.DEVNULL, check=False)
             if run.returncode:
                 print(f"UModel -save failed for {package} (exit {run.returncode})")
-        assets.update((p.stem,p) for p in folder.rglob("*.uasset") if p.with_suffix(".uexp").is_file())
+        asset_index.cache_clear()
+        assets.update(available(missing))
     absent = sorted(set(names)-assets.keys())
     if absent:
-        print("Game packages unavailable:", ", ".join(absent), flush=True)
+        warn("缺少游戏部件或数据表：" + ", ".join(absent))
     return assets
 
 def load_part_presets(parts, cache, exe, pak, packages=None):
@@ -120,7 +130,7 @@ def load_part_presets(parts, cache, exe, pak, packages=None):
     return result
 
 def costume_ranges(cache):
-    manager = next((cache / "part-presets").rglob("BP_CharaCreateColorManager.uasset"), None)
+    manager = unique_asset(cache / "part-presets", "BP_CharaCreateColorManager.uasset", companion=".uexp")
     if not manager:
         return []
     names = names_from_header(manager.read_bytes())

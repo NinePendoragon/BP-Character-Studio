@@ -9,7 +9,7 @@ foreach ($control in $layout.SelectNodes('//*[@*[local-name()="Name"]]')) {
     $name = $control.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml')
     $ui[$name] = $window.FindName($name)
 }
-$outputFolder = Join-Path $PSScriptRoot 'output'
+$outputFolder = Join-Path $env:BP_STUDIO_HOME 'output'
 $ui.SavePath.Text = [string]$env:BP_SAVE
 $ui.BlenderPath.Text = [string]$Paths.blender
 $ui.UModelPath.Text = [string]$Paths.umodel
@@ -20,6 +20,74 @@ $ui.OpenFolder.IsEnabled = [IO.Directory]::Exists($outputFolder)
 $jobState = @{ process=$null; streams=@(); cancelled=$false; blender='' }
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(125)
+
+$update = @{ job=$null; release=$null; action=''; installed=$false }
+$version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim()
+$window.Title = "BP Character Studio · $version"
+$updateTimer = New-Object Windows.Threading.DispatcherTimer
+$updateTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+
+function Restart-Studio {
+    Start-Process -FilePath (Join-Path $env:BP_STUDIO_HOME 'BP-Character-Studio.exe') -ErrorAction Stop
+    $window.Close()
+}
+
+$ui.CheckUpdate.Add_Click({
+    if ($jobState.process -or $update.job) { return }
+    try {
+        if ($update.installed) { Restart-Studio; return }
+        $action = if ($update.release) { 'install' } else { 'check' }
+        $worker = Join-Path $PSScriptRoot 'studio-update.ps1'
+        $update.job = Start-Job -ArgumentList $worker,$action,$env:BP_STUDIO_HOME,$version,$update.release -ScriptBlock {
+            param($worker, $action, $rootDir, $installedTag, $release)
+            $ErrorActionPreference = 'Stop'
+            . $worker
+            if ($action -eq 'check') { Find-StudioRelease $installedTag }
+            else { Receive-StudioUpdate $rootDir $release }
+        }
+        $update.action = $action
+        $ui.CheckUpdate.IsEnabled = $false
+        $ui.Start.IsEnabled = $false
+        $ui.UpdateStatus.Text = if ($action -eq 'check') { '正在检查 GitHub Releases…' } else { "正在下载并校验 $($update.release.Tag)…" }
+        $ui.UpdateStatus.Visibility = 'Visible'
+        $updateTimer.Start()
+    } catch { Show-Problem $_.Exception.Message }
+})
+
+$updateTimer.Add_Tick({
+    $job = $update.job
+    if (!$job -or $job.State -notin 'Completed','Stopped','Failed') { return }
+    $updateTimer.Stop()
+    try {
+        $result = Receive-Job -Job $job -ErrorAction Stop
+        if ($job.State -ne 'Completed') { throw '更新任务已中断，可以重试。' }
+        if ($update.action -eq 'check') {
+            $update.release = $result
+            if ($result) {
+                $ui.UpdateStatus.Text = "当前 $version，可更新到 $($result.Tag)。"
+                $ui.CheckUpdate.Content = '更新并重启'
+            } else {
+                $ui.UpdateStatus.Text = "当前 $version，已是此发布通道的最新版本。"
+            }
+        } else {
+            $update.installed = $true
+            $ui.CheckUpdate.Content = '重启工具'
+            $ui.UpdateStatus.Text = "$($update.release.Tag) 已安装，重新打开后生效。"
+        }
+    } catch {
+        $ui.UpdateStatus.Text = "更新失败：$($_.Exception.Message)"
+        $ui.CheckUpdate.Content = '重新检查'
+        $update.release = $null
+    } finally {
+        Remove-Job -Job $job -Force
+        $update.job = $null
+        $ui.CheckUpdate.IsEnabled = $true
+        $ui.Start.IsEnabled = !$update.installed
+    }
+    if ($update.installed) {
+        try { Restart-Studio } catch { Show-Problem "新版本已安装。请重新打开 BP-Character-Studio.exe。" }
+    }
+})
 
 function Browse-File($box, $title, $filter) {
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
@@ -39,10 +107,16 @@ function Full-File($value, $label) {
 function Add-LogLine([string]$line) {
     # Only accept a saved model inside this exporter's output directory.
     if ($line.StartsWith('BP_STUDIO_MODEL ')) {
-        try { $path = $line.Substring(16) | ConvertFrom-Json -ErrorAction Stop } catch { $path = $null }
+        try {
+            $result = $line.Substring(16) | ConvertFrom-Json -ErrorAction Stop
+            $path = $result.path
+        } catch { $path = $null }
         if ($path -is [string] -and [IO.File]::Exists($path) -and [IO.Path]::GetExtension($path) -eq '.blend' -and
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq $outputFolder) {
-            $item = Get-Item -LiteralPath $path
+            $notes = @($result.warnings | Where-Object { $_ -is [string] })
+            $name = [IO.Path]::GetFileName($path)
+            $summary = if ($notes.Count) { "$name  ·  $($notes.Count) 项提示" } else { $name }
+            $item = [pscustomobject]@{FullName=$path; Name=$summary; Warnings=$notes}
             [void]$ui.Models.Items.Add($item)
             $ui.Models.SelectedItem = $item
             $ui.Models.Visibility = 'Visible'
@@ -64,6 +138,7 @@ function Finish-Export {
     $jobState.streams = @()
     $ui.Start.IsEnabled = $true
     $ui.Inputs.IsEnabled = $true
+    $ui.CheckUpdate.IsEnabled = $true
     $ui.Cancel.Visibility = 'Collapsed'
     $ui.Progress.IsIndeterminate = $false
     $ui.Progress.Visibility = 'Collapsed'
@@ -95,7 +170,7 @@ $timer.Add_Tick({
 })
 
 function Start-Export {
-    if ($jobState.process) { return }
+    if ($jobState.process -or $update.job -or $update.installed) { return }
     $save = Full-File $ui.SavePath.Text '角色存档 JSON'
     if ([IO.Path]::GetExtension($save) -ne '.json') { throw '请选择 JSON 格式的角色存档。' }
     $blender = Full-File $ui.BlenderPath.Text ' Blender 可执行文件'
@@ -144,6 +219,7 @@ function Start-Export {
     $ui.Progress.IsIndeterminate = $true
     $ui.Inputs.IsEnabled = $false
     $ui.Start.IsEnabled = $false
+    $ui.CheckUpdate.IsEnabled = $false
     $ui.Cancel.IsEnabled = $true
     $ui.Cancel.Visibility = 'Visible'
     $timer.Start()
@@ -186,6 +262,16 @@ $ui.Cancel.Add_Click({
     } catch { Show-Problem $_.Exception.Message }
 })
 $ui.OpenModel.Add_Click({ Open-SelectedModel })
+$ui.Models.Add_SelectionChanged({
+    $item = $ui.Models.SelectedItem
+    if ($item -and $item.Warnings.Count) {
+        $ui.Quality.Text = $item.Warnings -join [Environment]::NewLine
+        $ui.Quality.Visibility = 'Visible'
+    } else {
+        $ui.Quality.Text = ''
+        $ui.Quality.Visibility = 'Collapsed'
+    }
+})
 $ui.Models.Add_MouseDoubleClick({ Open-SelectedModel })
 $ui.OpenFolder.Add_Click({
     try { Start-Process -FilePath explorer.exe -ArgumentList ('"' + $outputFolder + '"') }
@@ -193,6 +279,16 @@ $ui.OpenFolder.Add_Click({
 })
 $window.Add_Closing({
     param($sender, $event)
+    if ($update.job) {
+        if ($update.action -eq 'install') {
+            $event.Cancel = $true
+            Show-Problem '正在安装更新，请稍候。'
+            return
+        }
+        $updateTimer.Stop()
+        Remove-Job -Job $update.job -Force
+        $update.job = $null
+    }
     if ($jobState.process) {
         $event.Cancel = $true
         Show-Problem '正在导出。请等待导出结束，或先点击“取消导出”。'

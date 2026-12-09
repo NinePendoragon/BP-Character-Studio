@@ -7,11 +7,11 @@ import numpy as np
 from character import appearances, resolve
 
 HERE = Path(__file__).resolve().parent
-from paths import CACHE
+from paths import mesh_file
 
 
 def load(name):
-    path = next(CACHE.rglob(name + ".gltf"))
+    path = mesh_file(name)
     doc = json.loads(path.read_bytes())
     binary = (path.parent / doc["buffers"][0]["uri"]).read_bytes()
     return doc, binary

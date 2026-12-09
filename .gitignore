@@ -49,3 +49,14 @@
 !/关闭描边导出.cmd
 !/开启描边导出.cmd
 !/角色导出工具.cmd
+!/tests/
+!/tests/test_asset_selection.py
+!/VERSION
+!/studio-update.ps1
+!/release-files.txt
+!/tools/
+!/tools/package_release.py
+!/tests/test-update.ps1
+!/.github/
+!/.github/workflows/
+!/.github/workflows/windows-update.yml

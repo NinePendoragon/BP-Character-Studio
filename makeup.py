@@ -1,4 +1,5 @@
 """Build character-specific makeup layers using the cooked EyeColorTable rows."""
+from paths import unique_asset, warn
 import colorsys
 import re
 import struct
@@ -65,14 +66,21 @@ def layers(appearance, rows, table):
             prefix = sex.upper() if kind == "lip" or family == "02" else "C"
             asset = f"{prefix}000_fmk_{kind}_{family}_{number}_MSK"
             mapping = Mapping()
-            print(f"Makeup row unavailable: {part_name}; using original face UV", flush=True)
+            warn(f"妆容 {part_name} 缺少投影参数，已使用原始脸部 UV")
         if asset:
             yield role, asset, rgb, bool(part.get("parts_mirror")), mapping
 
 
+def mask_path(cache, asset):
+    if asset.startswith("/Game/"):
+        path = cache / (asset.lstrip("/") + ".tga")
+        return path if path.is_file() else None
+    return unique_asset(cache, asset + ".tga")
+
+
 def apply(appearance, cache, export, exe, pak):
     import bpy
-    manager = next((cache/"part-presets").rglob("BP_CharaCreateColorManager.uasset"), None)
+    manager = unique_asset(cache / "part-presets", "BP_CharaCreateColorManager.uasset", companion=".uexp")
     if not manager:
         return
     if not any(appearance.get(slot,{}).get("parts_name","").lower().startswith(("f_", "m_"))
@@ -81,7 +89,7 @@ def apply(appearance, cache, export, exe, pak):
     try:
         rows = color_rows(manager)
     except (ValueError, OSError, struct.error) as exc:
-        print(f"Makeup color table unavailable: {exc}", flush=True)
+        warn(f"妆容颜色表无法读取：{exc}")
         return
     from makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
     from materials import material_scalar
@@ -92,20 +100,23 @@ def apply(appearance, cache, export, exe, pak):
         try:
             table = read_table(asset)
         except (ValueError, OSError, struct.error) as exc:
-            print(f"Makeup projection table unavailable: {exc}", flush=True)
+            warn(f"妆容投影表无法读取：{exc}")
     selected = []
     for role, asset, rgb, mirror, mapping in layers(appearance, rows, table):
-        path = next(cache.rglob(asset+".tga"), None)
+        path = mask_path(cache, asset)
         if path is None:
             export(asset)
-            path = next(cache.rglob(asset+".tga"), None)
+            path = mask_path(cache, asset)
+            if path is None and asset.startswith("/Game/"):
+                export(asset.rsplit("/", 1)[-1])
+                path = mask_path(cache, asset)
         if path:
             selected.append((role, path, rgb, mirror, mapping))
             if mapping.projected and role != "Lip":
                 print(f"{role} {asset}: head projection, scale={mapping.scale:g}, "
                       f"offset=({mapping.offset_x:g}, {mapping.offset_z:g})", flush=True)
         else:
-            print("Makeup mask unavailable:", asset, flush=True)
+            warn(f"缺少妆容遮罩：{asset}.tga")
     if not selected:
         return
     scene = bpy.context.scene
@@ -117,7 +128,7 @@ def apply(appearance, cache, export, exe, pak):
         bind_coordinates(faces, pivot)
     mats = {m for obj in faces for m in obj.data.materials if m and m.name.startswith("M_CH_skin_")}
     for mat in mats:
-        props = next(cache.rglob(re.sub(r"\.\d{3}$","",mat.name)+".props.txt"), None)
+        props = unique_asset(cache, re.sub(r"\.\d{3}$","",mat.name)+".props.txt")
         if not props:
             continue
         definitions = props.read_text(errors="replace")

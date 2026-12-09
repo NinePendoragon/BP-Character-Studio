@@ -3,19 +3,24 @@ from pathlib import Path
 import re
 
 HERE = Path(__file__).resolve().parent
-from paths import CACHE
+from paths import CACHE, unique_asset, warn
 PARAM = re.compile(r"ParameterInfo\s*=\s*\{\s*Name=([^ }]+)\s*\}\s*ParameterValue\s*=\s*Texture2D'(/Game/[^']+)'")
 ROLES = {"BaseColorTexture": "Base Color", "DiffuseMap": "Diffuse fallback", "IdMask": "Dye mask", "HighlightTexture": "Highlight mask", "SpecularMap": "Specular mask"}
 
 
-def textures(name):
+def textures(name, fetch_missing=None):
     refs = {}
-    for props in CACHE.rglob(name + ".props.txt"):
+    props = unique_asset(CACHE, name + ".props.txt")
+    if props:
         for key, asset in PARAM.findall(props.read_text(errors="replace")):
             if key in ROLES:
                 path = CACHE / (asset.split(".", 1)[0].lstrip("/") + ".tga")
+                if fetch_missing and not path.is_file():
+                    fetch_missing(asset.split(".", 1)[0], path)
                 if path.is_file():
                     refs.setdefault(ROLES[key], set()).add(path)
+                else:
+                    warn(f"{name} 缺少 {key} 贴图：{path.relative_to(CACHE).as_posix()}")
     result = {role: paths.pop() for role, paths in refs.items() if len(paths) == 1}
     fallback = result.pop("Diffuse fallback", None)
     if (fallback and fallback.stem.upper().endswith("_DI") and "Base Color" in result
@@ -25,10 +30,13 @@ def textures(name):
         result["Base Color"] = fallback
     if "Base Color" not in result:
         matches = set()
-        for mat in CACHE.rglob(name + ".mat"):
+        mat = unique_asset(CACHE, name + ".mat")
+        if mat:
             for line in mat.read_text(errors="replace").splitlines():
                 if line.startswith("Diffuse="):
-                    matches.update(CACHE.rglob(line[8:].strip() + ".tga"))
+                    image = unique_asset(CACHE, line[8:].strip() + ".tga")
+                    if image:
+                        matches.add(image)
         if len(matches) == 1:
             result["Base Color"] = matches.pop()
     return result
@@ -37,15 +45,19 @@ def textures(name):
 def material_chain(material):
     name = re.sub(r"\.\d{3}$", "", material)
     seen = set()
-    while name and name not in seen:
-        seen.add(name)
-        path = next(CACHE.rglob(name + ".props.txt"), None)
-        if path is None:
-            break
+    path = unique_asset(CACHE, name + ".props.txt")
+    while path and path.is_file() and path not in seen:
+        seen.add(path)
         props = path.read_text(errors="replace")
         yield props
-        parent = re.search(r"^Parent = [^']+'[^']+\.([^'.]+)'",props,re.M)
-        name = parent[1] if parent else None
+        parent = re.search(r"^Parent = [^']+'([^']+)'", props, re.M)
+        if not parent:
+            break
+        package = parent[1].split(".", 1)[0]
+        if package.startswith(("/Game/", "/Engine/")):
+            path = CACHE / (package.lstrip("/") + ".props.txt")
+        else:
+            path = unique_asset(CACHE, parent[1].rsplit(".", 1)[-1] + ".props.txt")
 
 
 def material_double_sided(material, fallback):
@@ -80,7 +92,7 @@ def attach_specular(tree, shader, node, material_name, *, costume=False):
         # Clothing instances often inherit the specular intensity from their master.
         intensity = material_scalar(material_name, "SpecularIntensity", 1.0)
     else:
-        props = next(CACHE.rglob(material_name + ".props.txt"), None)
+        props = unique_asset(CACHE, material_name + ".props.txt")
         params = dict(SCALAR.findall(props.read_text(errors="replace"))) if props else {}
         if "Roughness" in params:
             shader.inputs["Roughness"].default_value = float(params["Roughness"])
@@ -128,8 +140,16 @@ def apply_face_detail(mat, maps):
 
 
 
-def apply():
+def apply(export_texture=None):
     import bpy
+    attempted = set()
+    def fetch_missing(ref, expected):
+        if export_texture and ref not in attempted:
+            attempted.add(ref)
+            export_texture(ref)
+            if not expected.is_file():
+                export_texture(expected.stem)
+
     costumes = {m for o in bpy.context.scene.objects if o.type == "MESH"
                 and o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","hat"}
                 for m in o.data.materials if m and "_skin_" not in m.name.lower()}
@@ -140,7 +160,7 @@ def apply():
         if "outline" in name.lower():
             continue
         visible_texture = None
-        maps = textures(name)
+        maps = textures(name, fetch_missing)
         if not maps:
             continue
         mat.use_nodes = True

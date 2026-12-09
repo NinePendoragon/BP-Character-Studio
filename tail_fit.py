@@ -5,7 +5,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from face_surface import array, frames, load
-from paths import CACHE
+from paths import mesh_file
 from character import resolve
 import numpy as np
 
@@ -48,7 +48,7 @@ def apply():
         original = [o for o in bpy.context.scene.objects if o.get("bp_slot")==slot]
         if not original:
             raise ValueError("Tail objects missing in scene")
-        asset = next(CACHE.rglob(name+".gltf"))
+        asset = mesh_file(name)
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=str(asset))
         imported = set(bpy.data.objects)-before

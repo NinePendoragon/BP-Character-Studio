@@ -67,7 +67,7 @@ def read_table(asset):
                 if not 0 <= idx < len(names) or suffix or subpath_len:
                     raise ValueError("Invalid makeup mask reference")
                 if names[idx].startswith("/Game/"):
-                    values[label] = names[idx].rsplit("/", 1)[-1].split(".")[-1]
+                    values[label] = names[idx].split(".", 1)[0]
         return values
 
     fields()  # UDataTable properties, followed by the optional object GUID.
