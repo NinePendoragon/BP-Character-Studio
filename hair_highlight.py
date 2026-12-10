@@ -21,19 +21,19 @@ def highlight_mask(tree, image, uv_name, material):
         connect(a, obj.inputs[0])
         connect(b, obj.inputs[1])
         return obj.outputs[0]
-    def sample(coords, interpolation):
+    def sample(coords):
         tex = node("ShaderNodeTexImage", "Hair highlight atlas")
         tex.image = image
-        tex.extension = "EXTEND"
-        tex.interpolation = interpolation
+        tex.extension = "REPEAT"
+        tex.interpolation = "Linear"
         tree.links.new(coords, tex.inputs["Vector"])
         return tex
     uv = node("ShaderNodeUVMap", "Highlight UV")
     uv.uv_map = uv_name
     coords = uv.outputs["UV"]
-    start = sample(coords, "Closest")
+    start = sample(coords)
     channels = node("ShaderNodeSeparateColor", "Centroid offsets")
-    tree.links.new(sample(coords, "Linear").outputs["Color"], channels.inputs[0])
+    tree.links.new(start.outputs["Color"], channels.inputs[0])
     geometry = node("ShaderNodeNewGeometry", "View relative to hair surface")
     dot = node("ShaderNodeVectorMath", "Facing")
     dot.operation = "DOT_PRODUCT"
@@ -60,40 +60,16 @@ def highlight_mask(tree, image, uv_name, material):
     tree.links.new(coords, shifted.inputs[0])
     tree.links.new(delta.outputs[0], shifted.inputs[1])
     dest = shifted.outputs["Vector"]
-    # Bilinear coverage after the ID test. Testing one nearest ID for an entire
-    # bilinear red sample produces a whole-texel step beside another island.
-    def vector(op, source, other=None, add=None):
-        n = node("ShaderNodeVectorMath", op)
-        n.operation = op
-        connect(source, n.inputs[0])
-        if other is not None:
-            connect(other, n.inputs[1])
-        if add is not None:
-            connect(add, n.inputs[2])
-        return n.outputs[0]
-
-    texels = vector("MULTIPLY_ADD", dest, (width, height, 0), (-0.5, -0.5, 0))
-    phase = node("ShaderNodeSeparateXYZ", "Subtexel position")
-    tree.links.new(vector("FRACTION", texels), phase.inputs[0])
-    rows = []
-    for y in (0, 1):
-        taps = []
-        for x in (0, 1):
-            # Continuous offsets preserve the UV derivatives used for mip selection.
-            uv = vector("ADD", dest, ((x - 0.5) / width, (y - 0.5) / height, 0))
-            tex = sample(uv, "Closest")
-            region = tex.outputs["Alpha"]
-            same = node("ShaderNodeMath", "Match painted island")
-            same.operation = "COMPARE"
-            connect(start.outputs["Alpha"], same.inputs[0])
-            connect(region, same.inputs[1])
-            same.inputs[2].default_value = 0.5 / 255
-            allowed = math("MAXIMUM", same.outputs[0], math("LESS_THAN", region, 0.5 / 255))
-            red = node("ShaderNodeSeparateColor", "Highlight coverage")
-            tree.links.new(tex.outputs["Color"], red.inputs[0])
-            taps.append(math("MULTIPLY", red.outputs["Red"], allowed))
-        rows.append(math("ADD", taps[0], math("MULTIPLY", phase.outputs["X"],
-                                             math("SUBTRACT", taps[1], taps[0]))))
-    painted = math("ADD", rows[0], math("MULTIPLY", phase.outputs["Y"],
-                                        math("SUBTRACT", rows[1], rows[0])))
+    # AvatarHair uses two filtered HI2 samples. Compare their alpha island IDs
+    # at the sampled positions, then take red from the shifted position.
+    end = sample(dest)
+    same = node("ShaderNodeMath", "Same sampled highlight island")
+    same.operation = "COMPARE"
+    connect(start.outputs["Alpha"], same.inputs[0])
+    connect(end.outputs["Alpha"], same.inputs[1])
+    same.inputs[2].default_value = 0
+    allowed = math("MAXIMUM", same.outputs[0], math("LESS_THAN", end.outputs["Alpha"], 1e-7))
+    red = node("ShaderNodeSeparateColor", "Shifted highlight coverage")
+    tree.links.new(end.outputs["Color"], red.inputs[0])
+    painted = math("MULTIPLY", red.outputs["Red"], allowed)
     return math("MULTIPLY", painted, material_scalar(material, "SpecularIntensity", 1.0))

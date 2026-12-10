@@ -1,8 +1,8 @@
 """Toggle only outline faces supplied by the source character meshes."""
 import re
 
-from ear_outline import PREFIX, style
-from hair_outline import HAIR_MATERIAL, WEIGHTS, connect_displacement, read_profile
+from ear_outline import EAR_REGION, PREFIX, style
+from hair_outline import PROFILE_MATERIALS, WEIGHTS, connect_displacement, read_profile
 from paths import warn
 
 NATIVE = "bp_native_outline"
@@ -12,6 +12,8 @@ def ink_shader(mat, rgb, profile=None):
     # Inverted hulls must disappear on their camera-facing outside wall.
     mat.diffuse_color = (*rgb, 1)
     mat.use_backface_culling = True
+    mat.use_backface_culling_shadow = True
+    mat.use_transparent_shadow = True
     mat.use_nodes = True
     tree = mat.node_tree
     tree.nodes.clear()
@@ -49,7 +51,7 @@ def mark_surfaces(scene):
                 definition, _, _ = style(name)
                 rgb = definition["pbrMetallicRoughness"]["baseColorFactor"][:3]
                 profile = None
-                if name.casefold() == HAIR_MATERIAL:
+                if name.casefold() in PROFILE_MATERIALS:
                     if mesh.attributes.get(WEIGHTS) is None:
                         raise ValueError(f"{name} 导入时丢失了游戏描边顶点权重")
                     profile = read_profile(name)
@@ -99,7 +101,16 @@ def add_outline_switch(body, enabled):
     switch = nodes.new("GeometryNodeSwitch")
     switch.input_type = "GEOMETRY"
     link(source.outputs[option.name], switch.inputs["Switch"])
-    link(clean.outputs["Geometry"], switch.inputs["False"])
+    off_geometry = clean.outputs["Geometry"]
+    from body_post import WEIGHTS as BODY_WEIGHTS
+    for name in (EAR_REGION, BODY_WEIGHTS):
+        if body.data.attributes.get(name) is None:
+            continue
+        remove = nodes.new("GeometryNodeRemoveAttribute")
+        remove.inputs["Name"].default_value = name
+        link(off_geometry, remove.inputs["Geometry"])
+        off_geometry = remove.outputs["Geometry"]
+    link(off_geometry, switch.inputs["False"])
     link(source.outputs["Geometry"], switch.inputs["True"])
     link(switch.outputs["Output"], output.inputs["Geometry"])
     modifier = body.modifiers.new("角色描边", "NODES")

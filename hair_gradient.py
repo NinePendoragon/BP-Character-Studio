@@ -38,7 +38,7 @@ def height_ramp(mesh_name, material, width, height, center, spread, curve, offse
                 t = np.clip(0.5 + (center+offset-z)/max(spread,0.01), 0, 1)
                 patch = ramp[y:Y,x:X]
                 if curve.ndim == 1:
-                    patch[inside] = np.interp(t[inside], np.linspace(0,1,len(curve)),curve)
+                    patch[inside] = np.interp(t[inside] * len(curve) - 0.5, np.arange(len(curve)), curve)
                 else:
                     # Pattern masks wrap around the head. Sample the angle after
                     # interpolating position to avoid a discontinuity inside triangles.

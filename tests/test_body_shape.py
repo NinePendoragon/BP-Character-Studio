@@ -45,6 +45,27 @@ class OrbitalPoseTests(unittest.TestCase):
 
 
 class OrbitalSkinningTests(unittest.TestCase):
+    def test_mouth_section_reads_bones_absent_from_first_four_influences(self):
+        import struct
+        import numpy as np
+        from orbital_weights import section_palette
+        # Native palette order differs from both the exported joint order and
+        # the four dominant influences. The fifth joint only drives soft tissue.
+        header = struct.pack("<II", 24, 5) + bytes(9) + struct.pack("<III", 12, 0, 5)
+        section = header + struct.pack("<5HII", 4, 1, 3, 0, 2, 16, 5)
+        remap = np.array([4, 0, 3, 2, 1], dtype="<u2")
+        np.testing.assert_array_equal(section_palette(section, len(section), 12, 24, 5, 16, remap),
+                                      [1, 0, 2, 4, 3])
+        with self.assertRaises(ValueError):
+            section_palette(section, len(section), 13, 24, 5, 16, remap)
+
+    def test_mouth_pose_keeps_authored_nose_and_cheek_tracks(self):
+        from eyelid_fit import orbital_layers
+        nodes = [{"name": n} for n in ("mouth_root", "nose_under", "L_cheek_inside")]
+        tracks = {n: i for i,n in enumerate(("nose_under", "L_cheek_inside", "missing"))}
+        self.assertEqual(list(orbital_layers(nodes, {"mouth": tracks})),
+                         [{"nose_under": 0, "L_cheek_inside": 1}])
+
     def test_restores_extra_cooked_weights_only_on_matching_vertices(self):
         import struct
         from unittest.mock import patch

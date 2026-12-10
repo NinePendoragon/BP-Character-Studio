@@ -43,6 +43,11 @@ def orbital_layers(nodes, neutral):
                 active[name] = neutral[slot][name]
             pending.extend(nodes[i] for i in node.get("children", []))
         yield active
+    if "mouth" in neutral:
+        # AB_Common_Face filters the eye/brow overlays. The mouth PoseAsset
+        # also animates bones outside the lip hierarchy (nose and cheek).
+        names = {n["name"] for n in nodes}
+        yield {name: delta for name, delta in neutral["mouth"].items() if name in names}
 
 
 def upper_lid_shading(values, indices, bone_names):

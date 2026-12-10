@@ -33,6 +33,8 @@ def properties(names, data, pos=0):
         kind = name_at(names, data, pos)
         size, index = struct.unpack_from("<ii", data, pos + 8)
         pos += 16
+        # UE serializes a BoolProperty value in the tag, with a zero-size payload.
+        bool_value = data[pos:pos + 1] if kind == "BoolProperty" else None
         extra = {"BoolProperty": 1, "ByteProperty": 8, "EnumProperty": 8,
                  "StructProperty": 24, "ArrayProperty": 8, "SetProperty": 8,
                  "MapProperty": 16}.get(kind, 0)
@@ -40,7 +42,7 @@ def properties(names, data, pos=0):
         pos += 1 + (16 if data[pos] else 0)
         if size < 0 or pos + size > len(data) or index:
             raise ValueError(f"Invalid cooked property {field}")
-        result[field] = kind, data[pos:pos + size]
+        result[field] = kind, bool_value if kind == "BoolProperty" else data[pos:pos + size]
         pos += size
 
 

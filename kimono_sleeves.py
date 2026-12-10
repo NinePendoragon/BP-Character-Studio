@@ -1,0 +1,181 @@
+"""Bake linear secondary bone chains from the equipped game animation blueprint."""
+import json
+import math
+
+
+
+def solve_tip(parent, rest, predicted, colliders, radius, angle):
+    """Project onto the outer collision limits, the bending cone and the bone length."""
+    from mathutils import Quaternion
+    for a, b, r in colliders:
+        segment = b-a
+        t = max(0., min(1., (predicted-a).dot(segment)/segment.length_squared)) if segment.length_squared else 0.
+        center = a + t*segment
+        outward = predicted-center
+        if outward.length < radius+r:
+            predicted = center + (outward.normalized() if outward.length else rest.normalized())*(radius+r)
+    direction = predicted-parent
+    if direction.length < 1e-8:
+        return parent+rest
+    turn = rest.rotation_difference(direction)
+    if turn.angle > angle:
+        direction = Quaternion(turn.axis, angle) @ rest
+    return parent+direction.normalized()*rest.length
+
+
+def bake(action, rig, source, fps):
+    from mathutils import Matrix, Quaternion, Vector
+    import bpy
+    from garment_bones import linked_profile
+    from paths import warn
+    if source is None or not action.layers or action.frame_end <= action.frame_start:
+        return False
+    slot = source.get("bp_slot")
+    scene = bpy.context.scene
+    part = json.loads(scene.get("bp_part_packages","{}")).get(slot)
+    mesh = json.loads(scene.get("bp_part_meshes","{}")).get(slot)
+    if not part or not mesh:
+        return False
+    blueprint,profile,positions = linked_profile(part,mesh)
+    if not profile:
+        return False
+    curves = action.layers[0].strips[0].channelbags[0].fcurves
+    branches = {}
+    needed = set()
+    def control(name):
+        armature = source
+        seen = set()
+        while (armature,name) not in seen:
+            seen.add((armature,name))
+            pose = armature.pose.bones.get(name)
+            if pose is None:
+                return None
+            link = next((c for c in pose.constraints if c.type=="COPY_TRANSFORMS" and c.target
+                         and c.subtarget and not c.mute and c.influence==1),None)
+            if link is None:
+                return None
+            armature,name = link.target,link.subtarget
+            if armature==rig:
+                return rig.pose.bones.get(name)
+        return None
+
+    for root, settings in profile.items():
+        chain = [source.pose.bones[root]]
+        while True:
+            children = [p for p in chain[-1].children if p.name in positions and p.name not in settings["excluded"]]
+            if not children:
+                break
+            if len(children)>1:
+                warn(f"{blueprint}/{root}：分叉的物理骨链尚未烘焙")
+                break
+            chain.append(children[0])
+        if len(children)>1 or (len(chain)==1 and settings["dummy"]<=0):
+            continue
+        bones = [control(p.name) for p in chain]
+        if any(b is None for b in bones) or any(b.parent!=a for a,b in zip(bones,bones[1:])):
+            continue
+        # A separately authored sleeve track takes precedence over simulation.
+        if any(curves.find(p.path_from_id("rotation_quaternion"), index=0) for p in bones):
+            continue
+        colliders = []
+        scale = 1.
+        if len(bones)>1:
+            import numpy as np
+            length = np.linalg.norm(positions[chain[1].name]-positions[root])
+            if length>1e-6:
+                scale = (bones[1].bone.head_local-bones[0].bone.head_local).length/length
+        for name, start, end, radius in settings["colliders"]:
+            driver = control(name)
+            if driver is None:
+                continue
+            bind = (source.matrix_world @ source.data.bones[name].matrix_local).to_quaternion().inverted()
+            colliders.append((driver.name, bind @ Vector(start)*scale, bind @ Vector(end)*scale, radius*scale))
+            needed.add(driver.name)
+        needed.add(bones[0].name)
+        tip = chain[-1].name
+        bind_rotation = (source.matrix_world @ source.data.bones[tip].matrix_local).to_quaternion()
+        direction = bind_rotation.inverted() @ Vector(settings["dummy_direction"][tip])
+        branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized())
+    if not branches:
+        return False
+    for name in list(needed):
+        needed.update(p.name for p in rig.pose.bones[name].parent_recursive)
+    order = sorted((rig.pose.bones[n] for n in needed), key=lambda p: len(p.parent_recursive))
+    rest = {p.name: (p.parent.bone.matrix_local.inverted() @ p.bone.matrix_local
+                     if p.parent else p.bone.matrix_local.copy()) for p in order}
+    tracks = {}
+    for p in order:
+        for prop, n in (("location", 3), ("rotation_quaternion", 4), ("scale", 3)):
+            tracks[p.name, prop] = [curves.find(p.path_from_id(prop), index=i) for i in range(n)]
+    if not any(c for values in tracks.values() for c in values):
+        return False
+    start, end = action.frame_start, action.frame_end
+    rate = max(v[1]["target_fps"] for v in branches.values())
+    ticks = max(1, math.ceil((end-start)*rate/fps))
+    dt = (end-start)/ticks/fps
+    state, keys = {}, {}
+    for tick in range(ticks+1):
+        frame = start+(end-start)*tick/ticks
+        world = {}
+        for p in order:
+            def channel(prop, defaults):
+                return [c.evaluate(frame) if c else v for c, v in zip(tracks[p.name, prop], defaults)]
+            basis = Matrix.LocRotScale(Vector(channel("location", (0,0,0))),
+                                       Quaternion(channel("rotation_quaternion", (1,0,0,0))).normalized(),
+                                       Vector(channel("scale", (1,1,1))))
+            local = rest[p.name] @ basis
+            world[p.name] = world[p.parent.name] @ local if p.parent else local
+        for root, (bones, settings, scale, limits, direction) in branches.items():
+            matrix = world[root]
+            spheres = [(world[n] @ a, world[n] @ b, r) for n,a,b,r in limits]
+            for j, p in enumerate(bones):
+                child = bones[j+1] if j+1 < len(bones) else None
+                if child:
+                    relative = p.bone.matrix_local.inverted() @ child.bone.matrix_local
+                    vector = relative.translation
+                else:
+                    vector = direction*(settings["dummy"]*scale)
+                origin = matrix.translation
+                span = matrix.to_3x3() @ vector
+                target = origin+span
+                if span.length < 1e-8:
+                    break
+                old, previous = state.get(p.name, (target, target))
+                predicted = old+(old-previous)*(1-settings["Damping"])**(dt*rate)
+                predicted += Vector(settings["gravity"])*dt**2
+                predicted = predicted.lerp(target,1-(1-settings["Stiffness"])**(dt*rate))
+                pos = solve_tip(origin, span, predicted, spheres, settings["Radius"]*.01*scale,
+                                math.radians(settings["LimitAngle"]) if settings["LimitAngle"]>0 else math.pi)
+                state[p.name] = pos, old
+                rotation = vector.rotation_difference(matrix.to_3x3().inverted() @ (pos-origin))
+                rows = keys.setdefault(p.name, [])
+                if rows and rotation.dot(rows[-1][1]) < 0:
+                    rotation.negate()
+                rows.append((frame, rotation.copy()))
+                if child:
+                    matrix = matrix @ rotation.to_matrix().to_4x4() @ relative
+    created = []
+    try:
+        for name, rows in keys.items():
+            path = rig.pose.bones[name].path_from_id("rotation_quaternion")
+            for axis in range(4):
+                c = curves.new(path, index=axis)
+                created.append(c)
+                pts = c.keyframe_points
+                pts.add(len(rows))
+                pts.foreach_set("co", [x for frame, q in rows for x in (frame,q[axis])])
+                pts.foreach_set("interpolation", [1]*len(rows))
+                c.update()
+        action["bp_clothing_bones_"+slot] = blueprint
+    except Exception:
+        for c in created:
+            curves.remove(c)
+        raise
+    return True
+
+
+def bake_equipped(action,rig,scene):
+    from player_parts import COSTUME
+    for source in scene.objects:
+        if source.type=="ARMATURE" and source.get("bp_slot") in COSTUME:
+            bake(action,rig,source,scene.render.fps/scene.render.fps_base)

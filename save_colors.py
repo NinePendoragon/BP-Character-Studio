@@ -94,6 +94,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
     from dye_textures import bake
     from part_presets import costume_ranges
     ranges = costume_ranges(CACHE)
+    ear_materials = {mat: obj for obj in bpy.context.scene.objects
+                     if obj.type == "MESH" and obj.get("bp_slot") == "head_back"
+                     for mat in obj.data.materials if mat}
     for obj in bpy.context.scene.objects:
         slot = obj.get("bp_slot")
         if obj.type != "MESH" or not slot:
@@ -213,9 +216,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 shader = next((n for n in mat.node_tree.nodes if n.type=="BSDF_PRINCIPLED"),None)
                 if shader:
                     shader.inputs["Base Color"].default_value = rgb
-            if slot in {"face_surface", "head_back", "face"} and "_skin_" in lower:
+            if (slot in {"face_surface", "head_back", "face"} or mat in ear_materials) and "_skin_" in lower:
                 from materials import apply_face_detail
-                apply_face_detail(mat, maps)
+                apply_face_detail(mat, maps, ear=ear_materials.get(mat))
             mat["bp_color_record"] = json.dumps({
                 "source": source, "colors": [[float(value) for value in ink] if ink is not None else None for ink in inks],
                 "maps": {role: path.relative_to(CACHE).as_posix() for role, path in maps.items()}

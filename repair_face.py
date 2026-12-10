@@ -8,6 +8,7 @@ import numpy as np
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
 from face_surface import build
+from hair_outline import WEIGHTS
 import tempfile
 
 def verified_face(objects, expected_lashes):
@@ -33,7 +34,7 @@ def verified_face(objects, expected_lashes):
     return mesh, rig
 
 
-def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=None):
+def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=None, expression_nodes=None):
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = {"eye","line","mouth","nose","brow"}
@@ -43,7 +44,7 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
         save.write_text(json.dumps({"characreate":appearance}))
         asset = Path(folder)/"face.glb"
         bind_points, lid_points = [], []
-        expected_lashes = build(save, asset, resolved_parts, adjustments, neutral, orbital_packages, bind_points, lid_points)
+        expected_lashes = build(save, asset, resolved_parts, adjustments, neutral, orbital_packages, bind_points, lid_points, expression_nodes)
         old = [o for o in scene.objects if o.get("bp_slot") in parts | {"face_surface"}]
         before = set(bpy.data.objects)
         # The game skins the authored normals along with positions. Importing
@@ -53,6 +54,14 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
                                   guess_original_bind_pose=False)
         new = set(bpy.data.objects) - before
         mesh, rig = verified_face(new, expected_lashes)
+        # Match the FLOAT_VECTOR used by the other outline meshes before joining.
+        outline = mesh.data.attributes.get(WEIGHTS)
+        if outline is not None:
+            rgba = np.empty((len(outline.data), 4), dtype=np.float32)
+            outline.data.foreach_get("color", rgba.ravel())
+            mesh.data.attributes.remove(outline)
+            vector = mesh.data.attributes.new(WEIGHTS, "FLOAT_VECTOR", "POINT")
+            vector.data.foreach_set("vector", np.ascontiguousarray(rgba[:, :3]).ravel())
         points = np.concatenate(bind_points)
         if len(points) != len(mesh.data.vertices):
             raise ValueError("Face vertex count changed during neutral pose import")

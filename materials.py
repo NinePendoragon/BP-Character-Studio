@@ -216,7 +216,7 @@ def attach_specular(tree, shader, node, material_name, *, costume=False):
     tree.links.new(signal, shader.inputs["Specular IOR Level"])
 
 
-def apply_face_detail(mat, maps):
+def apply_face_detail(mat, maps, *, ear=None):
     """The face shader's DI blue channel controls where skin tint replaces base D."""
     import bpy
     detail = maps.get("Packed detail")
@@ -238,6 +238,9 @@ def apply_face_detail(mat, maps):
     packed = sample(detail)
     packed.image.alpha_mode = "CHANNEL_PACKED"
     packed.image.colorspace_settings.name = "Non-Color"
+    if ear is not None:
+        from ear_post import ear_outputs
+        ear_outputs(mat, ear, packed)
     channels = tree.nodes.new("ShaderNodeSeparateColor")
     tree.links.new(packed.outputs["Color"], channels.inputs[0])
     mix = tree.nodes.new("ShaderNodeMixRGB")

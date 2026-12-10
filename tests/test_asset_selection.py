@@ -29,6 +29,59 @@ class AssetSelectionTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_unverified_dummy_sections_are_preserved(self):
+        import json
+        import sys
+        from types import SimpleNamespace
+        from character import import_part
+
+        imported = []
+        def read_import(filepath):
+            model = json.loads(Path(filepath).read_bytes())
+            imported.append([p["material"] for p in model["meshes"][0]["primitives"]])
+
+        bpy = SimpleNamespace(ops=SimpleNamespace(import_scene=SimpleNamespace(gltf=read_import)))
+        model = {"materials": [{"name": n} for n in ("skirt", "dummy_material_6", "socks", "dummy_material_2")],
+                 "meshes": [{"primitives": [{"material": i} for i in range(4)]}]}
+        with patch.dict(sys.modules, bpy=bpy):
+            for stem, slot, expected in (
+                ("SK_CH_F000_bdu_jpn_001_04", "upper", [0, 1, 2, 3]),
+                ("SK_CH_F000_bdu_jun_000_01", "upper", [0, 1, 2, 3]),
+                ("SK_CH_F000_bdu_jpn_001_05", "upper", [0, 1, 2, 3]),
+                ("SK_CH_F000_bdu_jpn_001_04", "lower", [0, 1, 2, 3]),
+            ):
+                with self.subTest(stem=stem, slot=slot):
+                    asset = self.write(stem + ".gltf", json.dumps(model).encode())
+                    import_part(asset, slot)
+                    self.assertEqual(imported[-1], expected)
+                    self.assertEqual(json.loads(asset.read_bytes()), model)
+
+    def test_shoe_sock_sections_follow_only_an_enabled_garment_material(self):
+        from types import SimpleNamespace
+        from clothing_fit import bind_shoe_stockings
+
+        class MeshObject(dict):
+            type = "MESH"
+
+            def __init__(self, slot, materials):
+                super().__init__(bp_slot=slot)
+                self.data = SimpleNamespace(materials=materials)
+
+        names = ["bIsUsingSocksMaterial", "BoolProperty", "None"]
+        package = self.write("part-presets/dress.uasset")
+        stocking, foot, second_foot, leather = [SimpleNamespace(name=name) for name in (
+            "M_CH_F000_bdl_jun_000_01_socks", "M_CH_F000_sho_socks",
+            "M_CH_F000_sho_socks.001", "M_CH_F000_sho_jun_000_01")]
+        for enabled in (False, True):
+            package.with_suffix(".uexp").write_bytes(fname(names, names[0]) + fname(names, names[1])
+                + bytes(8) + bytes((enabled, 0)) + fname(names, "None"))
+            shoe = MeshObject("shoes", [foot, leather, second_foot])
+            scene = SimpleNamespace(objects=[shoe, MeshObject("upper", [stocking])])
+            with patch("part_presets.names_from_header", return_value=names):
+                bind_shoe_stockings(scene, {"upper": "dress"}, self.root)
+            self.assertEqual(shoe.data.materials,
+                             [stocking if enabled else foot, leather, stocking if enabled else second_foot])
+
     def test_numbered_creation_row_and_body_specific_import(self):
         names = ["None", "mou_0", "bForceAddCharaCreateViewerList", "BoolProperty",
                  "F000", "F300", "ObjectProperty", "CP_Fallback", "CP_Mouth",

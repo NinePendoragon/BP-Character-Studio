@@ -81,7 +81,12 @@ def extract(names, folder, exe, pak):
     def available(requested):
         result = {}
         for name in requested:
-            path = unique_asset(folder, name + ".uasset", companion=".uexp")
+            if name.startswith("/Game/"):
+                relative = name.lstrip("/") + ".uasset"
+                path = next((p for root in (folder / "UmodelSaved", folder)
+                             if (p := root / relative).is_file() and p.with_suffix(".uexp").is_file()), None)
+            else:
+                path = unique_asset(folder, name + ".uasset", companion=".uexp")
             if path:
                 result[name] = path
         return result

@@ -85,3 +85,99 @@ def join_character():
                 continue
             obj.parent = root
     return body
+
+
+def add_pose_controls(body):
+    """Drive the original part rigs from a single armature in the .blend."""
+    import numpy as np
+
+    layer = bpy.context.view_layer
+    proxy = next(m.object for m in body.modifiers if m.type == "ARMATURE")
+    root = proxy.parent
+    parts = sorted({c.target for p in proxy.pose.bones for c in p.constraints
+                    if c.type == "CHILD_OF" and c.target},
+                   key=lambda r: (r.get("bp_slot") != "upper", r.name))
+
+    def vertices():
+        evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        mesh = evaluated.data
+        points = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", points)
+        return points.reshape(-1, 3)
+
+    before = vertices()
+    data = bpy.data.armatures.new("Character Pose")
+    controls = bpy.data.objects.new("Character Pose", data)
+    bpy.context.collection.objects.link(controls)
+    controls.parent = root
+    basis = root.matrix_world.inverted_safe()
+    bpy.ops.object.select_all(action="DESELECT")
+    controls.select_set(True)
+    layer.objects.active = controls
+    bpy.ops.object.mode_set(mode="EDIT")
+    by_source = {}
+    shared = {}
+    for part in parts:
+        follow = next((c for c in part.constraints if c.type == "CHILD_OF"
+                       and c.target and c.subtarget), None)
+        # Parents precede children, including the upper-body Head_J before the face root.
+        for pose in sorted(part.pose.bones, key=lambda b: len(b.parent_recursive)):
+            parent = None
+            if pose.parent:
+                parent = by_source[part.name, pose.parent.name]
+            elif follow:
+                parent = by_source.get((follow.target.name, follow.subtarget))
+            key = (part.name if follow else "", parent, pose.name)
+            name = shared.get(key)
+            if name is None:
+                edit = data.edit_bones.new(pose.name)
+                space = basis @ part.matrix_world
+                edit.head = space @ pose.head
+                edit.tail = space @ pose.tail
+                if edit.length < 0.00001:
+                    edit.tail = edit.head + Vector((0, 0.001, 0))
+                edit.align_roll((space @ pose.matrix).to_3x3().col[2])
+                if parent:
+                    edit.parent = data.edit_bones[parent]
+                edit.use_deform = False
+                name = shared[key] = edit.name
+            by_source[part.name, pose.name] = name
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for part in parts:
+        for pose in part.pose.bones:
+            # These bones already receive their complete local pose from the
+            # master part, including its controls and saved body proportions.
+            if any(c.type == "COPY_TRANSFORMS" and c.target in parts and
+                   c.subtarget == pose.name and not c.mute and c.influence == 1
+                   for c in pose.constraints):
+                continue
+            link = pose.constraints.new("COPY_TRANSFORMS")
+            link.name = "Character Pose"
+            link.target = controls
+            link.subtarget = by_source[part.name, pose.name]
+            link.target_space = "LOCAL"
+            link.owner_space = "LOCAL"
+            link.mix_mode = "AFTER_FULL"
+
+    controls.show_in_front = True
+    data.display_type = "STICK"
+    main = data.collections.new("身体与手指")
+    details = data.collections.new("脸部、发型与辅助骨")
+    details.is_visible = False
+    for bone in data.bones:
+        category = main if bone.name.endswith("_J") else details
+        for old in list(bone.collections):
+            old.unassign(bone)
+        category.assign(bone)
+    for source in [*parts, proxy]:
+        source.hide_set(True)
+    layer.update()
+    after = vertices()
+    if before.shape != after.shape or not np.allclose(before, after, atol=0.00001, rtol=0):
+        raise ValueError("Character Pose changed the neutral mesh during binding")
+    # Leave the mesh selected for appearance editing; the rig remains selectable.
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    layer.objects.active = body
+    body["bp_pose_controls"] = controls.name
+    return controls

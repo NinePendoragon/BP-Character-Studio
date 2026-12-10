@@ -1,5 +1,8 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
+0.1.0 Beta 16
+勾选“包含游戏脸部表情与角色动作”可将动作与姿态骨架一起存入模型。导出器为有布料的装备烘焙当前预览动作的衣物轨迹，切换动作后使用实时布料。已有模型需要重新导出才能使用新版处理。
+
 图形界面
 窗口右上角可检查更新。发现新版后点“更新并重启”，以后继续双击同一个 EXE。
 解压整个工具包，双击 BP-Character-Studio.exe（Windows 64 位）打开图形界面。启动程序会从同目录加载界面和导出脚本。在“角色存档”中选择玩家的 JSON，按需勾选“使用游戏原版描边”，点击“导出 Blender 模型”。也可以把 JSON 拖到这个启动文件上。
@@ -38,3 +41,5 @@
 
 角色体型读取存档 body_type 和 slider，再通过本体 BP_CharaCreateBoneScaleManager 的 PlayerBoneScaleList 选择体型表。身高、胖瘦及女性胸围按各骨骼的最小值、中间值和最大值插值，多个滑杆影响同一轴时相乘。日志及 Character 自定义属性 bp_body_shape_source、bp_body_sliders、bp_root_scale 可查看实际采用的表、滑杆和根骨骼比例。根骨骼比例是相对模型的倍率，身高以导出姿势和鞋底、头顶等测量点为准。
 眼角与眉角通过 DT_CharaPartsDB 的脸部记录读取 FacialPoseAssetDfm。正值和负值分别选择本体的 turi 与 tare 姿势，依存档权重应用于重建的面部骨架。日志显示面部姿势的匹配轨道数，场景属性 bp_face_shape_source 记录实际采用的姿势资源。当前还原针对静态捏人外观，运动时服装的辅助骨骼补偿及逐帧表现尚待游戏内对照。
+
+使用 BP-Character-Studio.exe 选择存档并导出后，每个角色的 .blend 同时包含 Character 网格、Character Pose 姿态控制骨架、原始部件绑定、材质和已打包的贴图。在大纲中选择 Character Pose，切到姿态模式即可摆姿势；在骨架数据属性的骨骼集合中可以显示脸部、发型与辅助骨。

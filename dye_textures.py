@@ -71,6 +71,26 @@ def pattern_weight(ramp, height, spread):
     return t
 
 
+def resample_uv(data, width, height):
+    """Sample at destination texel centers with linear filtering and repeating UVs."""
+    for axis, count in ((1, width), (0, height)):
+        size = data.shape[axis]
+        if size == count:
+            continue
+        uv = (np.arange(count, dtype=np.float64) + 0.5) * (size / count) - 0.5
+        index = np.floor(uv).astype(np.intp)
+        shape = [1] * data.ndim
+        shape[axis] = count
+        weight = (uv - index).astype(np.float32).reshape(shape)
+        left = np.take(data, index % size, axis=axis)
+        right = np.take(data, (index + 1) % size, axis=axis)
+        right -= left
+        right *= weight
+        left += right
+        data = left
+    return data
+
+
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
          height_setting=0, range_setting=0, shadows=None, outfit=False, hair_mesh=None, hair_offset=0, highlight_uv="",
          switches=(0,0,0,0), iris=False, game_upper=False, vertex_color=""):
@@ -83,29 +103,49 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     if outfit and mask_image and maps.get("Packed detail"):
         detail = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
     images = [image for image in (source, mask_image, detail) if image is not None]
-    size = max((tuple(image.size) for image in images),
-               key=lambda dims: (max(dims), dims[0] * dims[1]))
-    if min(size)<1:
+    if iris:
+        for role in ("Packed detail", "Specular mask"):
+            if maps.get(role):
+                images.append(bpy.data.images.load(str(maps[role]), check_existing=True))
+    if any(min(image.size) < 1 for image in images):
         return False
-    # Keep player hair at the native DI/ID resolution, including rectangular atlases.
-    ratio = 1 if tint_from_mask else min(1, (2048 if outfit else 1024) / max(size))
-    width,height = [max(1,round(n*ratio)) for n in size]
-    def pixels(image, raw=False):
-        # Read native pixels and resample without modifying shared source images.
+    width = max(image.size[0] for image in images)
+    height = max(image.size[1] for image in images)
+
+    def native_pixels(image, raw=False):
         if raw:
+            image.alpha_mode = "CHANNEL_PACKED"
             image.colorspace_settings.name = "Non-Color"
-        w,h=image.size
-        data=np.empty(w*h*4,np.float32)
-        image.pixels.foreach_get(data)
-        if (w, h) == (width, height):
-            return data.reshape(h, w, 4)
-        return data.reshape(h,w,4)[(np.arange(height)*h//height)[:,None],np.arange(width)*w//width]
-    base=pixels(source, raw=tint_from_mask)
-    if not tint_from_mask and not source.is_float and source.colorspace_settings.name == "sRGB":
-        base[..., :3] = srgb_to_linear(base[..., :3])
-    if tint_from_mask and mask_image:
-        mask_image.alpha_mode = "CHANNEL_PACKED"
-    mask=pixels(mask_image,True) if mask_image else np.zeros_like(base)
+        w, h = image.size
+        data = np.empty((h, w, 4), np.float32)
+        image.pixels.foreach_get(data.ravel())
+        # Blender exposes byte-image pixels as normalized stored bytes.
+        # Match GPU sRGB decoding before interpolating; alpha stays linear.
+        if not image.is_float and image.colorspace_settings.name == "sRGB":
+            data[..., :3] = srgb_to_linear(data[..., :3])
+        return data
+
+    def pixels(image, raw=False):
+        return resample_uv(native_pixels(image, raw), width, height)
+
+    def hair_image_pixels(image, path):
+        from hair_shader import hair_srgb
+        image.alpha_mode = "CHANNEL_PACKED"
+        image.colorspace_settings.name = "sRGB" if hair_srgb(path) else "Non-Color"
+        return native_pixels(image)
+
+    base = hair_image_pixels(source, maps["Base Color"]) if tint_from_mask else native_pixels(source)
+    base = resample_uv(base, width, height)
+    strand_light = None
+    if tint_from_mask and shadows is not None:
+        from hair_shader import strand_light_coverage
+        strand_light = strand_light_coverage(base[..., 0])
+    if mask_image is None:
+        mask = np.zeros_like(base)
+    elif tint_from_mask:
+        mask = resample_uv(hair_image_pixels(mask_image, mask_path), width, height)
+    else:
+        mask = pixels(mask_image, True)
     weight = 0.0
     if gradient:
         gradient_image = bpy.data.images.load(str(gradient), check_existing=True)
@@ -113,22 +153,14 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             from hair_gradient import height_ramp
             import re
             material = re.sub(r"\.\d{3}$", "", name)
-            gradient_image.colorspace_settings.name = "Non-Color"
-            gw, gh = gradient_image.size
-            data = np.empty(gw * gh * 4, np.float32)
-            gradient_image.pixels.foreach_get(data)
-            # Sample the authored curve with the same texel mapping as the UV bake.
-            atlas = data.reshape(gh, gw, 4)[::-1, :, 0]
+            atlas = hair_image_pixels(gradient_image, gradient)[::-1, :, 0]
             curve = atlas[:, 0] if gradient.stem.lower() == "c000_gra_000_mask" else atlas
             weight = height_ramp(hair_mesh,material,width,height,height_setting,
                                  range_setting,curve,hair_offset)
         else:
-            weight = pattern_weight(pixels(gradient_image, True)[...,0],height_setting,range_setting)
-    strand_light = None
+            grad = hair_image_pixels(gradient_image, gradient)
+            weight = pattern_weight(resample_uv(grad, width, height)[...,0],height_setting,range_setting)
     if tint_from_mask:
-        if shadows is not None:
-            # Keep the packed DI red value before replacing the albedo carrier.
-            strand_light = np.clip((base[..., 0] - 0.5) * 10.0, 0, 1)[..., None]
         # Avatar hair DI packs independent channels. Its RGB is not a visible albedo.
         base[..., :3] = 1.0
         mask = hair_dye_weights(mask, switches, weight)
@@ -147,7 +179,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         if strand_light is not None:
             # Static texture previews also carry the authored strand pattern.
             dark_rgb = shadow_pixels[..., :3]
-            out[..., :3] = dark_rgb + strand_light * (out[..., :3] - dark_rgb)
+            out[..., :3] = dark_rgb + strand_light[..., None] * (out[..., :3] - dark_rgb)
         out[..., :3] = linear_to_srgb(out[..., :3])
     key="BP dye "+name
     image=bpy.data.images.get(key) or bpy.data.images.new(key,width,height,alpha=True)
@@ -173,14 +205,6 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         upper_shadow_detail(tree, shader, maps, name, vertex_color)
         tree.nodes.active = node
     if shadows is not None and shader:
-        shadow_pixels[...,:3] = linear_to_srgb(shadow_pixels[...,:3])
-        shade = bpy.data.images.new("BP hair shadow "+name,width,height,alpha=True)
-        shade.colorspace_settings.name = "sRGB"
-        shade.pixels.foreach_set(shadow_pixels.ravel())
-        shade.update()
-        shade.pack()
-        dark = tree.nodes.new("ShaderNodeTexImage")
-        dark.image = shade
         # Eevee evaluates a diffuse closure to drive the two game color palettes.
         diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
         diffuse.inputs["Color"].default_value = (1, 1, 1, 1)
@@ -188,22 +212,32 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         tree.links.new(diffuse.outputs[0],light.inputs[0])
         mix = tree.nodes.new("ShaderNodeMixRGB")
         tree.links.new(light.outputs["Color"],mix.inputs[0])
-        bright_color, shadow_color = node.outputs["Color"], dark.outputs["Color"]
-        if hair_mesh and gradient and gradient.stem.lower() == "c000_gra_000_mask" and mask_image:
-            from hair_shader import strand_coverage, surface_palette
+        from hair_shader import strand_coverage, surface_palette
+        if mask_image and (hair_mesh or gradient is None):
+            patterned = gradient and gradient.stem.lower() != "c000_gra_000_mask"
             bright_color, shadow_color = surface_palette(
-                tree, mask_image, bpy.data.images.load(str(gradient),check_existing=True),
-                height_setting + hair_offset, range_setting, inks, shadows, switches)
-            # The live palette bypasses the baked texture. Gate the light mix once.
-            gate = tree.nodes.new("ShaderNodeMath")
-            gate.operation = "MULTIPLY"
-            gate.use_clamp = True
-            gate.label = "Scene light × game strand coverage"
-            tree.links.new(light.outputs["Color"], gate.inputs[0])
-            tree.links.new(strand_coverage(tree, source), gate.inputs[1])
-            tree.links.new(gate.outputs[0], mix.inputs[0])
-        tree.links.new(shadow_color,mix.inputs[1])
-        tree.links.new(bright_color,mix.inputs[2])
+                tree, mask_image, gradient_image if gradient else None,
+                height_setting + hair_offset, range_setting, inks, shadows, switches, patterned)
+            # Keep a lighting-independent color for texture baking and VRChat.
+            strand = tree.nodes.new("ShaderNodeMixRGB")
+            strand.label = "Hair palette with original DI"
+            tree.links.new(strand_coverage(tree, source), strand.inputs[0])
+            tree.links.new(shadow_color, strand.inputs[1])
+            tree.links.new(bright_color, strand.inputs[2])
+            bright_color = strand.outputs[0]
+        else:
+            # A gradient without a source mesh can only use the UV-baked palette.
+            shade = bpy.data.images.new("BP hair shadow "+name,width,height,alpha=True)
+            shade.colorspace_settings.name = "sRGB"
+            shadow_pixels[..., :3] = linear_to_srgb(shadow_pixels[..., :3])
+            shade.pixels.foreach_set(shadow_pixels.ravel())
+            shade.update()
+            shade.pack()
+            dark = tree.nodes.new("ShaderNodeTexImage")
+            dark.image = shade
+            bright_color, shadow_color = node.outputs["Color"], dark.outputs["Color"]
+        tree.links.new(shadow_color, mix.inputs[1])
+        tree.links.new(bright_color, mix.inputs[2])
         # The two LUTs describe hair reflectance in light and shadow. Treat
         # their blend as albedo so it responds to incident strength and color.
         hair_surface = tree.nodes.new("ShaderNodeBsdfDiffuse")

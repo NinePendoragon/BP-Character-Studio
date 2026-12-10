@@ -1,7 +1,8 @@
 ﻿param([hashtable]$Paths)
 $ErrorActionPreference = 'Stop'
+$studioScripts = $PSScriptRoot
 Add-Type -AssemblyName PresentationFramework
-[xml]$layout = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'studio.xaml'))
+[xml]$layout = [IO.File]::ReadAllText((Join-Path $studioScripts 'studio.xaml'))
 $reader = New-Object System.Xml.XmlNodeReader $layout
 try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
 $ui = @{}
@@ -15,6 +16,7 @@ $ui.BlenderPath.Text = [string]$Paths.blender
 $ui.UModelPath.Text = [string]$Paths.umodel
 $ui.PaksPath.Text = [string]$Paths.paks
 $ui.Settings.IsExpanded = !($Paths.blender -and $Paths.umodel -and $Paths.paks)
+$ui.GameActions.IsChecked = $env:BP_GAME_ACTIONS -eq '1'
 $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $env:BP_OUTLINE -eq '1'
 } elseif ($saved.outlines -is [bool]) {
@@ -27,7 +29,7 @@ $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(125)
 
 $update = @{ job=$null; release=$null; action=''; installed=$false }
-$version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim()
+$version = [IO.File]::ReadAllText((Join-Path $studioScripts 'VERSION')).Trim()
 $window.Title = "BP Character Studio · $version"
 $updateTimer = New-Object Windows.Threading.DispatcherTimer
 $updateTimer.Interval = [TimeSpan]::FromMilliseconds(250)
@@ -42,7 +44,7 @@ $ui.CheckUpdate.Add_Click({
     try {
         if ($update.installed) { Restart-Studio; return }
         $action = if ($update.release) { 'install' } else { 'check' }
-        $worker = Join-Path $PSScriptRoot 'studio-update.ps1'
+        $worker = Join-Path $studioScripts 'studio-update.ps1'
         $update.job = Start-Job -ArgumentList $worker,$action,$env:BP_STUDIO_HOME,$version,$update.release -ScriptBlock {
             param($worker, $action, $rootDir, $installedTag, $release)
             $ErrorActionPreference = 'Stop'
@@ -195,11 +197,11 @@ function Start-Export {
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw 'AES 密钥应为 64 位十六进制，可带 0x 前缀。' }
     Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked)
-    $scriptFile = Join-Path $PSScriptRoot 'character.py'
+    $scriptFile = Join-Path $studioScripts 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
-    $info.WorkingDirectory = $PSScriptRoot
+    $info.WorkingDirectory = $studioScripts
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -209,6 +211,7 @@ function Start-Export {
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.EnvironmentVariables['BP_PAK_DIR'] = $paks
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
+    $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($ui.GameActions.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
     $info.EnvironmentVariables['BP_DEPENDENCY_PROMPT'] = '0'
@@ -251,9 +254,9 @@ function Open-SelectedModel {
 
 $feedbackEndpoint = $null
 try {
-    $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'feedback-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($config.endpoint -and ([Uri]$config.endpoint).Scheme -eq 'https') {
-        $feedbackEndpoint = [Uri]$config.endpoint
+    $feedbackConfig = Get-Content -LiteralPath (Join-Path $studioScripts 'feedback-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($feedbackConfig.endpoint -and ([Uri]$feedbackConfig.endpoint).Scheme -eq 'https') {
+        $feedbackEndpoint = [Uri]$feedbackConfig.endpoint
         $ui.SendFeedback.Visibility = 'Visible'
     }
 } catch { Write-Verbose '反馈接收地址不可用。' }
@@ -339,6 +342,8 @@ $ui.BrowsePaks.Add_Click({
 $ui.Start.Add_Click({
     try { Start-Export } catch {
         Add-LogLine $_.Exception.Message
+        Add-LogLine "$($_.InvocationInfo.ScriptName) ($($_.InvocationInfo.ScriptLineNumber)) $($_.InvocationInfo.MyCommand.Name)"
+        $ui.Details.IsExpanded = $true
         $ui.Status.Text = '启动导出失败'
         $ui.Settings.IsExpanded = $true
         Show-Problem $_.Exception.Message

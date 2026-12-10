@@ -5,10 +5,35 @@ from functools import lru_cache
 import numpy as np
 
 from face_outline import outline_material
-from hair_outline import HAIR_MATERIAL, WEIGHTS
+from hair_outline import PROFILE_MATERIALS, WEIGHTS
 from materials import material_chain, material_scalar
 
 PREFIX = "BP outline "
+EAR_REGION = "_BP_EAR_REGION"
+
+
+def ear_region(points, uv, triangles, hull_keys):
+    """Flood only UV islands containing a triangle backed by the native ear shell."""
+    # Copied shell vertices in the male and mirrored female exports differ by
+    # a few micrometres in bind space. UV is part of the key at scalp seams.
+    keys = [tuple(row) for row in np.round(np.column_stack((points, uv)), 5)]
+    parents = {key: key for key in keys}
+
+    def root(key):
+        while parents[key] != key:
+            parents[key] = parents[parents[key]]
+            key = parents[key]
+        return key
+
+    seeds = set()
+    for i, j, k in triangles:
+        a, b, c = keys[i], keys[j], keys[k]
+        ra, rb, rc = root(a), root(b), root(c)
+        parents[rb] = parents[rc] = ra
+        if a in hull_keys and b in hull_keys and c in hull_keys:
+            seeds.add(a)
+    islands = {root(key) for key in seeds}
+    return np.array([root(key) in islands for key in keys], dtype=np.float32)
 
 
 @lru_cache(maxsize=128)
@@ -28,20 +53,22 @@ def append_vectors(model, binary, values, *, bounds=False):
     view = len(model["bufferViews"])
     model["bufferViews"].append({"buffer": 0, "byteOffset": offset,
                                  "byteLength": len(binary) - offset, "target": 34962})
-    acc = {"bufferView": view, "componentType": 5126, "count": len(values), "type": "VEC3"}
+    acc = {"bufferView": view, "componentType": 5126, "count": len(values),
+           "type": "SCALAR" if values.ndim == 1 else "VEC3"}
     if bounds:
         acc.update(min=values.min(0).tolist(), max=values.max(0).tolist())
     model["accessors"].append(acc)
     return len(model["accessors"]) - 1
 
 
-def prepare_shells(model, source):
+def prepare_shells(model, source, *, head_back=False):
     from face_surface import array
 
     materials = model["materials"]
     new_materials = {}
     binary = bytearray()
     for mesh in model["meshes"]:
+        ear_keys = set()
         for prim in mesh["primitives"]:
             if "material" not in prim:
                 continue
@@ -59,17 +86,34 @@ def prepare_shells(model, source):
                 weights /= np.iinfo(colors.dtype).max
             red = weights[:, :1]
             positions = array(model, source, attrs["POSITION"])
+            if head_back and "TEXCOORD_0" in attrs:
+                uv = array(model, source, attrs["TEXCOORD_0"])
+                used = np.unique(array(model, source, prim["indices"]))
+                ear_keys.update(map(tuple, np.round(np.column_stack((positions[used], uv[used])), 5)))
             positions -= array(model, source, attrs["NORMAL"]) * (red * power * width)
             if not binary:
                 binary.extend(source)
             attrs["POSITION"] = append_vectors(model, binary, positions, bounds=True)
-            if name.casefold() == HAIR_MATERIAL:
+            if name.casefold() in PROFILE_MATERIALS:
                 attrs[WEIGHTS] = append_vectors(model, binary, weights)
             del attrs["COLOR_0"]
             if name not in new_materials:
                 new_materials[name] = len(materials)
                 materials.append(definition)
             prim["material"] = new_materials[name]
+        if ear_keys:
+            for prim in mesh["primitives"]:
+                if "_skin_" not in materials[prim.get("material", 0)].get("name", "").lower():
+                    continue
+                attrs = prim["attributes"]
+                mask = ear_region(array(model, source, attrs["POSITION"]),
+                                  array(model, source, attrs["TEXCOORD_0"]),
+                                  array(model, source, prim["indices"]).reshape(-1, 3), ear_keys)
+                if mask.any():
+                    # Blender 4.4 allocates custom attribute arrays in discovery order
+                    # but fills them in set order. Match the hull RGB layout (float3).
+                    region = np.repeat(mask[:, None], 3, axis=1)
+                    attrs[EAR_REGION] = append_vectors(model, binary, region)
     if binary:
         extensions = model.setdefault("extensionsUsed", [])
         if "KHR_materials_unlit" not in extensions:
@@ -78,7 +122,7 @@ def prepare_shells(model, source):
     return source
 
 
-def prepare(model, folder, glove_upper=None):
+def prepare(model, folder, glove_upper=None, *, head_back=False):
     if len(model["buffers"]) != 1:
         return False
     source = (folder / model["buffers"][0]["uri"]).read_bytes()
@@ -89,7 +133,7 @@ def prepare(model, folder, glove_upper=None):
         source, vertices, gap = align_glove_ring(load(glove_upper), (model, source))
         if vertices:
             print(f"Wrist skin: aligned {vertices} bind vertices, largest correction {gap*1000:.4f} mm", flush=True)
-    binary = prepare_shells(model, source)
+    binary = prepare_shells(model, source, head_back=head_back)
     if binary is original:
         return False
     model["buffers"][0] = {"byteLength": len(binary),

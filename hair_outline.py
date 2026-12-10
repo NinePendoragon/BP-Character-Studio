@@ -5,6 +5,7 @@ import math
 from materials import material_scalar
 
 HAIR_MATERIAL = "m_ch_outline_har_c000"
+PROFILE_MATERIALS = {HAIR_MATERIAL, "m_ch_outline_bd_c000"}
 WEIGHTS = "_BP_OUTLINE_RGB"
 
 
@@ -93,8 +94,8 @@ def connect_displacement(mat, output, geometry, profile):
     ray = vector("NORMALIZE", ray, None, "单位视线", -480, -820)
     mask = scalar("SUBTRACT", 1., channels.outputs["Y"], "深度偏移遮罩", -700, -630)
     shift = scalar("MULTIPLY", mask, profile.depth_shift, "Z_Shift（米）", -480, -590)
-    depth = vector("SCALE", ray, shift, "发束遮挡偏移", -250, -610)
-    delta = vector("ADD", outward, depth, "原版发型描边位移", -30, -330)
+    depth = vector("SCALE", ray, shift, "描边遮挡偏移", -250, -610)
+    delta = vector("ADD", outward, depth, "游戏描边位移", -30, -330)
     tree.links.new(delta, output.inputs["Displacement"])
     mat.displacement_method = 'BOTH'
     mat.max_vertex_displacement = max(abs(w - w0) for w in profile.widths) * abs(profile.power) + abs(profile.depth_shift)

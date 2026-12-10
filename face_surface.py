@@ -83,7 +83,7 @@ def lash_index_groups(indices):
     return [indices]
 
 
-def build(save, output, parts=None, adjustments=None, neutral=None, orbital_packages=None, bind_points=None, lid_points=None):
+def build(save, output, parts=None, adjustments=None, neutral=None, orbital_packages=None, bind_points=None, lid_points=None, expression_nodes=None):
     appearance = appearances(save)[0] if save is not None else {}
     if parts is None:
         parts, _ = resolve(appearance)
@@ -107,9 +107,10 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         return index
 
     from materials import material_double_sided, material_chain
-    from face_seams import join_patches
+    from face_seams import join_patches, match_nose_patch_rim
     from face_outline import detail_indices, outline_material
     from ear_outline import PREFIX, prepare_shells
+    from hair_outline import WEIGHTS
     lash_faces = 0
     skin_pieces = defaultdict(list)
     lid_masks = {}
@@ -123,9 +124,11 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
             from orbital_weights import source_weights
             from paths import warn
             try:
-                extra = source_weights(src, data, orbital_packages[slot].with_suffix(".uexp").read_bytes())
-            except (OSError, ValueError) as exc:
-                warn(f"{parts[slot]}：无法恢复原始眼部骨骼权重，沿用 glTF 权重（{exc}）")
+                package = orbital_packages[slot]
+                extra = source_weights(src, data, package.with_suffix(".uexp").read_bytes(),
+                                       package.read_bytes() if slot=="mouth" else None)
+            except (OSError, ValueError, IndexError, struct.error) as exc:
+                warn(f"{parts[slot]}：无法恢复原始面部骨骼权重，沿用 glTF 权重（{exc}）")
             if extra:
                 restored = sum(np.count_nonzero(w[:, 4:].any(axis=1)) for _, w in extra.values())
                 print(f"{parts[slot]}: restored native skin weights on {restored} vertices", flush=True)
@@ -188,6 +191,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 v = array(src, data, ai)
                 acc = src["accessors"][ai]
                 component = acc["componentType"]
+                kind = acc["type"]
                 if key == "POSITION":
                     v[:] = v @ align[:3,:3].T + align[:3,3]
                 elif key in ("NORMAL","TANGENT"):
@@ -195,21 +199,33 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 elif key in ("JOINTS_0", "JOINTS_1"):
                     v = np.asarray(remap, dtype="<u2")[v]
                     component = 5123
-                elif key == "COLOR_0":
-                    # Preserve the game shader mask as data, independent of glTF base color.
-                    key = "_BP_FACE_COLOR"
+                elif key in ("COLOR_0", WEIGHTS):
+                    # Blender 4.4 allocates custom attribute buffers in discovery order
+                    # but fills them in set order. Transport both as float4, keeping
+                    # the two named masks independent of the glTF base color.
+                    if key == "COLOR_0":
+                        key = "_BP_FACE_COLOR"
                     if acc.get("normalized"):
                         v = v.astype("<f4") / np.iinfo(v.dtype).max
-                        component = 5126
+                    else:
+                        v = v.astype("<f4", copy=False)
+                    if kind == "VEC3":
+                        v = np.pad(v, ((0, 0), (0, 1)), constant_values=1)
+                    kind, component = "VEC4", 5126
                 values[key] = v
-                formats[key] = (acc["type"], component, bool(acc.get("normalized") and component != 5126))
+                formats[key] = (kind, component, bool(acc.get("normalized") and component != 5126))
             if section in extra:
                 game_joints, weights = extra[section]
                 values.update(WEIGHTS_0=weights[:, :4], WEIGHTS_1=weights[:, 4:],
+                              JOINTS_0=np.asarray(remap, dtype="<u2")[game_joints[:, :4]],
                               JOINTS_1=np.asarray(remap, dtype="<u2")[game_joints[:, 4:]])
                 formats.update(WEIGHTS_0=("VEC4", 5121, True), WEIGHTS_1=("VEC4", 5121, True),
                                JOINTS_1=("VEC4", 5123, False))
             if skin:
+                if slot == "nose":
+                    matched = match_nose_patch_rim(values, indices)
+                    if matched:
+                        print(f"{parts[slot]}：鼻尖肤色片边缘 {matched} 个顶点已匹配底层皮肤法线", flush=True)
                 # Extra influences do not split the shared skin into separate primitives.
                 layout = tuple(sorted((k, f) for k, f in formats.items() if k not in ("JOINTS_1", "WEIGHTS_1")))
                 if slot == "eye":
@@ -263,6 +279,9 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         })
         print(f"Facial skin {material}: {shared} shared boundary vertices", flush=True)
     set_joint_frames(doc, bones, transforms, conflicts, parts.get("face"), head)
+    if expression_nodes is not None:
+        from copy import deepcopy
+        expression_nodes.extend(deepcopy(doc["nodes"]))
     ibm = np.linalg.inv(np.asarray(transforms)).transpose(0,2,1).astype("<f4").reshape(-1,16)
     doc["skins"][0]["inverseBindMatrices"] = append(ibm,"MAT4",5126)
     if adjustments is not None or neutral:

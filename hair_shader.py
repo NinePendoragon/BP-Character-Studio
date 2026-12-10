@@ -1,31 +1,89 @@
-"""Evaluate the saved straight hair gradient on the skinned surface."""
-def bind_height(obj):
+"""Evaluate the avatar hair masks and saved gradient on the skinned surface."""
+import math
+from pathlib import Path
+import re
+
+
+# These ID/gradation assets inherit Texture2D sRGB in the cooked player packages.
+# The other player ID and gradation masks override it to false.
+SRGB_MASKS = {
+    "m000_har_long_000_00_id", "m000_har_pony_003_00_id",
+    "m000_har_short_010_00_id", "m000_har_short_014_00_id",
+    "m000_har_vst_003_00_id", "m000_har_vst_004_00_id", "c000_gra_004_mask",
+}
+
+
+def hair_srgb(path):
+    path = Path(path)
+    props = path.with_suffix(".props.txt")
+    if props.is_file():
+        setting = re.search(r"^\s*SRGB\s*=\s*(true|false)\b",
+                            props.read_text(errors="replace"), re.I | re.M)
+        if setting:
+            return setting[1].lower() == "true"
+    name = path.stem.lower()
+    return name.endswith("_di") or name in SRGB_MASKS
+
+
+def bind_coordinates(obj):
     mesh = obj.data
-    attribute = mesh.attributes.get("bp_hair_height_cm")
-    if attribute is None:
-        attribute = mesh.attributes.new("bp_hair_height_cm", "FLOAT", "POINT")
-    attribute.data.foreach_set("value", [(obj.matrix_world @ vert.co).z * 100 for vert in mesh.vertices])
+    attr = mesh.attributes.get("bp_hair_bind_cm")
+    if attr is None:
+        attr = mesh.attributes.new("bp_hair_bind_cm", "FLOAT_VECTOR", "POINT")
+    coords = [obj.matrix_world @ vertex.co for vertex in mesh.vertices]
+    attr.data.foreach_set("vector", [component * 100 for point in coords for component in point])
 
 
-def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches):
+def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches, patterned):
     def node(kind, label):
         n = tree.nodes.new(kind)
         n.label = label
         return n
-    attr = node("ShaderNodeAttribute", "Hair height in bind pose (cm)")
-    attr.attribute_name = "bp_hair_height_cm"
-    scale = node("ShaderNodeMapRange", "Saved gradient height and width")
-    span = max(0.01, spread)
-    scale.inputs["From Min"].default_value = height - span / 2
-    scale.inputs["From Max"].default_value = height + span / 2
-    tree.links.new(attr.outputs["Fac"], scale.inputs["Value"])
-    uv = node("ShaderNodeCombineXYZ", "Game gradient coordinates")
-    uv.inputs["X"].default_value = 0.5
-    tree.links.new(scale.outputs[0], uv.inputs["Y"])
-    curve = node("ShaderNodeTexImage", "Game gradient curve")
-    curve.image = ramp
-    curve.extension = "EXTEND"
-    tree.links.new(uv.outputs[0], curve.inputs["Vector"])
+
+    if ramp is not None:
+        attr = node("ShaderNodeAttribute", "Hair bind position (cm)")
+        attr.attribute_name = "bp_hair_bind_cm"
+        pos = node("ShaderNodeSeparateXYZ", "Hair bind coordinates")
+        tree.links.new(attr.outputs["Vector"], pos.inputs[0])
+        scale = node("ShaderNodeMapRange", "Saved gradient height and width")
+        span = max(0.01, spread)
+        scale.inputs["From Min"].default_value = height - span / 2
+        scale.inputs["From Max"].default_value = height + span / 2
+        tree.links.new(pos.outputs["Z"], scale.inputs["Value"])
+        uv = node("ShaderNodeCombineXYZ", "Game gradient coordinates")
+        uv.inputs["X"].default_value = 0.5
+        v = scale.outputs[0]
+        if patterned:
+            # The original glTF X,Z plane corresponds to Blender X,-Y.
+            neg_y = node("ShaderNodeMath", "Bind forward")
+            neg_y.operation = "MULTIPLY"
+            tree.links.new(pos.outputs["Y"], neg_y.inputs[0])
+            neg_y.inputs[1].default_value = -1
+            angle = node("ShaderNodeMath", "Angle around head")
+            angle.operation = "ARCTAN2"
+            tree.links.new(pos.outputs["X"], angle.inputs[0])
+            tree.links.new(neg_y.outputs[0], angle.inputs[1])
+            turn = node("ShaderNodeMath", "Angle to wrapped U")
+            turn.operation = "MULTIPLY_ADD"
+            tree.links.new(angle.outputs[0], turn.inputs[0])
+            turn.inputs[1].default_value = -0.5 / math.pi
+            turn.inputs[2].default_value = 0.5
+            tree.links.new(turn.outputs[0], uv.inputs["X"])
+            # Wrap U at the back of the head, extend the end texels in V.
+            limit = node("ShaderNodeClamp", "Gradient end texels")
+            half = 0.5 / ramp.size[1]
+            limit.inputs["Min"].default_value = half
+            limit.inputs["Max"].default_value = 1 - half
+            tree.links.new(v, limit.inputs["Value"])
+            v = limit.outputs[0]
+        tree.links.new(v, uv.inputs["Y"])
+        curve = node("ShaderNodeTexImage", "Game gradient curve")
+        curve.image = ramp
+        curve.extension = "REPEAT" if patterned else "EXTEND"
+        curve.interpolation = "Linear"
+        tree.links.new(uv.outputs[0], curve.inputs["Vector"])
+        red = node("ShaderNodeSeparateColor", "Gradient red")
+        tree.links.new(curve.outputs["Color"], red.inputs[0])
     ids = node("ShaderNodeTexImage", "Hair ID mask")
     ids.image = mask
     channels = node("ShaderNodeSeparateColor", "Authored hair regions")
@@ -52,7 +110,10 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches):
 
     def gradient(root, tip):
         graded = node("ShaderNodeMixRGB", "Hair root to tip")
-        tree.links.new(curve.outputs[0], graded.inputs[0])
+        if ramp is None:
+            graded.inputs[0].default_value = 0
+        else:
+            tree.links.new(red.outputs["Red"], graded.inputs[0])
         graded.inputs[1].default_value = (*root, 1)
         graded.inputs[2].default_value = (*tip, 1)
         return graded.outputs[0]
@@ -71,30 +132,52 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches):
     return palette(inks), palette(shadows)
 
 
-def strand_coverage(tree, image):
-    """Filter texel coverage so the game's narrow DI ramp keeps soft subpixel edges."""
-    import bpy
+def strand_light_coverage(red):
+    """Approximate fixed coverage for a static texture that cannot evaluate the shader."""
     import numpy as np
 
-    width, height = image.size
-    name = "BP strand coverage " + image.name
-    coverage = bpy.data.images.get(name)
-    if coverage is None:
-        image.colorspace_settings.name = "Non-Color"
-        pixels = np.empty((height, width, 4), dtype=np.float32)
-        image.pixels.foreach_get(pixels.ravel())
-        light = np.clip((pixels[..., 0] - 0.5) * 10, 0, 1)
-        pixels[..., :3] = light[..., None]
-        pixels[..., 3] = 1
-        coverage = bpy.data.images.new(name, width, height, alpha=False)
-        coverage.colorspace_settings.name = "Non-Color"
-        coverage.pixels.foreach_set(pixels.ravel())
-        coverage.update()
-        coverage.pack()
+    light = np.clip((red - 0.5) * 10, 0, 1)
+    if min(light.shape) < 3:
+        return light
+    height, width = light.shape
+    padded = np.pad(light, 2, mode="edge")
+
+    def at(y, x):
+        return padded[2+y:2+y+height, 2+x:2+x+width]
+
+    gx = (at(-1, 2) + 2*at(0, 2) + at(1, 2)
+          - at(-1, -2) - 2*at(0, -2) - at(1, -2))
+    gy = (at(2, -1) + 2*at(2, 0) + at(2, 1)
+          - at(-2, -1) - 2*at(-2, 0) - at(-2, 1))
+    ax, ay = np.abs(gx), np.abs(gy)
+    horizontal = ax <= 0.414214 * ay
+    vertical = ay <= 0.414214 * ax
+    diagonal = (gx * gy) < 0
+    result = light.copy()
+    for dy, dx, selected in ((0, 1, horizontal), (1, 0, vertical),
+                             (1, 1, ~horizontal & ~vertical & diagonal),
+                             (1, -1, ~horizontal & ~vertical & ~diagonal)):
+        filtered = (at(-2*dy, -2*dx) + 4*at(-dy, -dx) + 6*light
+                    + 4*at(dy, dx) + at(2*dy, 2*dx)) / 16
+        np.copyto(result, filtered, where=selected & ((ax + ay) > 0.01))
+    return result
+
+
+def strand_coverage(tree, image):
+    """AvatarHair samples DI at UV0, then evaluates saturate((red - .5) * 10)."""
     tex = tree.nodes.new("ShaderNodeTexImage")
-    tex.label = "Game DI strand coverage · native texels"
-    tex.image = coverage
+    tex.label = "Original hair DI · UV0"
+    tex.image = image
     tex.interpolation = "Linear"
     uv = tree.nodes.new("ShaderNodeTexCoord")
     tree.links.new(uv.outputs["UV"], tex.inputs["Vector"])
-    return tex.outputs["Color"]
+    red = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(tex.outputs["Color"], red.inputs[0])
+    ramp = tree.nodes.new("ShaderNodeMath")
+    ramp.label = "Game DI red · strand light"
+    ramp.operation = "MULTIPLY_ADD"
+    ramp.use_clamp = True
+    tree.links.new(red.outputs["Red"], ramp.inputs[0])
+    ramp.inputs[1].default_value = 10
+    ramp.inputs[2].default_value = -5
+    return ramp.outputs[0]

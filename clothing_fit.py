@@ -1,6 +1,53 @@
 """Resolve occupied inner clothing slots from cooked player part definitions."""
 from paths import unique_asset
 import numpy as np
+import re
+
+
+SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
+
+
+def bind_shoe_stockings(scene, packages, cache):
+    """Use the equipped garment's stocking material on authored shoe sock sections."""
+    from part_presets import names_from_header
+    from player_parts import properties
+    from paths import warn
+
+    targets = []
+    sources = {"lower": {}, "upper": {}}
+    for obj in scene.objects:
+        slot = obj.get("bp_slot")
+        if obj.type != "MESH" or slot not in ("lower", "upper", "shoes"):
+            continue
+        for index, mat in enumerate(obj.data.materials):
+            if mat is None:
+                continue
+            if slot == "shoes":
+                if SHOE_SOCK_SLOT.fullmatch(mat.name):
+                    targets.append((obj.data, index))
+            else:
+                name = re.sub(r"\.\d{3,}$", "", mat.name).lower()
+                if name.endswith("_socks"):
+                    sources[slot].setdefault(name, mat)
+    if not targets:
+        return
+    for slot, materials in sources.items():
+        if not materials or slot not in packages:
+            continue
+        asset = unique_asset(cache / "part-presets", packages[slot] + ".uasset", companion=".uexp")
+        if asset is None:
+            continue
+        fields, _ = properties(names_from_header(asset.read_bytes()), asset.with_suffix(".uexp").read_bytes())
+        if fields.get("bIsUsingSocksMaterial") != ("BoolProperty", b"\x01"):
+            continue
+        if len(materials) != 1:
+            warn(f"{packages[slot]} 有多个袜子材质，无法确定脚背应使用哪一个")
+            return
+        material = next(iter(materials.values()))
+        for mesh, index in targets:
+            mesh.materials[index] = material
+        print(f"脚背袜面使用 {packages[slot]} 的长袜材质 {material.name}", flush=True)
+        return
 
 
 def _smoothstep(value):
@@ -162,7 +209,8 @@ def covered_stockings(scene):
             if "outline" in name:
                 continue
             if slot == "shoes" and "_sho_" in name:
-                shoes.append([tuple(obj.matrix_world @ mesh.vertices[i].co) for i in face.vertices])
+                if not SHOE_SOCK_SLOT.fullmatch(name):
+                    shoes.append([tuple(obj.matrix_world @ mesh.vertices[i].co) for i in face.vertices])
             elif "_socks" in name:
                 selected.append(face)
         if selected:

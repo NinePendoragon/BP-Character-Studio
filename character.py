@@ -56,21 +56,40 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
     import tempfile
     model = json.loads(asset.read_text(encoding="utf-8"))
     from ear_outline import prepare
+    from player_parts import COSTUME
+    hidden_helpers = set()
+    if (slot in COSTUME and model.get("accessors") and len(model["meshes"])==1
+            and any(m.get("name","").startswith("dummy_material_") for m in model.get("materials",[]))):
+        from garment_binding import helper_sections
+        from garment_asset import read_clothing
+        from part_presets import extract
+        from paths import CACHE, PAK_DIR, umodel, warn
+        import struct
+        folder = CACHE / "garment-physics"
+        folder.mkdir(parents=True,exist_ok=True)
+        package = extract([asset.stem],folder,umodel(),PAK_DIR).get(asset.stem)
+        if package:
+            try:
+                garments = read_clothing(package)
+                if garments:
+                    raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
+                    hidden_helpers = helper_sections(model,raw,garments)
+            except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
+                warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
-    prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper)
+    prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper, head_back=slot == "head_back")
+    if slot in COSTUME:
+        from garment_binding import tag_render_vertices
+        prepared = tag_render_vertices(model,slot) or prepared
     restored = any(m.get("name", "").startswith("BP outline ") for m in model.get("materials", []))
     outlines = {i for i, mat in enumerate(model.get("materials", []))
                 if mat.get("name", "").lower().startswith("m_ch_outline_")
                 and mat["name"].lower() != "m_ch_outline_nose_c000"}
     excluded = outlines.copy()
-    if asset.stem == "SK_CH_F000_bdu_jun_000_01":
-        # The wedding dress includes a plain cone underneath the pleated skirt.
-        excluded.update(i for i, mat in enumerate(model["materials"])
-                        if mat.get("name") == "dummy_material_6")
     removed = 0
     for mesh in model["meshes"]:
         primitives = mesh["primitives"]
-        surface = [p for p in primitives if p.get("material") not in excluded]
+        surface = [p for j,p in enumerate(primitives) if p.get("material") not in excluded and j not in hidden_helpers]
         if surface:
             removed += len(primitives) - len(surface)
             mesh["primitives"] = surface
@@ -293,9 +312,11 @@ def run(save):
     if missing:
         print("Missing character slots: " + ", ".join(missing), flush=True)
     from repair_face import apply as rebuild_face
+    want_actions = os.environ.get("BP_GAME_ACTIONS") == "1"
+    expression_nodes = [] if want_actions else None
+    adjustments, neutral = None, {}
     if rebuilding_face:
         from face_shape import pose_asset, read_poses
-        adjustments = None
         if appearance.get("eye_angle") or appearance.get("eyebrow_angle"):
             asset = pose_asset(packages.get("face"), cache, exe, pak)
             if asset:
@@ -310,8 +331,13 @@ def run(save):
         from part_presets import extract
         orbital_cache = cache / "orbital-meshes"
         orbital_cache.mkdir(exist_ok=True)
-        orbital = extract([parts[s] for s in ("eye", "brow")], orbital_cache, exe, pak)
-        rebuild_face(parts, adjustments, neutral, {s: orbital[parts[s]] for s in ("eye", "brow") if parts[s] in orbital})
+        weighted_slots = ("eye", "brow", "mouth")
+        assets = extract([parts[s] for s in weighted_slots], orbital_cache, exe, pak)
+        for s in weighted_slots:
+            if parts[s] not in assets:
+                warn(f"{parts[s]}：缺少原始蒙皮数据，使用 glTF 权重")
+        rebuild_face(parts, adjustments, neutral,
+                     {s: assets[parts[s]] for s in weighted_slots if parts[s] in assets}, expression_nodes)
     else:
         warn("面部组件不完整，已跳过面部重建")
     from materials import apply as restore_materials
@@ -319,13 +345,13 @@ def run(save):
     restore_materials(export_texture)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
-    from clothing_fit import covered_stockings, covered_underwear, mask_covered_cloth
-    from assemble import join_character
+    from clothing_fit import bind_shoe_stockings, covered_stockings, covered_underwear, mask_covered_cloth
+    from assemble import add_pose_controls, join_character
     from part_presets import load_part_presets
-    from hair_shader import bind_height
+    from hair_shader import bind_coordinates
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH" and obj.get("bp_slot") == "hair":
-            bind_height(obj)
+            bind_coordinates(obj)
     presets = load_part_presets(parts, cache, exe, pak, costume_packages)
     from hair_palette import load_hair_tables
     hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
@@ -336,10 +362,13 @@ def run(save):
     apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
     covered_socks = covered_stockings(bpy.context.scene)
+    bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
     smooth_body_seams(bpy.context.scene)
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
+    from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
+    body_ink_materials = mark_body_surfaces(bpy.context.scene)
     mark_surfaces(bpy.context.scene)
     body = join_character()
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
@@ -351,8 +380,25 @@ def run(save):
         mask_covered_cloth(body)
     outlines_enabled = os.environ.get("BP_OUTLINE", "0") == "1"
     add_outline_switch(body, outlines_enabled)
+    from ear_post import CONTROL, composite_ears
+    ear_pass = bpy.context.view_layer.aovs.get(CONTROL) is not None
+    if ear_pass:
+        ear_style = style("M_CH_Outline_bd_C000")
+        if ear_style:
+            composite_ears(bpy.context.scene, bpy.context.view_layer,
+                           ear_style[0]["pbrMetallicRoughness"]["baseColorFactor"][:3])
+    if body_ink_materials:
+        composite_body(bpy.context.scene, bpy.context.view_layer)
     from body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
+    controls = add_pose_controls(body)
+    actions = None
+    if want_actions:
+        from character_actions import export_library
+        actions = export_library(controls, parts, packages, appearance, expression_nodes,
+                                 adjustments, neutral, cache, exe, pak)
+    # Keep the authored face normals at higher precision in EEVEE close-ups.
+    bpy.context.scene.render.use_high_quality_normals = True
     eevee = bpy.context.scene.eevee
     eevee.shadow_ray_count = max(eevee.shadow_ray_count, 4)
     eevee.shadow_step_count = max(eevee.shadow_step_count, 12)
@@ -371,11 +417,17 @@ def run(save):
     visible_body = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
     outline_faces = count_outline_faces(body.data)
     visible_outlines = count_outline_faces(visible_body.data)
-    if outlines_enabled and visible_outlines == 0:
+    if outlines_enabled and visible_outlines == 0 and not body_ink_materials:
         warn("已选择描边，但最终网格没有可显示的游戏描边面")
     elif not outlines_enabled and visible_outlines:
         warn("描边已关闭，但求值后的网格仍有描边面")
     print(f"Native outline faces: {visible_outlines} enabled / {outline_faces} available", flush=True)
+    body_post_enabled = visible_body.data.attributes.get(BODY_OUTLINE_UV) is not None
+    if body_ink_materials:
+        if body_post_enabled != outlines_enabled:
+            warn("身体描边权重与最终修改器开关状态不一致")
+        print(f"身体屏幕空间描边：{'开启' if body_post_enabled else '关闭'}，"
+              f"{len(body_ink_materials)} 个材质", flush=True)
     corners = [visible_body.matrix_world @ Vector(v) for v in visible_body.bound_box]
     center = sum(corners, Vector((0, 0, 0))) / 8
     height = max(p.z for p in corners) - min(p.z for p in corners)
@@ -396,15 +448,30 @@ def run(save):
             space.region_3d.view_rotation = Euler((math.radians(84), 0, math.radians(-8))).to_quaternion()
             space.shading.type = ("SOLID" if os.getenv("BP_PREVIEW", "").lower() == "solid"
                                   else "MATERIAL")
+            # Workbench uses viewport culling for the reverse-wound outline shells.
+            if outline_faces:
+                space.shading.show_backface_culling = True
+            if ear_pass or body_ink_materials:
+                space.shading.use_compositor = "ALWAYS"
             space.shading.studiolight_intensity = 0.7
             space.overlay.show_relationship_lines = False
+            space.overlay.show_bones = True
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
-    report = {"pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,
+    report = {"pose_controls": controls.name, "pose_bones": len(controls.data.bones),
+              "pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,
               "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
-                           "evaluated_faces": visible_outlines},
+                           "evaluated_faces": visible_outlines, "body_post_enabled": body_post_enabled,
+                           "body_post_materials": body_ink_materials},
               "selected_textures": selected,
               "warnings": sorted(quality_notes)}
+    if actions is not None:
+        from character_actions import activate_preview
+        activate_preview(controls, actions)
+        report["game_actions"] = actions
+    from garment_motion import install as install_garment_motion
+    install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")))
+    report["warnings"] = sorted(quality_notes)
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
     bpy.ops.file.pack_all()
     import datetime

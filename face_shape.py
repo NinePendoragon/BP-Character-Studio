@@ -4,7 +4,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from part_presets import extract, fname, names_from_header
+from part_presets import extract, fname, names_from_header, numbered_name
 from player_parts import name_at, properties
 
 
@@ -49,9 +49,7 @@ def read_poses(path):
     def names(first, length):
         result = []
         for idx, num in struct.iter_unpack("<ii", d[first:first + 8 * length]):
-            if not 0 <= idx < len(ns) or num:
-                raise ValueError("Invalid DFM track name")
-            result.append(ns[idx])
+            result.append(numbered_name(ns, idx, num))
         return result
 
     if not d[locate("bAdditivePose", "BoolProperty") + 24]:
@@ -111,7 +109,7 @@ def rotation(q):
                      [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]])
 
 
-def apply_poses(nodes, appearance, poses, neutral=None):
+def apply_poses(nodes, appearance, poses, neutral=None, expression_layers=()):
     # UE local -> UModel glTF local. Additive translations are in the parent's
     # frame, rotations pre-multiply the current local rotation, scale is additive.
     swap = np.eye(3)[[0, 2, 1]]
@@ -121,6 +119,7 @@ def apply_poses(nodes, appearance, poses, neutral=None):
     if neutral:
         from eyelid_fit import orbital_layers
         layers.extend((tracks, 1.0) for tracks in orbital_layers(nodes, neutral))
+    layers.extend(expression_layers)
     for field, category in (("eye_angle", "E"), ("eyebrow_angle", "B")):
         amount = appearance.get(field, 0)
         if not isinstance(amount, (float, int)) or not math.isfinite(amount) or abs(amount) > 1:

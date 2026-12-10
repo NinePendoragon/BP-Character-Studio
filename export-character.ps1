@@ -12,11 +12,13 @@ if (!$BaseDirectory) {
 }
 $env:BP_STUDIO_HOME = $BaseDirectory
 $game = Split-Path -Parent $BaseDirectory
+if (!$game) { $game = $BaseDirectory }
 $drive = [IO.Path]::GetPathRoot($PSScriptRoot)
-$config = Join-Path $env:LOCALAPPDATA 'BP Character Studio\paths.json'
+$localData = [Environment]::GetFolderPath('LocalApplicationData')
+$toolPathsFile = if ($localData) { Join-Path $localData 'BP Character Studio\paths.json' }
 $saved = $null
-if (Test-Path -LiteralPath $config -PathType Leaf) {
-    try { $saved = Get-Content -Raw -LiteralPath $config -Encoding UTF8 | ConvertFrom-Json }
+if ($toolPathsFile -and (Test-Path -LiteralPath $toolPathsFile -PathType Leaf)) {
+    try { $saved = Get-Content -Raw -LiteralPath $toolPathsFile -Encoding UTF8 | ConvertFrom-Json }
     catch { Write-Warning '上次保存的路径无法读取，将重新查找。' }
 }
 
@@ -51,7 +53,7 @@ function Find-Paks($paths) {
 }
 
 function Get-ToolPaths {
-    $install = Join-Path $env:ProgramFiles 'Blender Foundation\Blender 4.4\blender.exe'
+    $install = if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Blender Foundation\Blender 4.4\blender.exe' }
     $blenderPaths = @($saved.blender, $install, (Get-Command blender.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source), (Join-Path $drive 'Blender\blender.exe'))
     $umodelPaths = @($saved.umodel)
     foreach ($name in 'umodel_64.exe', 'umodel.exe') {
@@ -70,15 +72,16 @@ function Get-ToolPaths {
 }
 
 function Save-ToolPaths($blender, $umodel, $paks, $outlines = $saved.outlines) {
-    $configDir = Split-Path -Parent $config
+    if (!$toolPathsFile) { return }
     try {
+        $configDir = Split-Path -Parent $toolPathsFile
         [IO.Directory]::CreateDirectory($configDir) | Out-Null
         $settings = @{blender=$blender; umodel=$umodel; paks=$paks; outlines=$outlines} | ConvertTo-Json
         $temp = Join-Path $configDir ([IO.Path]::GetRandomFileName())
         try {
             [IO.File]::WriteAllText($temp, $settings)
-            if ([IO.File]::Exists($config)) { [IO.File]::Replace($temp, $config, [System.Management.Automation.Language.NullString]::Value) }
-            else { [IO.File]::Move($temp, $config) }
+            if ([IO.File]::Exists($toolPathsFile)) { [IO.File]::Replace($temp, $toolPathsFile, [System.Management.Automation.Language.NullString]::Value) }
+            else { [IO.File]::Move($temp, $toolPathsFile) }
         } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
     } catch { Write-Warning '本次可以继续导出，但未能记住依赖路径。' }
 

@@ -37,10 +37,37 @@ class HairOutlineTests(unittest.TestCase):
         result = output.pixels.foreach_set.call_args.args[0].reshape(2, 2048, 4)
         np.testing.assert_allclose(result[..., 0], values[..., 0], atol=1e-6)
 
+    def test_dye_bake_keeps_both_axes_of_rectangular_sources(self):
+        from dye_textures import bake, linear_to_srgb
+
+        source = MagicMock(size=(1, 3), is_float=True)
+        source.pixels.foreach_get.side_effect = lambda buf: np.copyto(
+            buf.reshape(3, 4), np.float32([[.2, .2, .2, 1], [.4, .4, .4, 1], [.8, .8, .8, 1]]))
+        mask = MagicMock(size=(2048, 1))
+        def stripes(buf):
+            buf.fill(0)
+            buf.reshape(2048, 4)[1::2, 0] = 1
+        mask.pixels.foreach_get.side_effect = stripes
+        images = MagicMock()
+        images.load.side_effect = [source, mask]
+        images.get.return_value = None
+        image = MagicMock(size=(2048, 3))
+        images.new.return_value = image
+        mat = MagicMock()
+        mat.name = "dye"
+        inks = np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0], [0, 0, 0]], dtype=np.float32)
+        with patch.dict("sys.modules", bpy=SimpleNamespace(data=SimpleNamespace(images=images))):
+            bake(mat, {"Base Color": "D", "Dye mask": "ID"}, inks)
+        images.new.assert_called_once_with("BP dye dye", 2048, 3, alpha=True)
+        rgb = image.pixels.foreach_set.call_args.args[0].reshape(3, 2048, 4)
+        np.testing.assert_array_equal(rgb[:, ::2, 0], 0)
+        expected = linear_to_srgb(np.float32([.2, .4, .8]))
+        np.testing.assert_allclose(rgb[:, 1::2, 0], np.tile(expected[:, None], (1, 1024)))
+
     def test_strands_use_di_red_and_saved_shadow_palette(self):
         from dye_textures import bake, linear_to_srgb
 
-        di = np.array([[0, 1, 1, 1], [.55, 0, 1, 1], [1, 0, 0, 1]], dtype=np.float32)
+        di = np.array([[0, 1, 1, 1], [linear_to_srgb(.55), 0, 1, 1], [1, 0, 0, 1]], dtype=np.float32)
         source = MagicMock(size=(3, 1), is_float=False)
         source.pixels.foreach_get.side_effect = lambda buf: np.copyto(buf, di.ravel())
         mask = MagicMock(size=(3, 1))
@@ -55,28 +82,101 @@ class HairOutlineTests(unittest.TestCase):
         lit = np.tile([.8, .6, .4], (4, 1)).astype(np.float32)
         shade = np.tile([.2, .12, .15], (4, 1)).astype(np.float32)
         with patch.dict("sys.modules", bpy=SimpleNamespace(data=SimpleNamespace(images=images))):
-            self.assertTrue(bake(mat, {"Base Color": "DI", "Dye mask": "ID"}, lit,
+            self.assertTrue(bake(mat, {"Base Color": "hair_DI.tga", "Dye mask": "hair_ID.tga"}, lit,
                                  tint_from_mask=True, shadows=shade))
         got = output.pixels.foreach_set.call_args.args[0].reshape(3, 4)
         np.testing.assert_allclose(got[:, :3], linear_to_srgb([shade[0], (shade[0]+lit[0])/2, lit[0]]),
                                    atol=1e-6)
         np.testing.assert_array_equal(got[:, 3], 1)
-        self.assertEqual(source.colorspace_settings.name, "Non-Color")
+        self.assertEqual(source.colorspace_settings.name, "sRGB")
+        self.assertEqual(source.alpha_mode, "CHANNEL_PACKED")
+        self.assertEqual(mask.colorspace_settings.name, "Non-Color")
 
-    def test_strand_coverage_is_filtered_after_converting_native_texels(self):
+    def test_live_strands_sample_native_di_before_the_clamped_ramp(self):
         from hair_shader import strand_coverage
-        source = MagicMock(size=(3, 1))
-        source.name = "hair_DI"
-        di = np.float32([[.45, 0, 0, 1], [.55, 0, 0, 1], [.75, 0, 0, 1]])
-        source.pixels.foreach_get.side_effect = lambda buf: np.copyto(buf, di.ravel())
-        images = MagicMock()
-        images.get.return_value = None
-        with patch.dict("sys.modules", bpy=SimpleNamespace(data=SimpleNamespace(images=images))):
-            strand_coverage(MagicMock(), source)
-        images.new.assert_called_once_with("BP strand coverage hair_DI", 3, 1, alpha=False)
-        coverage = images.new.return_value.pixels.foreach_set.call_args.args[0].reshape(3, 4)
-        np.testing.assert_allclose(coverage[:, 0], [0, .5, 1], atol=1e-6)
-        images.new.return_value.pack.assert_called_once()
+
+        tree = MagicMock()
+        nodes = {}
+        def make_node(kind):
+            node = MagicMock()
+            node.inputs = {key: MagicMock() for key in (0, 1, 2, "Vector")}
+            node.outputs = {key: MagicMock() for key in (0, "UV", "Color", "Red")}
+            nodes[kind] = node
+            return node
+        tree.nodes.new.side_effect = make_node
+        source = MagicMock()
+        result = strand_coverage(tree, source)
+        tex = nodes["ShaderNodeTexImage"]
+        red = nodes["ShaderNodeSeparateColor"]
+        ramp = nodes["ShaderNodeMath"]
+        self.assertIs(tex.image, source)
+        self.assertEqual(tex.interpolation, "Linear")
+        tree.links.new.assert_any_call(tex.outputs["Color"], red.inputs[0])
+        tree.links.new.assert_any_call(red.outputs["Red"], ramp.inputs[0])
+        self.assertEqual(ramp.operation, "MULTIPLY_ADD")
+        self.assertTrue(ramp.use_clamp)
+        self.assertEqual((ramp.inputs[1].default_value, ramp.inputs[2].default_value), (10, -5))
+        self.assertIs(result, ramp.outputs[0])
+
+    def test_bake_filters_packed_channels_at_wrapped_texel_centers(self):
+        from dye_textures import resample_uv
+
+        pixels = np.float32([[[0, 1], [1, 0]]])
+        expected = np.float32([.25, .25, .75, .75])
+        resized = resample_uv(pixels, 4, 3)
+        np.testing.assert_allclose(resized[..., 0], np.tile(expected, (3, 1)))
+        np.testing.assert_allclose(resized[..., 1], 1 - resized[..., 0])
+        np.testing.assert_array_equal(pixels, [[[0, 1], [1, 0]]])
+
+    def test_cooked_hair_color_spaces_and_explicit_texture_override(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from hair_shader import hair_srgb
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for asset in ("F000_har_mid_000_00_DI", "M000_har_pony_003_00_ID", "C000_gra_004_MASK"):
+                self.assertTrue(hair_srgb(root / (asset + ".tga")))
+            for asset in ("F000_har_mid_000_00_ID", "C000_gra_000_MASK", "F000_har_mid_000_00_HI2"):
+                self.assertFalse(hair_srgb(root / (asset + ".tga")))
+            (root / "custom_DI.props.txt").write_text("SRGB = false\n")
+            self.assertFalse(hair_srgb(root / "custom_DI.tga"))
+
+    def test_highlight_checks_alpha_of_the_two_filtered_samples(self):
+        from hair_highlight import highlight_mask
+        from collections import defaultdict
+
+        tree = MagicMock()
+        created = []
+        def make_node(kind):
+            n = SimpleNamespace(kind=kind, inputs=defaultdict(MagicMock), outputs=defaultdict(MagicMock))
+            created.append(n)
+            return n
+        tree.nodes.new.side_effect = make_node
+        image = SimpleNamespace(size=(1024, 1024), colorspace_settings=SimpleNamespace())
+        with patch("materials.material_scalar", side_effect=lambda name, key, default: default):
+            highlight_mask(tree, image, "UV1", "mid")
+        start, end = [n for n in created if n.kind == "ShaderNodeTexImage"]
+        self.assertEqual((start.interpolation, end.interpolation), ("Linear", "Linear"))
+        same = next(n for n in created if getattr(n, "operation", "") == "COMPARE")
+        tree.links.new.assert_any_call(start.outputs["Alpha"], same.inputs[0])
+        tree.links.new.assert_any_call(end.outputs["Alpha"], same.inputs[1])
+        self.assertEqual(same.inputs[2].default_value, 0)
+
+    def test_sloping_strand_edges_have_smaller_steps_without_shifting_the_strand(self):
+        from hair_shader import strand_light_coverage
+
+        y, x = np.indices((96, 128))
+        for slope in (0.25, -0.25):
+            red = (x > 64 + slope * (y - 48)).astype(np.float32)
+            filtered = strand_light_coverage(red)
+            # Integrated coverage gives the fractional edge position per row.
+            before, after = (a[5:-5].sum(axis=1) for a in (red, filtered))
+            self.assertLess(np.std(np.diff(after)), .7 * np.std(np.diff(before)))
+            self.assertLess(abs((after - before).mean()), .05)
+        for line in (x == 64, x == y, x % 2 == 0):
+            np.testing.assert_array_equal(strand_light_coverage(line.astype(np.float32))[2:-2, 2:-2],
+                                          line[2:-2, 2:-2])
 
     def test_multiline_master_highlight_parameter_and_instance_precedence(self):
         from materials import material_scalar

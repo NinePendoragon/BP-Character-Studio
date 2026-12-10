@@ -5,6 +5,56 @@ from itertools import combinations
 import numpy as np
 
 
+def match_nose_patch_rim(values, indices):
+    """Match lighting at the open rim of an authored, skin-backed nose patch."""
+    colors = values.get("_BP_FACE_COLOR")
+    if colors is None:
+        return 0
+    faces = indices.reshape(-1, 3)
+    blue = colors[faces, 2]
+    patch = faces[(blue == 0).all(axis=1)]
+    skin = faces[(blue == 1).all(axis=1)]
+    if not len(patch) or not len(skin):
+        return 0
+
+    points, normals = values["POSITION"], values["NORMAL"]
+    used, local = np.unique(patch.ravel(), return_inverse=True)
+    # UV splits inside the patch are not open edges.
+    _, ids = np.unique(points[used].round(6), axis=0, return_inverse=True)
+    triangles = ids.ravel()[local.ravel()].reshape(-1, 3)
+    edges = np.stack((triangles, np.roll(triangles, -1, axis=1)), axis=-1).reshape(-1, 2)
+    edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    rim = np.isin(ids.ravel(), edges[counts == 1].ravel())
+    if not rim.any():
+        return 0
+
+    # In body bind coordinates +Z is forward. Require the *whole* patch to
+    # sit on front-facing nose skin within 1 mm, including its interior.
+    a, b, c = points[skin].transpose(1, 0, 2)
+    ab, ac = b-a, c-a
+    area = ab[:, 0]*ac[:, 1] - ab[:, 1]*ac[:, 0]
+    valid = area > 1e-12
+    if not valid.any():
+        return 0
+    skin, a, ab, ac, area = (x[valid] for x in (skin, a, ab, ac, area))
+    delta = points[used, None] - a
+    u = (delta[..., 0]*ac[:, 1] - delta[..., 1]*ac[:, 0]) / area
+    v = (ab[:, 0]*delta[..., 1] - ab[:, 1]*delta[..., 0]) / area
+    bary = np.stack((1-u-v, u, v), axis=-1)
+    gap = delta[..., 2] - u*ab[:, 2] - v*ac[:, 2]
+    gap[(bary.min(axis=-1) < -1e-5) | (gap < -1e-6)] = np.inf
+    hit = gap.argmin(axis=1)
+    if np.any(gap[np.arange(len(used)), hit] > .001):
+        return 0
+    weights = bary[np.flatnonzero(rim), hit[rim]]
+    matched = np.einsum("vi,vij->vj", weights, normals[skin[hit[rim]]])
+    lengths = np.linalg.norm(matched, axis=1)
+    if (lengths < 1e-6).any() or (np.sum(matched * normals[used[rim]], axis=1) <= 0).any():
+        return 0
+    normals[used[rim]] = matched / lengths[:, None]
+    return int(rim.sum())
+
+
 def join_patches(patches):
     # Each patch has the same material and attribute layout. Blender generates its
     # own tangents from loop UVs and normals and does not import glTF tangents.

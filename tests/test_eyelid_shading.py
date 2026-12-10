@@ -3,6 +3,27 @@ import unittest
 import numpy as np
 
 from eyelid_fit import upper_lid_shading
+from face_seams import match_nose_patch_rim
+
+
+class NosePatchShadingTest(unittest.TestCase):
+    def test_only_the_backed_patch_rim_inherits_skin_normals(self):
+        points = np.float32([[0, 0, 0], [.02, 0, 0], [0, .02, 0],
+                             [.002, .002, .0005], [.008, .002, .0005],
+                             [.002, .008, .0005], [.004, .004, .0006]])
+        faces = np.array([[0, 1, 2], [3, 4, 6], [4, 5, 6], [5, 3, 6]])
+        normals = np.float32([[0, 0, 1]] * 3 + [[0, .6, .8]] * 4)
+        colors = np.ones((7, 4), np.float32)
+        colors[3:, 2] = 0
+        for gap, expected in ((0, 3), (.01, 0)):
+            verts = points.copy()
+            verts[6, 2] += gap
+            work = normals.copy()
+            self.assertEqual(match_nose_patch_rim(
+                {"POSITION": verts, "NORMAL": work, "_BP_FACE_COLOR": colors}, faces), expected)
+            np.testing.assert_array_equal(work[:3], normals[:3])
+            np.testing.assert_array_equal(work[6], normals[6])
+            np.testing.assert_array_equal(work[3:6], normals[:3] if expected else normals[3:6])
 
 
 class EyelidShadingTest(unittest.TestCase):
