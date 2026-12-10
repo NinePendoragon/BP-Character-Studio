@@ -66,3 +66,10 @@
 !/tests/test_hair_outline.py
 !/tools/audit_part_catalog.py
 !/tests/test_eyelid_shading.py
+
+!feedback-config.json
+!feedback-service/
+!feedback-service/README.md
+!feedback-service/worker.mjs
+!feedback-service/wrangler.jsonc
+!feedback-service/feedback-issue.yml

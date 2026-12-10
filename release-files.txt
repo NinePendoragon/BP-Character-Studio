@@ -49,3 +49,4 @@ tail_fit.py
 关闭描边导出.cmd
 开启描边导出.cmd
 角色导出工具.cmd
+feedback-config.json

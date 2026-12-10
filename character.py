@@ -62,10 +62,15 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
     outlines = {i for i, mat in enumerate(model.get("materials", []))
                 if mat.get("name", "").lower().startswith("m_ch_outline_")
                 and mat["name"].lower() != "m_ch_outline_nose_c000"}
+    excluded = outlines.copy()
+    if asset.stem == "SK_CH_F000_bdu_jun_000_01":
+        # The wedding dress includes a plain cone underneath the pleated skirt.
+        excluded.update(i for i, mat in enumerate(model["materials"])
+                        if mat.get("name") == "dummy_material_6")
     removed = 0
     for mesh in model["meshes"]:
         primitives = mesh["primitives"]
-        surface = [p for p in primitives if p.get("material") not in outlines]
+        surface = [p for p in primitives if p.get("material") not in excluded]
         if surface:
             removed += len(primitives) - len(surface)
             mesh["primitives"] = surface
@@ -83,7 +88,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
     if restored:
         print(f"Restored game outline from {asset.stem}", flush=True)
     if removed:
-        print(f"Excluded {removed} outline section(s) from {slot} ({asset.stem})", flush=True)
+        print(f"Excluded {removed} mesh section(s) from {slot} ({asset.stem})", flush=True)
 
 
 def prepare_textures(appearance, parts, cache, export):

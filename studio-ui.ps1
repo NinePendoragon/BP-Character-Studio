@@ -22,6 +22,7 @@ $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
 } else { $true }
 $ui.OpenFolder.IsEnabled = [IO.Directory]::Exists($outputFolder)
 $jobState = @{ process=$null; streams=@(); cancelled=$false; blender='' }
+$feedback = @{ log=(New-Object Text.StringBuilder); save=''; outlines=$false }
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(125)
 
@@ -132,6 +133,7 @@ function Add-LogLine([string]$line) {
         }
     }
     $line = $line -replace '(?i)(?:0x)?[0-9a-f]{64}', '[密钥已隐藏]'
+    [void]$feedback.log.AppendLine($line)
     if ($ui.Log.Text.Length -gt 96000) { $ui.Log.Text = $ui.Log.Text.Substring(32000) }
     $ui.Log.AppendText($line + [Environment]::NewLine)
 }
@@ -177,8 +179,15 @@ $timer.Add_Tick({
 
 function Start-Export {
     if ($jobState.process -or $update.job -or $update.installed) { return }
+    [void]$feedback.log.Clear()
+    $ui.Log.Clear()
+    $feedback.save = ''
+    $feedback.outlines = [bool]$ui.Outlines.IsChecked
+    $ui.Feedback.IsEnabled = $true
+    $ui.SendFeedback.IsEnabled = !$upload.task
     $save = Full-File $ui.SavePath.Text '角色存档 JSON'
     if ([IO.Path]::GetExtension($save) -ne '.json') { throw '请选择 JSON 格式的角色存档。' }
+    $feedback.save = $save
     $blender = Full-File $ui.BlenderPath.Text ' Blender 可执行文件'
     $umodel = Full-File $ui.UModelPath.Text ' UModel 可执行文件'
     $paks = Find-Paks @($ui.PaksPath.Text.Trim().Trim('"'))
@@ -240,6 +249,84 @@ function Open-SelectedModel {
     } catch { Show-Problem $_.Exception.Message }
 }
 
+$feedbackEndpoint = $null
+try {
+    $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'feedback-config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($config.endpoint -and ([Uri]$config.endpoint).Scheme -eq 'https') {
+        $feedbackEndpoint = [Uri]$config.endpoint
+        $ui.SendFeedback.Visibility = 'Visible'
+    }
+} catch { Write-Verbose '反馈接收地址不可用。' }
+$upload = @{ client=$null; task=$null }
+$uploadTimer = New-Object Windows.Threading.DispatcherTimer
+$uploadTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+$uploadTimer.Add_Tick({
+    if (!$upload.task.IsCompleted) { return }
+    $uploadTimer.Stop()
+    try {
+        $receipt = [Text.Encoding]::UTF8.GetString($upload.task.GetAwaiter().GetResult()) | ConvertFrom-Json
+        $receiptId = [Guid]::Empty
+        if (![Guid]::TryParse([string]$receipt.id, [ref]$receiptId)) { throw '无效回执' }
+        $ui.Receipt.Text = "反馈已送达，编号 $($receipt.id)"
+    } catch { $ui.Receipt.Text = "未取得发送回执，可重试或保存反馈包。$($_.Exception.GetBaseException().Message)" }
+    finally {
+        $upload.client.Dispose()
+        $upload.task = $null
+        $ui.SendFeedback.IsEnabled = $true
+    }
+})
+
+function Submit-Feedback([bool]$online) {
+    $stage = $null
+    $zip = $null
+    try {
+        if ($online) {
+            $uri = $feedbackEndpoint
+        }
+        $includeSave = $false
+        if ($feedback.save) {
+            $action = if ($online) { "将向 $($uri.Host) 发送本次运行日志。" } else { '反馈包将包含本次运行日志。' }
+            $choice = [Windows.MessageBox]::Show($window, "${action}是否同时附上本次使用的存档 $([IO.Path]::GetFileName($feedback.save))？", '反馈内容', 'YesNoCancel', 'Question')
+            if ($choice -eq 'Cancel') { return }
+            $includeSave = $choice -eq 'Yes'
+        }
+        if (!$online) {
+            $dialog = New-Object Microsoft.Win32.SaveFileDialog
+            $dialog.Filter = '反馈包 ZIP|*.zip'
+            $dialog.FileName = 'BP-feedback-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip'
+            if ($dialog.ShowDialog($window) -ne $true) { return }
+        }
+        $id = [Guid]::NewGuid().ToString('N')
+        $stage = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) $id)).FullName
+        $destination = if ($online) { [IO.Path]::GetTempPath() } else { [IO.Path]::GetDirectoryName($dialog.FileName) }
+        $zip = Join-Path $destination ($id + '.tmp')
+        $report = "工具版本 $version`r`n描边 $($feedback.outlines)`r`n$($ui.Status.Text)`r`n`r`n$($feedback.log.ToString())"
+        [IO.File]::WriteAllText((Join-Path $stage 'export.log'), $report, [Text.Encoding]::UTF8)
+        if ($includeSave) { [IO.File]::Copy($feedback.save, (Join-Path $stage 'save.json')) }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+        if ($online) {
+            if ((Get-Item -LiteralPath $zip).Length -gt 5MB) { throw '反馈包超过 5 MB，请仅发送日志或保存反馈包。' }
+            $upload.client = New-Object Net.WebClient
+            $upload.client.Headers['Content-Type'] = 'application/zip'
+            $upload.task = $upload.client.UploadDataTaskAsync($uri, 'POST', [IO.File]::ReadAllBytes($zip))
+            $ui.SendFeedback.IsEnabled = $false
+            $ui.Receipt.Text = '正在发送反馈…'
+            $uploadTimer.Start()
+            return
+        }
+        if ([IO.File]::Exists($dialog.FileName)) { [IO.File]::Replace($zip, $dialog.FileName, $null) }
+        else { [IO.File]::Move($zip, $dialog.FileName) }
+        [void][Windows.MessageBox]::Show($window, "反馈包已保存，可发给维护者。`n$($dialog.FileName)", '反馈包', 'OK', 'Information')
+    } catch { Show-Problem $_.Exception.Message }
+    finally {
+        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+    }
+}
+$ui.Feedback.Add_Click({ Submit-Feedback $false })
+$ui.SendFeedback.Add_Click({ Submit-Feedback $true })
+
 $ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath '选择角色存档' '角色存档|*.json' })
 $ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath '选择 Blender' 'Blender|blender.exe' })
 $ui.BrowseUModel.Add_Click({ Browse-File $ui.UModelPath '选择 UModel' 'UModel|umodel*.exe' })
@@ -251,6 +338,7 @@ $ui.BrowsePaks.Add_Click({
 })
 $ui.Start.Add_Click({
     try { Start-Export } catch {
+        Add-LogLine $_.Exception.Message
         $ui.Status.Text = '启动导出失败'
         $ui.Settings.IsExpanded = $true
         Show-Problem $_.Exception.Message
@@ -285,6 +373,11 @@ $ui.OpenFolder.Add_Click({
 })
 $window.Add_Closing({
     param($sender, $event)
+    if ($upload.task) {
+        $event.Cancel = $true
+        Show-Problem '正在发送反馈，请稍候。'
+        return
+    }
     if ($update.job) {
         if ($update.action -eq 'install') {
             $event.Cancel = $true

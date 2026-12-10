@@ -1,0 +1,23 @@
+name: Feedback inbox
+on:
+  push:
+    paths: ['reports/*.zip']
+permissions:
+  issues: write
+jobs:
+  inbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Index received report
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (const commit of context.payload.commits || []) {
+              for (const path of commit.added || []) {
+                const match = /^reports\/([a-f0-9-]{36})\.zip$/.exec(path);
+                if (!match) continue;
+                const {owner, repo} = context.repo;
+                const link = context.serverUrl + '/' + owner + '/' + repo + '/blob/' + commit.id + '/' + path;
+                await github.rest.issues.create({owner, repo, title: '导出反馈 ' + match[1], body: '[下载反馈包](' + link + ')'});
+              }
+            }

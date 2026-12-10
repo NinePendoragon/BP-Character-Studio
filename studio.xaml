@@ -56,7 +56,10 @@
         <Border Padding="18" Margin="0,12,0,0" CornerRadius="6" Background="White" BorderBrush="#D2DFE4" BorderThickness="1">
           <StackPanel>
             <DockPanel><Button x:Name="OpenFolder" DockPanel.Dock="Right" Content="打开输出目录"/>
+              <Button x:Name="SendFeedback" Visibility="Collapsed" DockPanel.Dock="Right" Content="发送反馈…" IsEnabled="False"/>
+              <Button x:Name="Feedback" DockPanel.Dock="Right" Content="保存反馈包…" IsEnabled="False"/>
               <TextBlock FontSize="18" FontWeight="SemiBold" Text="导出结果" VerticalAlignment="Center"/></DockPanel>
+            <TextBox x:Name="Receipt" IsReadOnly="True" BorderThickness="0" TextWrapping="Wrap"/>
             <ListBox x:Name="Models" DisplayMemberPath="Name" MaxHeight="120" Visibility="Collapsed" Margin="0,8,0,0" HorizontalContentAlignment="Stretch"/>
             <TextBox x:Name="Quality" IsReadOnly="True" TextWrapping="Wrap" Visibility="Collapsed"
                      MaxHeight="120" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" Foreground="#754314"/>
