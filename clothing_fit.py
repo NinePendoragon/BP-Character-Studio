@@ -7,6 +7,67 @@ import re
 SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
 
 
+def glove_opacity_mask(package, cache):
+    import struct
+    from part_presets import names_from_header
+    from player_parts import properties
+
+    asset = unique_asset(cache / "part-presets", package + ".uasset", companion=".uexp")
+    if asset is None:
+        return 0.
+    fields, _ = properties(names_from_header(asset.read_bytes()), asset.with_suffix(".uexp").read_bytes())
+    kind, data = fields.get("OpacityMask", (None, b""))
+    if kind == "FloatProperty" and len(data) == 4:
+        value, = struct.unpack("<f", data)
+        if 0 < value <= 1:
+            return value
+    return 0.
+
+
+def filter_gloved_arms(model, binary, mask):
+    """Filter upper skin indices without renumbering cloth sections or source vertices."""
+    import base64
+    from face_surface import array
+
+    empty = set()
+    removed = 0
+    if not mask or len(model["meshes"]) != 1:
+        return removed, empty
+    for section, prim in enumerate(model["meshes"][0]["primitives"]):
+        name = model["materials"][prim["material"]]["name"]
+        if not re.match(r"^M_CH_skin_[FM][0-9]{3}_bdu_", name, re.I):
+            continue
+        color = prim["attributes"].get("COLOR_0")
+        if color is None or model["accessors"][color]["type"] != "VEC4" or prim.get("mode", 4) != 4:
+            continue
+        alpha = array(model, binary, color)[:, 3]
+        if np.issubdtype(alpha.dtype, np.integer):
+            if not model["accessors"][color].get("normalized"):
+                continue
+            alpha = alpha.astype(np.float32) / np.iinfo(alpha.dtype).max
+        faces = array(model, binary, prim["indices"]).reshape(-1, 3)
+        # Keep the opaque base skin and any triangle spanning the cutoff.
+        hidden = ((alpha <= mask) & (alpha < 1.))[faces].all(axis=1)
+        if not hidden.any():
+            continue
+        removed += int(hidden.sum())
+        if hidden.all():
+            empty.add(section)
+            continue
+        kept = faces[~hidden].ravel()
+        raw = kept.tobytes()
+        view = len(model["bufferViews"])
+        model["bufferViews"].append({"buffer": len(model["buffers"]), "byteLength": len(raw), "target": 34963})
+        model["buffers"].append({"byteLength": len(raw), "uri": "data:application/octet-stream;base64," +
+                                 base64.b64encode(raw).decode("ascii")})
+        accessor = {"bufferView": view, "type": "SCALAR", "count": len(kept),
+                    "componentType": model["accessors"][prim["indices"]]["componentType"],
+                    "min": [int(kept.min())], "max": [int(kept.max())]}
+        prim["indices"] = len(model["accessors"])
+        model["accessors"].append(accessor)
+    return removed, empty
+
+
 def bind_shoe_stockings(scene, packages, cache):
     """Use the equipped garment's stocking material on authored shoe sock sections."""
     from part_presets import names_from_header

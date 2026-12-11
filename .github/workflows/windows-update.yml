@@ -12,3 +12,29 @@ jobs:
       - name: Test portable updates in Windows PowerShell
         shell: powershell
         run: ./tests/test-update.ps1
+
+  publish-stable:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0'
+    needs: check-update
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the stable Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(cat VERSION)
+          test "$tag" = v0.1.0
+          python3 tools/package_release.py
+          asset="BP-Character-Studio-$tag.zip"
+          if unzip -Z1 "../$asset" | grep -Ei '/(vrc/|export-vrc[^/]*$)'; then
+            exit 1
+          fi
+          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --latest \
+            --title "BP Character Studio $tag · 正式稳定版" \
+            --notes "Windows x64 正式稳定版。支持按存档角色导出 Blender 模型，将网格、材质、贴图、骨骼及选定的表情动作保存在同一个 .blend 文件中。改善头发、皮肤、服装阴影与耳部描边。首次使用请完整解压 Windows 压缩包并运行 BP-Character-Studio.exe。测试版用户可通过启动器中的「检查更新」升级。"
+          gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
+          cmp "../$asset" "$RUNNER_TEMP/$asset"

@@ -100,7 +100,10 @@ function Browse-File($box, $title, $filter) {
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
     $dialog.Title = $title
     $dialog.Filter = $filter
-    if ($dialog.ShowDialog($window) -eq $true) { $box.Text = $dialog.FileName }
+    if ($dialog.ShowDialog($window) -eq $true) {
+        if ($box -eq $ui.SavePath -and $box.Text -ceq $dialog.FileName) { Update-CharacterList }
+        else { $box.Text = $dialog.FileName }
+    }
 }
 function Show-Problem($message) {
     [void][Windows.MessageBox]::Show($window, $message, '角色模型导出', 'OK', 'Warning')
@@ -179,6 +182,63 @@ $timer.Add_Tick({
     if ($jobState.process.HasExited -and !$jobState.streams[0].task -and !$jobState.streams[1].task) { Finish-Export }
 })
 
+Add-Type -AssemblyName System.Web.Extensions
+$rosterJson = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+$rosterJson.MaxJsonLength = [int]::MaxValue
+$rosterState = @{ digest=''; count=0 }
+
+function Update-CharacterList {
+    $choice = $ui.CharacterChoice
+    $choice.Items.Clear()
+    $choice.IsEnabled = $false
+    $rosterState.count = 0
+    $rosterState.digest = ''
+    $path = $ui.SavePath.Text.Trim().Trim('"')
+    $hint = '请先选择角色存档'
+    if ([IO.File]::Exists($path)) {
+        try {
+            $file = [IO.File]::OpenRead($path)
+            try {
+                $hash = [Security.Cryptography.SHA256]::Create()
+                try { $digest = [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-','') }
+                finally { $hash.Dispose() }
+                $file.Position = 0
+                $reader = [IO.StreamReader]::new($file, [Text.Encoding]::UTF8, $true)
+                try { $roster = $rosterJson.DeserializeObject($reader.ReadToEnd()) }
+                finally { $reader.Dispose() }
+            } finally { $file.Dispose() }
+            $rows = @()
+            if ($roster -is [Collections.IDictionary]) {
+                if ($roster.ContainsKey('gender') -and $roster.ContainsKey('face_type')) {
+                    $rows = @($roster)
+                } else {
+                    $entries = $roster['characters']
+                    if (!$roster.ContainsKey('characters')) { $entries = @($roster) }
+                    $rows = @($entries | Where-Object {
+                        $_ -is [Collections.IDictionary] -and $_['characreate'] -is [Collections.IDictionary]
+                    })
+                }
+            }
+            if (!$rows.Count) { throw '存档中没有可导出的角色外观' }
+            if ($rows.Count -gt 1) { [void]$choice.Items.Add("全部角色（$($rows.Count) 个）") }
+            for ($i = 0; $i -lt $rows.Count; $i++) {
+                $label = "角色 $($i + 1)"
+                $name = $rows[$i]['name']
+                if ($name -is [string] -and $name.Trim()) { $label += " · $($name.Trim())" }
+                [void]$choice.Items.Add($label)
+            }
+            $rosterState.digest = $digest
+            $rosterState.count = $rows.Count
+            $choice.IsEnabled = $rows.Count -gt 1
+        } catch {
+            $choice.Items.Clear()
+            $hint = '无法读取角色列表，请检查存档 JSON'
+        }
+    }
+    if (!$rosterState.count) { [void]$choice.Items.Add($hint) }
+    $choice.SelectedIndex = 0
+}
+
 function Start-Export {
     if ($jobState.process -or $update.job -or $update.installed) { return }
     [void]$feedback.log.Clear()
@@ -189,6 +249,7 @@ function Start-Export {
     $ui.SendFeedback.IsEnabled = !$upload.task
     $save = Full-File $ui.SavePath.Text '角色存档 JSON'
     if ([IO.Path]::GetExtension($save) -ne '.json') { throw '请选择 JSON 格式的角色存档。' }
+    if (!$rosterState.count) { throw '请先选择含有角色外观的有效 JSON 存档。' }
     $feedback.save = $save
     $blender = Full-File $ui.BlenderPath.Text ' Blender 可执行文件'
     $umodel = Full-File $ui.UModelPath.Text ' UModel 可执行文件'
@@ -201,6 +262,10 @@ function Start-Export {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
+    $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
+    if ($index -gt 0) {
+        $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
+    }
     $info.WorkingDirectory = $studioScripts
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -330,6 +395,8 @@ function Submit-Feedback([bool]$online) {
 $ui.Feedback.Add_Click({ Submit-Feedback $false })
 $ui.SendFeedback.Add_Click({ Submit-Feedback $true })
 
+$ui.SavePath.Add_TextChanged({ Update-CharacterList })
+Update-CharacterList
 $ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath '选择角色存档' '角色存档|*.json' })
 $ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath '选择 Blender' 'Blender|blender.exe' })
 $ui.BrowseUModel.Add_Click({ Browse-File $ui.UModelPath '选择 UModel' 'UModel|umodel*.exe' })

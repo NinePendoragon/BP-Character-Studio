@@ -135,11 +135,11 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         return native_pixels(image)
 
     base = hair_image_pixels(source, maps["Base Color"]) if tint_from_mask else native_pixels(source)
-    base = resample_uv(base, width, height)
     strand_light = None
     if tint_from_mask and shadows is not None:
         from hair_shader import strand_light_coverage
-        strand_light = strand_light_coverage(base[..., 0])
+        strand_light = resample_uv(strand_light_coverage(base[..., 0])[..., None], width, height)[..., 0]
+    base = resample_uv(base, width, height)
     if mask_image is None:
         mask = np.zeros_like(base)
     elif tint_from_mask:
@@ -202,16 +202,12 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         from materials import upper_matcap, upper_shadow_detail
         if "MatCap" in maps and "Specular mask" in maps:
             upper_matcap(tree, shader, node, maps, name)
-        upper_shadow_detail(tree, shader, maps, name, vertex_color)
+        upper_shadow_detail(tree, maps, name, vertex_color)
         tree.nodes.active = node
     if shadows is not None and shader:
-        # Eevee evaluates a diffuse closure to drive the two game color palettes.
-        diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
-        diffuse.inputs["Color"].default_value = (1, 1, 1, 1)
-        light = tree.nodes.new("ShaderNodeShaderToRGB")
-        tree.links.new(diffuse.outputs[0],light.inputs[0])
+        from toon_lighting import key_factor
         mix = tree.nodes.new("ShaderNodeMixRGB")
-        tree.links.new(light.outputs["Color"],mix.inputs[0])
+        tree.links.new(key_factor(tree), mix.inputs[0])
         from hair_shader import strand_coverage, surface_palette
         if mask_image and (hair_mesh or gradient is None):
             patterned = gradient and gradient.stem.lower() != "c000_gra_000_mask"

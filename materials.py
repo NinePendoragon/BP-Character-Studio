@@ -125,10 +125,10 @@ def upper_matcap(tree, shader, base, maps, material):
     tree.links.new(mix.outputs[0], shader.inputs["Base Color"])
 
 
-def upper_shadow_detail(tree, shader, maps, material, vertex_color):
-    """Approximate the game's separate AO and diffuse-shadow outputs in Blender."""
+def upper_shadow_detail(tree, maps, material, vertex_color):
+    """Use AO and diffuse visibility as inputs to the character shadow table."""
     import bpy
-    base = shader.inputs["Base Color"].links[0].from_socket
+    from toon_lighting import DETAIL
     tex = tree.nodes.new("ShaderNodeTexImage")
     tex.image = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
     tex.image.colorspace_settings.name = "Non-Color"
@@ -156,17 +156,7 @@ def upper_shadow_detail(tree, shader, maps, material, vertex_color):
     visibility.operation = "MULTIPLY"
     tree.links.new(gate.outputs[0], visibility.inputs[0])
     tree.links.new(packed.outputs["Green"], visibility.inputs[1])
-    scale = tree.nodes.new("ShaderNodeMath")
-    scale.operation = "MULTIPLY_ADD"
-    scale.inputs[1].default_value = 0.3
-    scale.inputs[2].default_value = 0.7
-    tree.links.new(visibility.outputs[0], scale.inputs[0])
-    shaded = tree.nodes.new("ShaderNodeVectorMath")
-    shaded.label = "Clothing creases · Blender shadow approximation"
-    shaded.operation = "SCALE"
-    tree.links.new(base, shaded.inputs[0])
-    tree.links.new(scale.outputs[0], shaded.inputs["Scale"])
-    tree.links.new(shaded.outputs[0], shader.inputs["Base Color"])
+    visibility.name = DETAIL
 
 
 def material_double_sided(material, fallback):
@@ -190,22 +180,39 @@ def material_scalar(material, key, fallback):
     return fallback
 
 
-SCALAR = re.compile(r"Name=(Roughness|SpecularIntensity)\s*\}\s*ParameterValue\s*=\s*([-+\d.eE]+)")
+def skin_mask_colorspace(path, exe, pak):
+    """Read Texture2D's sRGB override from the same cooked package as the mask."""
+    from part_presets import extract, names_from_header
+    from player_parts import properties
+    import struct
+
+    folder = CACHE / "texture-settings"
+    folder.mkdir(exist_ok=True)
+    package = "/" + path.relative_to(CACHE).with_suffix("").as_posix()
+    try:
+        asset = extract([package], folder, exe, pak).get(package)
+        if asset:
+            names = names_from_header(asset.read_bytes())
+            fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
+            # UE Texture2D inherits sRGB=true when the serialized tag is absent.
+            value = fields.get("SRGB", ("BoolProperty", b"\x01"))
+            if value in (("BoolProperty", b"\x00"), ("BoolProperty", b"\x01")):
+                return "sRGB" if value[1][0] else "Non-Color"
+    except (OSError, ValueError, IndexError, struct.error) as exc:
+        warn(f"{path.name}：无法读取游戏高光贴图设置（{exc}）")
+    warn(f"{path.name}：缺少高光贴图颜色空间，沿用线性采样")
+    return "Non-Color"
 
 
 def attach_specular(tree, shader, node, material_name, *, costume=False):
     channels = tree.nodes.new("ShaderNodeSeparateColor")
     tree.links.new(node.outputs["Color"], channels.inputs[0])
     signal = channels.outputs["Green"]
-    if costume:
-        # Clothing instances often inherit the specular intensity from their master.
-        intensity = material_scalar(material_name, "SpecularIntensity", 1.0)
-    else:
-        props = unique_asset(CACHE, material_name + ".props.txt")
-        params = dict(SCALAR.findall(props.read_text(errors="replace"))) if props else {}
-        if "Roughness" in params:
-            shader.inputs["Roughness"].default_value = float(params["Roughness"])
-        intensity = float(params.get("SpecularIntensity", 1.0))
+    if not costume:
+        roughness = material_scalar(material_name, "Roughness", None)
+        if roughness is not None:
+            shader.inputs["Roughness"].default_value = roughness
+    intensity = material_scalar(material_name, "SpecularIntensity", 1.0)
     if intensity != 1.0:
         gain = tree.nodes.new("ShaderNodeMath")
         gain.operation = "MULTIPLY"
@@ -272,7 +279,7 @@ def apply_face_detail(mat, maps, *, ear=None):
 
 
 
-def apply(export_texture=None):
+def apply(export_texture=None, *, skin_mask_space=None):
     import bpy
     attempted = set()
     def fetch_missing(ref, expected):
@@ -324,6 +331,8 @@ def apply(export_texture=None):
                 image.colorspace_settings.name = "Non-Color"
                 if role == "Specular mask" and (mat in costumes or "_skin_" in name.lower()):
                     image.alpha_mode = "CHANNEL_PACKED"
+                    if skin_mask_space and "_skin_" in name.lower():
+                        image.colorspace_settings.name = skin_mask_space(path)
                     attach_specular(tree, shader, node, name, costume=mat in costumes)
                 node.location = (-600, -300 if role == "Dye mask" else -600)
         if visible_texture is not None:

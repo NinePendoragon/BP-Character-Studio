@@ -93,7 +93,7 @@ class HairOutlineTests(unittest.TestCase):
         self.assertEqual(mask.colorspace_settings.name, "Non-Color")
 
     def test_live_strands_sample_native_di_before_the_clamped_ramp(self):
-        from hair_shader import strand_coverage
+        from hair_shader import STRAND_TAPS, strand_coverage
 
         tree = MagicMock()
         nodes = {}
@@ -101,22 +101,27 @@ class HairOutlineTests(unittest.TestCase):
             node = MagicMock()
             node.inputs = {key: MagicMock() for key in (0, 1, 2, "Vector")}
             node.outputs = {key: MagicMock() for key in (0, "UV", "Color", "Red")}
-            nodes[kind] = node
+            nodes.setdefault(kind, []).append(node)
             return node
         tree.nodes.new.side_effect = make_node
-        source = MagicMock()
+        source = MagicMock(size=(2048, 1024))
         result = strand_coverage(tree, source)
-        tex = nodes["ShaderNodeTexImage"]
-        red = nodes["ShaderNodeSeparateColor"]
-        ramp = nodes["ShaderNodeMath"]
-        self.assertIs(tex.image, source)
-        self.assertEqual(tex.interpolation, "Linear")
-        tree.links.new.assert_any_call(tex.outputs["Color"], red.inputs[0])
-        tree.links.new.assert_any_call(red.outputs["Red"], ramp.inputs[0])
-        self.assertEqual(ramp.operation, "MULTIPLY_ADD")
-        self.assertTrue(ramp.use_clamp)
-        self.assertEqual((ramp.inputs[1].default_value, ramp.inputs[2].default_value), (10, -5))
-        self.assertIs(result, ramp.outputs[0])
+        ramps = [node for node in nodes["ShaderNodeMath"] if node.operation == "MULTIPLY_ADD"]
+        self.assertEqual(len(ramps), len(STRAND_TAPS))
+        for (x, y), offset, tex, red, ramp in zip(STRAND_TAPS, nodes["ShaderNodeVectorMath"],
+                nodes["ShaderNodeTexImage"], nodes["ShaderNodeSeparateColor"], ramps):
+            self.assertEqual(offset.inputs[1].default_value, (x / 2048, y / 1024, 0))
+            self.assertIs(tex.image, source)
+            self.assertEqual(tex.interpolation, "Linear")
+            tree.links.new.assert_any_call(offset.outputs[0], tex.inputs["Vector"])
+            tree.links.new.assert_any_call(tex.outputs["Color"], red.inputs[0])
+            tree.links.new.assert_any_call(red.outputs["Red"], ramp.inputs[0])
+            self.assertTrue(ramp.use_clamp)
+            self.assertEqual((ramp.inputs[1].default_value, ramp.inputs[2].default_value), (10, -5))
+        mean = nodes["ShaderNodeMath"][-1]
+        self.assertEqual(mean.operation, "MULTIPLY")
+        self.assertEqual(mean.inputs[1].default_value, 1 / len(STRAND_TAPS))
+        self.assertIs(result, mean.outputs[0])
 
     def test_bake_filters_packed_channels_at_wrapped_texel_centers(self):
         from dye_textures import resample_uv

@@ -59,13 +59,8 @@ studio-ui.ps1
 studio-update.ps1
 studio.xaml
 tail_fit.py
+toon_lighting.py
 关闭描边导出.cmd
 开启描边导出.cmd
 角色导出工具.cmd
 feedback-config.json
-export-vrc.cmd
-vrc/export.ps1
-vrc/export.py
-vrc/BPToon.shader
-vrc/Editor/BPAvatarBuilder.cs
-export-vrc-rig.cmd

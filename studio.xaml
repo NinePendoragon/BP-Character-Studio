@@ -37,6 +37,10 @@
             <TextBlock Text="角色存档" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <DockPanel><Button x:Name="BrowseSave" DockPanel.Dock="Right" Content="选择 JSON…"/>
               <TextBox x:Name="SavePath" ToolTip="选择或粘贴角色存档 JSON 的路径"/></DockPanel>
+            <DockPanel Margin="0,8,0,0">
+              <Label Content="导出角色" Target="{Binding ElementName=CharacterChoice}"/>
+              <ComboBox x:Name="CharacterChoice" Padding="8,4" IsEnabled="False"/>
+            </DockPanel>
             <CheckBox x:Name="GameActions" Content="包含游戏脸部表情与角色动作（挥手、舞蹈等，导出较慢）" Margin="0,12,0,0"/>
             <CheckBox x:Name="Outlines" Content="使用游戏原版描边" Margin="0,12,0,0"/>
             <Border BorderBrush="#DFE8EB" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,10,0,0">

@@ -132,6 +132,11 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches, p
     return palette(inks), palette(shadows)
 
 
+# Integrate the game's steep transfer over one source texel. Offsets are in
+# texels, so switching hairstyle or texture size does not change their scale.
+STRAND_TAPS = ((-.375, -.125), (.125, -.375), (.375, .125), (-.125, .375))
+
+
 def strand_light_coverage(red):
     """Approximate fixed coverage for a static texture that cannot evaluate the shader."""
     import numpy as np
@@ -140,7 +145,7 @@ def strand_light_coverage(red):
     if min(light.shape) < 3:
         return light
     height, width = light.shape
-    padded = np.pad(light, 2, mode="edge")
+    padded = np.pad(light, 2, mode="wrap")
 
     def at(y, x):
         return padded[2+y:2+y+height, 2+x:2+x+width]
@@ -164,20 +169,39 @@ def strand_light_coverage(red):
 
 
 def strand_coverage(tree, image):
-    """AvatarHair samples DI at UV0, then evaluates saturate((red - .5) * 10)."""
-    tex = tree.nodes.new("ShaderNodeTexImage")
-    tex.label = "Original hair DI · UV0"
-    tex.image = image
-    tex.interpolation = "Linear"
-    uv = tree.nodes.new("ShaderNodeTexCoord")
-    tree.links.new(uv.outputs["UV"], tex.inputs["Vector"])
-    red = tree.nodes.new("ShaderNodeSeparateColor")
-    tree.links.new(tex.outputs["Color"], red.inputs[0])
-    ramp = tree.nodes.new("ShaderNodeMath")
-    ramp.label = "Game DI red · strand light"
-    ramp.operation = "MULTIPLY_ADD"
-    ramp.use_clamp = True
-    tree.links.new(red.outputs["Red"], ramp.inputs[0])
-    ramp.inputs[1].default_value = 10
-    ramp.inputs[2].default_value = -5
-    return ramp.outputs[0]
+    """Filter projected DI coverage without changing the native transfer or image."""
+    width, height = image.size
+    uv = tree.nodes.new("ShaderNodeTexCoord").outputs["UV"]
+    total = None
+    for dx, dy in STRAND_TAPS:
+        offset = tree.nodes.new("ShaderNodeVectorMath")
+        offset.operation = "ADD"
+        tree.links.new(uv, offset.inputs[0])
+        offset.inputs[1].default_value = (dx / width, dy / height, 0)
+        tex = tree.nodes.new("ShaderNodeTexImage")
+        tex.label = "Original hair DI · UV0"
+        tex.image = image
+        tex.interpolation = "Linear"
+        tree.links.new(offset.outputs[0], tex.inputs["Vector"])
+        red = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(tex.outputs["Color"], red.inputs[0])
+        transfer = tree.nodes.new("ShaderNodeMath")
+        transfer.operation = "MULTIPLY_ADD"
+        transfer.use_clamp = True
+        tree.links.new(red.outputs["Red"], transfer.inputs[0])
+        transfer.inputs[1].default_value = 10
+        transfer.inputs[2].default_value = -5
+        value = transfer.outputs[0]
+        if total is not None:
+            add = tree.nodes.new("ShaderNodeMath")
+            add.operation = "ADD"
+            tree.links.new(total, add.inputs[0])
+            tree.links.new(value, add.inputs[1])
+            value = add.outputs[0]
+        total = value
+    mean = tree.nodes.new("ShaderNodeMath")
+    mean.label = "Hair strand coverage · one native texel"
+    mean.operation = "MULTIPLY"
+    tree.links.new(total, mean.inputs[0])
+    mean.inputs[1].default_value = 1 / len(STRAND_TAPS)
+    return mean.outputs[0]

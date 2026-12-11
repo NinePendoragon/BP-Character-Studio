@@ -193,7 +193,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         if setting:
                             offset = float(setting[1])
                 from materials import has_upper_shader
-                game_upper = (slot == "upper" and "skin" not in lower
+                game_upper = (slot in {"upper", "lower", "gloves", "shoes"} and "skin" not in lower
                               and {"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      tint_from_mask=hair_mask, gradient=gradient, hair_mesh=hair_mesh, hair_offset=offset,

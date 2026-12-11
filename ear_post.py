@@ -6,6 +6,64 @@ NORMAL = "BP Ear View Normal"
 CONTROL = "BP Ear Outline"
 
 
+def ear_geometry_normals(points, triangles):
+    """Average unit face normals by corner angle across coincident UV splits."""
+    import numpy as np
+
+    corners = points[triangles]
+    a = np.roll(corners, -1, axis=1) - corners
+    b = np.roll(corners, 1, axis=1) - corners
+    cross = np.cross(a, b)
+    lengths = np.linalg.norm(cross, axis=2)
+    angles = np.arctan2(lengths, np.sum(a * b, axis=2))
+    weighted = cross * (angles / np.maximum(lengths, 1e-20))[..., None]
+    _, groups = np.unique(points, axis=0, return_inverse=True)
+    groups = groups.ravel()
+    sums = np.zeros((groups.max() + 1, 3))
+    np.add.at(sums, groups[triangles].ravel(), weighted.reshape(-1, 3))
+    lengths = np.linalg.norm(sums, axis=1, keepdims=True)
+    return (sums / np.maximum(lengths, 1e-20))[groups]
+
+
+def ear_normal_socket(tree, mesh, region):
+    """Store the geometric normal in the deforming surface's tangent frame."""
+    import numpy as np
+
+    name = "BP Ear Geometric Normal TS"
+    attr = mesh.attributes.get(name)
+    if attr is None and mesh.uv_layers and region.domain == "POINT":
+        mask = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+        region.data.foreach_get("vector", mask.ravel())
+        mesh.calc_loop_triangles()
+        tris = [t for t in mesh.loop_triangles if (mask[list(t.vertices), 0] > .5).all()]
+        if tris:
+            vertices = np.array([t.vertices[:] for t in tris])
+            loops = np.array([t.loops[:] for t in tris]).ravel()
+            points = np.array([v.co[:] for v in mesh.vertices])
+            physical = ear_geometry_normals(points, vertices)[vertices.ravel()]
+            mesh.calc_tangents(uvmap=mesh.uv_layers[0].name)
+            tangent = np.array([loop.tangent[:] for loop in mesh.loops])[loops]
+            sign = np.array([loop.bitangent_sign for loop in mesh.loops])[loops]
+            normal = np.array([n.vector[:] for n in mesh.corner_normals])[loops]
+            bitangent = np.cross(normal, tangent) * sign[:, None]
+            encoded = np.tile(np.float32([.5, .5, 1]), (len(mesh.loops), 1))
+            valid = (np.linalg.norm(tangent, axis=1) > .5) & (np.linalg.norm(physical, axis=1) > .5)
+            basis = np.stack((tangent, bitangent, normal), axis=1)
+            local = np.einsum("lij,lj->li", basis[valid], physical[valid])
+            encoded[loops[valid]] = .5 + .5 * np.clip(local, -1, 1)
+            mesh.free_tangents()
+            attr = mesh.attributes.new(name, "FLOAT_VECTOR", "CORNER")
+            attr.data.foreach_set("vector", encoded.ravel())
+    if attr is None:
+        return tree.nodes.new("ShaderNodeNewGeometry").outputs["Normal"]
+    data = tree.nodes.new("ShaderNodeAttribute")
+    data.attribute_name = name
+    decode = tree.nodes.new("ShaderNodeNormalMap")
+    decode.uv_map = mesh.uv_layers[0].name
+    tree.links.new(data.outputs["Vector"], decode.inputs["Color"])
+    return decode.outputs["Normal"]
+
+
 def ear_outputs(mat, ear, packed):
     import bpy
     if ear.data.attributes.get(EAR_REGION) is None:
@@ -18,12 +76,12 @@ def ear_outputs(mat, ear, packed):
     channel = nodes.new("ShaderNodeSeparateXYZ")
     link(region.outputs["Vector"], channel.inputs[0])
     mask = channel.outputs["X"]
-    normal = nodes.new("ShaderNodeNewGeometry")
+    normal = ear_normal_socket(tree, ear.data, ear.data.attributes[EAR_REGION])
     view = nodes.new("ShaderNodeVectorTransform")
     view.vector_type = "NORMAL"
     view.convert_from = "WORLD"
     view.convert_to = "CAMERA"
-    link(normal.outputs["Normal"], view.inputs[0])
+    link(normal, view.inputs[0])
     covered = nodes.new("ShaderNodeVectorMath")
     covered.operation = "SCALE"
     link(view.outputs[0], covered.inputs[0])

@@ -64,6 +64,8 @@
 !/studio-ui.ps1
 !/studio.xaml
 !/tail_fit.py
+!/toon_lighting.py
+!/tests/test_toon_lighting.py
 !/关闭描边导出.cmd
 !/开启描边导出.cmd
 !/角色导出工具.cmd
@@ -82,6 +84,7 @@
 !/hair_outline.py
 !/tests/test_hair_outline.py
 !/tools/audit_part_catalog.py
+!/tools/render_art_check.py
 !/tests/test_eyelid_shading.py
 
 !feedback-config.json
@@ -90,12 +93,3 @@
 !feedback-service/worker.mjs
 !feedback-service/wrangler.jsonc
 !feedback-service/feedback-issue.yml
-
-!/export-vrc.cmd
-!/vrc/
-!/vrc/export.ps1
-!/vrc/export.py
-!/vrc/BPToon.shader
-!/vrc/Editor/
-!/vrc/Editor/BPAvatarBuilder.cs
-!/export-vrc-rig.cmd

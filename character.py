@@ -1,4 +1,4 @@
-"""Run inside Blender with the save file as the only positional argument."""
+"""Export a BP save in Blender, optionally selecting a numbered character."""
 import json
 import os
 import re
@@ -47,7 +47,7 @@ def static_accessory(cache, name, export):
     return asset
 
 
-def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
+def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0.):
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
     if asset.suffix.lower() != ".gltf" or slot.startswith("accessory") or replaced:
@@ -77,7 +77,15 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None):
             except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
                 warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
+    upper_source = (asset.parent / model["buffers"][0]["uri"]).read_bytes() if slot == "upper" and glove_mask else None
     prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper, head_back=slot == "head_back")
+    if upper_source is not None:
+        from clothing_fit import filter_gloved_arms
+        removed_faces, empty_sections = filter_gloved_arms(model, upper_source, glove_mask)
+        hidden_helpers.update(empty_sections)
+        if removed_faces:
+            prepared = True
+            print(f"手套 OpacityMask={glove_mask:g}，已移除上衣附带的 {removed_faces} 个手臂皮肤面", flush=True)
     if slot in COSTUME:
         from garment_binding import tag_render_vertices
         prepared = tag_render_vertices(model,slot) or prepared
@@ -146,33 +154,34 @@ class CharacterResourceError(ValueError):
     pass
 
 
-def run(save):
-    import bpy
-    rows = appearances(save)
+def run(save, character=None, save_digest=None):
+    rows = appearances(save, save_digest)
     if not rows:
-        raise ValueError("Expected one character with appearance data in the save")
-    if len(rows) > 1:
-        import tempfile
-        failures = []
-        for index, row in enumerate(rows, 1):
-            with tempfile.TemporaryDirectory() as folder:
-                single = Path(folder) / f"{save.stem}-{index}.json"
-                single.write_text(json.dumps({"characreate": row}))
-                try:
-                    run(single)
-                except CharacterResourceError as exc:
-                    failures.append(str(exc))
-                    print(exc, flush=True)
-        if failures:
-            raise CharacterResourceError("\n".join(failures))
-        return
+        raise ValueError("存档中没有可导出的角色外观")
+    if character is not None and not 1 <= character <= len(rows):
+        raise ValueError(f"存档中没有角色 {character}，可选编号为 1–{len(rows)}")
+    failures = []
+    for index, appearance in enumerate(rows, 1):
+        if character is not None and index != character:
+            continue
+        stem = f"{save.stem}-{index}" if len(rows) > 1 else save.stem
+        try:
+            export_character(appearance, stem)
+        except CharacterResourceError as exc:
+            failures.append(str(exc))
+            print(exc, flush=True)
+    if failures:
+        raise CharacterResourceError("\n".join(failures))
+
+
+def export_character(appearance, stem):
+    import bpy
     from ear_outline import style
     style.cache_clear()
     asset_index.cache_clear()
     mesh_refs.clear()
     quality_notes.clear()
     mesh_paths = {}
-    appearance = rows[0]
     missing = []
     exe = umodel()
     cache = CACHE
@@ -186,10 +195,12 @@ def run(save):
     try:
         parts, packages = resolve_parts(appearance, cache, exe, pak)
     except (OSError, ValueError) as exc:
-        raise CharacterResourceError(f"{save.stem}：{exc}") from exc
+        raise CharacterResourceError(f"{stem}：{exc}") from exc
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import underwear_coverage
     from clothing_fit import claims_underwear
+    from clothing_fit import glove_opacity_mask
+    glove_mask = glove_opacity_mask(costume_packages["gloves"], cache) if "gloves" in parts else 0.
     upper_package = costume_packages.get("upper")
     if upper_package and "lower" in parts:
         upper_asset = unique_asset(cache / "part-presets", upper_package + ".uasset", companion=".uexp")
@@ -210,6 +221,8 @@ def run(save):
         subprocess.run(args + [asset], cwd=cache, stdout=subprocess.DEVNULL, check=False)
         asset_index.cache_clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
+    preview_sun = create_preview_light(bpy.context.scene)
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
@@ -242,10 +255,10 @@ def run(save):
                 asset = mesh_file(name, required=False)
                 if asset is None:
                     raise CharacterResourceError(
-                        f"{save.stem}：{slot} / {packages[slot]} 缺少游戏网格或 UModel 未能导出 {mesh_refs[name]}")
+                        f"{stem}：{slot} / {packages[slot]} 缺少游戏网格或 UModel 未能导出 {mesh_refs[name]}")
         mesh_paths[slot] = asset.relative_to(cache).as_posix()
         before = set(bpy.data.objects)
-        import_part(asset, slot, rebuilding_face=rebuilding_face,
+        import_part(asset, slot, rebuilding_face=rebuilding_face, glove_mask=glove_mask,
                     glove_upper=parts.get("upper") if slot == "gloves" else None)
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
@@ -340,9 +353,14 @@ def run(save):
                      {s: assets[parts[s]] for s in weighted_slots if parts[s] in assets}, expression_nodes)
     else:
         warn("面部组件不完整，已跳过面部重建")
-    from materials import apply as restore_materials
+    from functools import lru_cache
+    from materials import apply as restore_materials, skin_mask_colorspace
     selected = prepare_textures(appearance, parts, cache, export_texture)
-    restore_materials(export_texture)
+    @lru_cache(maxsize=None)
+    def skin_mask_space(path):
+        return skin_mask_colorspace(path, exe, pak)
+
+    restore_materials(export_texture, skin_mask_space=skin_mask_space)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
     from clothing_fit import bind_shoe_stockings, covered_stockings, covered_underwear, mask_covered_cloth
@@ -369,8 +387,10 @@ def run(save):
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
+    apply_shadow_tables(bpy.context.scene)
     mark_surfaces(bpy.context.scene)
     body = join_character()
+    link_character_shadows(bpy.context.scene, preview_sun, body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
     if covered_socks:
         mask_covered_cloth(body, "bp_covered_sock", "鞋筒遮挡袜子")
@@ -453,7 +473,8 @@ def run(save):
                 space.shading.show_backface_culling = True
             if ear_pass or body_ink_materials:
                 space.shading.use_compositor = "ALWAYS"
-            space.shading.studiolight_intensity = 0.7
+            space.shading.use_scene_lights = True
+            space.shading.use_scene_world = True
             space.overlay.show_relationship_lines = False
             space.overlay.show_bones = True
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
@@ -479,7 +500,7 @@ def run(save):
     folder.mkdir(exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     outline_label = "outline-on" if outlines_enabled else "outline-off"
-    dest = folder / f"{save.stem}-{timestamp}-{outline_label}.blend"
+    dest = folder / f"{stem}-{timestamp}-{outline_label}.blend"
     saved = bpy.ops.wm.save_as_mainfile(filepath=str(dest))
     if "FINISHED" not in saved or not dest.is_file():
         raise RuntimeError(f"Blender could not save {dest}")
@@ -492,4 +513,10 @@ if __name__ == "__main__":
         for stream in (sys.stdout, sys.stderr):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="backslashreplace", line_buffering=True)
-    run(Path(sys.argv[sys.argv.index("--")+1]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("save", type=Path)
+    parser.add_argument("--character", type=int)
+    parser.add_argument("--save-sha256")
+    args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
+    run(args.save, args.character, args.save_sha256)

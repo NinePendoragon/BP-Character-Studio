@@ -29,6 +29,38 @@ class AssetSelectionTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_selected_character_keeps_its_number_and_skips_other_exports(self):
+        import hashlib
+        import json
+        from unittest.mock import call
+        from character import run
+
+        first, second = {"gender": 0}, {"gender": 1}
+        data = {"characters": [{"characreate": first}, {}, {"characreate": second}]}
+        path = self.write("双角色.json", json.dumps(data).encode())
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch("character.export_character") as export:
+            run(path, 2, digest)
+            export.assert_called_once_with(second, "双角色-2")
+            export.reset_mock()
+            run(path)
+            self.assertEqual(export.call_args_list, [call(first, "双角色-1"), call(second, "双角色-2")])
+            export.reset_mock()
+            for index in (0, 3):
+                with self.assertRaises(ValueError):
+                    run(path, index)
+            path.write_text(json.dumps({"characreate": first}))
+            with self.assertRaisesRegex(ValueError, "已更改"):
+                run(path, 1, digest)
+            export.assert_not_called()
+            run(path, 1)
+            export.assert_called_once_with(first, "双角色")
+            export.reset_mock()
+            direct = {"gender": 1, "face_type": 2}
+            path.write_text(json.dumps(direct))
+            run(path, 1)
+            export.assert_called_once_with(direct, "双角色")
+
     def test_unverified_dummy_sections_are_preserved(self):
         import json
         import sys
@@ -55,6 +87,38 @@ class AssetSelectionTests(unittest.TestCase):
                     import_part(asset, slot)
                     self.assertEqual(imported[-1], expected)
                     self.assertEqual(json.loads(asset.read_bytes()), model)
+
+    def test_wedding_upper_uses_the_equipped_glove_mask(self):
+        import base64
+        import json
+        import numpy as np
+        from clothing_fit import filter_gloved_arms, glove_opacity_mask
+        from face_surface import array
+
+        source = paths.mesh_file("SK_CH_F000_bdu_jun_000_01", required=False)
+        if source is None:
+            self.skipTest("requires the local wedding top")
+        for glove, count in (("jun_000_01", 854), ("drs_001_03", 208), ("naked", 0)):
+            with self.subTest(glove=glove):
+                package = "CP_CH_F000_glv_" + glove
+                if paths.unique_asset(paths.CACHE / "part-presets", package + ".uasset") is None:
+                    self.skipTest("requires the local glove part definition")
+                mask = glove_opacity_mask(package, paths.CACHE)
+                doc = json.loads(source.read_bytes())
+                buf = (source.parent / doc["buffers"][0]["uri"]).read_bytes()
+                sections = doc["meshes"][0]["primitives"]
+                before = [p["indices"] for p in sections]
+                removed, empty = filter_gloved_arms(doc, buf, mask)
+                self.assertEqual((removed, empty), (count, set()))
+                changed = [i for i,p in enumerate(sections) if p["indices"] != before[i]]
+                self.assertEqual(changed, [5] if count else [])
+                if count:
+                    skin = sections[5]
+                    old = array(doc, buf, before[5]).reshape(-1,3)
+                    stream = base64.b64decode(doc["buffers"][-1]["uri"].split(",")[1])
+                    new = array(doc, stream, skin["indices"]).reshape(-1,3)
+                    alpha = array(doc, buf, skin["attributes"]["COLOR_0"])[:,3]
+                    np.testing.assert_array_equal(new, old[(alpha[old] > round(mask*255)).any(1)])
 
     def test_shoe_sock_sections_follow_only_an_enabled_garment_material(self):
         from types import SimpleNamespace
