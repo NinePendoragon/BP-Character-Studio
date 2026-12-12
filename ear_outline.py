@@ -5,7 +5,7 @@ from functools import lru_cache
 import numpy as np
 
 from face_outline import outline_material
-from hair_outline import PROFILE_MATERIALS, WEIGHTS
+from hair_outline import ACCESSORY_MATERIAL, PROFILE_MATERIALS, WEIGHTS
 from materials import material_chain, material_scalar
 
 PREFIX = "BP outline "
@@ -61,7 +61,7 @@ def append_vectors(model, binary, values, *, bounds=False):
     return len(model["accessors"]) - 1
 
 
-def prepare_shells(model, source, *, head_back=False):
+def prepare_shells(model, source, *, head_back=False, static_accessory=False):
     from face_surface import array
 
     materials = model["materials"]
@@ -77,15 +77,22 @@ def prepare_shells(model, source, *, head_back=False):
                 continue
             attrs = prim["attributes"]
             settings = style(name)
-            if not settings or not {"POSITION", "NORMAL", "COLOR_0"} <= attrs.keys():
+            if not settings or not {"POSITION", "NORMAL"} <= attrs.keys():
                 continue
             definition, width, power = settings
-            colors = array(model, source, attrs["COLOR_0"])
-            weights = colors[:, :3].astype(np.float32)
-            if colors.dtype.kind != "f":
-                weights /= np.iinfo(colors.dtype).max
-            red = weights[:, :1]
             positions = array(model, source, attrs["POSITION"])
+            if "COLOR_0" in attrs:
+                colors = array(model, source, attrs["COLOR_0"])
+                weights = colors[:, :3].astype(np.float32)
+                if colors.dtype.kind != "f":
+                    weights /= np.iinfo(colors.dtype).max
+            elif static_accessory and name.casefold() == ACCESSORY_MATERIAL:
+                # An unpainted static shell has no color stream. Use white for its
+                # vertex mask (full width, no depth shift), never for the ink color.
+                weights = np.ones((len(positions), 3), dtype=np.float32)
+            else:
+                continue
+            red = weights[:, :1]
             if head_back and "TEXCOORD_0" in attrs:
                 uv = array(model, source, attrs["TEXCOORD_0"])
                 used = np.unique(array(model, source, prim["indices"]))
@@ -96,7 +103,7 @@ def prepare_shells(model, source, *, head_back=False):
             attrs["POSITION"] = append_vectors(model, binary, positions, bounds=True)
             if name.casefold() in PROFILE_MATERIALS:
                 attrs[WEIGHTS] = append_vectors(model, binary, weights)
-            del attrs["COLOR_0"]
+            attrs.pop("COLOR_0", None)
             if name not in new_materials:
                 new_materials[name] = len(materials)
                 materials.append(definition)

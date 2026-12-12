@@ -82,6 +82,7 @@ vrc/commands.json
 vrc/extra_commands.json
 vrc/legacy_role1/MouthPlayback.json
 vrc/Editor/BPAvatarBuilder.cs
+vrc/Editor/BPStableGaze.cs
 vrc/Editor/BPCommandLibrary.cs
 vrc/Editor/BPFaceMenu.cs
 vrc/Editor/BPFaceNormals.cs
@@ -93,3 +94,7 @@ vrc/Editor/BPWinterHem.cs
 vrc/Editor/BPHandPoseCheck.cs
 vrc/Editor/BPMouthPlayback.cs
 vrc/creation_transitions.json
+LICENSE
+studio-text.json
+studio_portrait.py
+NOTICE.txt

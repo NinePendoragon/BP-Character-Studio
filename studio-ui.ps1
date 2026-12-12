@@ -17,6 +17,7 @@ $ui.UModelPath.Text = [string]$Paths.umodel
 $ui.PaksPath.Text = [string]$Paths.paks
 $ui.Settings.IsExpanded = !($Paths.blender -and $Paths.umodel -and $Paths.paks)
 $ui.ExportVRC.IsChecked = $env:BP_EXPORT_VRC -eq '1'
+$ui.FixedGaze.IsChecked = $env:BP_FIXED_GAZE -ne '0'
 $ui.GameActions.IsChecked = $env:BP_GAME_ACTIONS -eq '1'
 $ui.Accessories.IsChecked = if ($env:BP_ACCESSORIES -in '0','1') {
     $env:BP_ACCESSORIES -eq '1'
@@ -34,9 +35,53 @@ $timer.Interval = [TimeSpan]::FromMilliseconds(125)
 
 $update = @{ job=$null; release=$null; action=''; installed=$false }
 $version = [IO.File]::ReadAllText((Join-Path $studioScripts 'VERSION')).Trim()
+$window.Height = [Math]::Min($window.Height, [Windows.SystemParameters]::WorkArea.Height)
+$window.Width = [Math]::Min($window.Width, [Windows.SystemParameters]::WorkArea.Width)
 $window.Title = "BP Character Studio · $version"
 $updateTimer = New-Object Windows.Threading.DispatcherTimer
 $updateTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+
+$strings = [IO.File]::ReadAllText((Join-Path $studioScripts 'studio-text.json')) | ConvertFrom-Json
+$codes = @('zh-CN', 'ja-JP', 'en')
+$languageFile = if ($localData) { Join-Path $localData 'BP Character Studio\language.txt' }
+$preferred = switch ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName) {
+    'ja' { 1 }
+    'en' { 2 }
+    default { 0 }
+}
+if ($languageFile -and [IO.File]::Exists($languageFile)) {
+    try {
+        $stored = [IO.File]::ReadAllText($languageFile).Trim()
+        if ($stored -cin $codes) { $preferred = $codes.IndexOf($stored) }
+    } catch { Write-Verbose $_ }
+}
+$lang = @{ index=$preferred }
+function Tr([string]$id) {
+    $entry = $strings.PSObject.Properties[$id]
+    if (!$entry) { return $id }
+    return $entry.Value[$lang.index]
+}
+function Set-StudioLanguage([int]$index) {
+    $lang.index = $index
+    foreach ($entry in $strings.PSObject.Properties) {
+        $window.Resources['T.' + $entry.Name] = [string]$entry.Value[$index]
+    }
+    $ui.Byline.Text = "$version   ·   $(Tr 'Byline')"
+    $ui.CheckUpdate.Content = if ($update.installed) { Tr 'Restart' } elseif ($update.release) { Tr 'Install' } else { Tr 'Update' }
+    if ($update.release) { $ui.UpdateStatus.Text = (Tr 'Available') -f $version,$update.release.Tag }
+    else { $ui.UpdateStatus.Visibility = 'Collapsed' }
+    if ($jobState.status) { $ui.Status.Text = (Tr $jobState.status) -f $jobState.first,$jobState.second }
+    foreach ($item in $ui.Models.Items) { $item.Name = Get-ResultName $item }
+    $ui.Models.Items.Refresh()
+    Update-Result
+    Update-CharacterList
+}
+function Get-ResultName($item) {
+    $name = [IO.Path]::GetFileName($item.FullName)
+    $state = if ($name.EndsWith('.unitypackage')) { Tr 'Package' } elseif ($name -like '*-outline-on.blend') { Tr 'On' } else { Tr 'Off' }
+    if ($item.Warnings.Count) { $name += '  ·  ' + ((Tr 'Notes') -f $item.Warnings.Count) }
+    return "$state  ·  $name"
+}
 
 function Restart-Studio {
     Start-Process -FilePath (Join-Path $env:BP_STUDIO_HOME 'BP-Character-Studio.exe') -ErrorAction Stop
@@ -59,7 +104,9 @@ $ui.CheckUpdate.Add_Click({
         $update.action = $action
         $ui.CheckUpdate.IsEnabled = $false
         $ui.Start.IsEnabled = $false
-        $ui.UpdateStatus.Text = if ($action -eq 'check') { '正在检查 GitHub Releases…' } else { "正在下载并校验 $($update.release.Tag)…" }
+        $ui.Language.IsEnabled = $false
+        $ui.Preview.IsEnabled = $false
+        $ui.UpdateStatus.Text = if ($action -eq 'check') { (Tr 'Checking') } else { (Tr 'Downloading') -f $update.release.Tag }
         $ui.UpdateStatus.Visibility = 'Visible'
         $updateTimer.Start()
     } catch { Show-Problem $_.Exception.Message }
@@ -71,32 +118,34 @@ $updateTimer.Add_Tick({
     $updateTimer.Stop()
     try {
         $result = Receive-Job -Job $job -ErrorAction Stop
-        if ($job.State -ne 'Completed') { throw '更新任务已中断，可以重试。' }
+        if ($job.State -ne 'Completed') { throw (Tr 'Interrupted') }
         if ($update.action -eq 'check') {
             $update.release = $result
             if ($result) {
-                $ui.UpdateStatus.Text = "当前 $version，可更新到 $($result.Tag)。"
-                $ui.CheckUpdate.Content = '更新并重启'
+                $ui.UpdateStatus.Text = (Tr 'Available') -f $version,$result.Tag
+                $ui.CheckUpdate.Content = (Tr 'Install')
             } else {
-                $ui.UpdateStatus.Text = "当前 $version，已是此发布通道的最新版本。"
+                $ui.UpdateStatus.Text = (Tr 'Latest') -f $version
             }
         } else {
             $update.installed = $true
-            $ui.CheckUpdate.Content = '重启工具'
-            $ui.UpdateStatus.Text = "$($update.release.Tag) 已安装，重新打开后生效。"
+            $ui.CheckUpdate.Content = (Tr 'Restart')
+            $ui.UpdateStatus.Text = (Tr 'Installed') -f $update.release.Tag
         }
     } catch {
-        $ui.UpdateStatus.Text = "更新失败：$($_.Exception.Message)"
-        $ui.CheckUpdate.Content = '重新检查'
+        $ui.UpdateStatus.Text = (Tr 'UpdateError') -f $_.Exception.Message
+        $ui.CheckUpdate.Content = (Tr 'Retry')
         $update.release = $null
     } finally {
         Remove-Job -Job $job -Force
         $update.job = $null
         $ui.CheckUpdate.IsEnabled = $true
         $ui.Start.IsEnabled = !$update.installed
+        $ui.Language.IsEnabled = $true
+        $ui.Preview.IsEnabled = !$update.installed
     }
     if ($update.installed) {
-        try { Restart-Studio } catch { Show-Problem "新版本已安装。请重新打开 BP-Character-Studio.exe。" }
+        try { Restart-Studio } catch { Show-Problem (Tr 'Reopen') }
     }
 })
 
@@ -110,22 +159,26 @@ function Browse-File($box, $title, $filter) {
     }
 }
 function Show-Problem($message) {
-    [void][Windows.MessageBox]::Show($window, $message, '角色模型导出', 'OK', 'Warning')
+    [void][Windows.MessageBox]::Show($window, $message, 'BP Character Studio', 'OK', 'Warning')
 }
 function Full-File($value, $label) {
     $value = $value.Trim().Trim('"')
-    if (!$value -or ![IO.File]::Exists($value)) { throw "请选择有效的$label。" }
+    if (!$value -or ![IO.File]::Exists($value)) { throw ((Tr 'Invalid') -f $label) }
     return [IO.Path]::GetFullPath($value)
 }
 
 function Add-LogLine([string]$line) {
+    if ($jobState.portraits -and $line -match '^BP_STUDIO_PORTRAIT [0-9]+$') {
+        $jobState.rendered++
+        return
+    }
     $prefix = 'BP_STUDIO_PROGRESS '
     if ($line.StartsWith($prefix)) {
         try {
             $event = $line.Substring($prefix.Length) | ConvertFrom-Json -ErrorAction Stop
             if ($event.stage -and !$jobState.cancelled) {
-                if ($event.character) { $jobState.character = "角色 $($event.character) · " }
-                $ui.Status.Text = $jobState.character + $event.stage
+                if ($event.character) { $jobState.character = ((Tr 'Slot') -f $event.character) + ' · ' }
+                $ui.Status.Text = $jobState.character + (Tr $event.stage)
                 $ui.Progress.IsIndeterminate = $event.total -le 0
                 if ($event.total -gt 0) {
                     $ui.Progress.Value = 100.0 * $event.done / $event.total
@@ -147,20 +200,17 @@ function Add-LogLine([string]$line) {
         if ($path -is [string] -and [IO.File]::Exists($path) -and ([IO.Path]::GetExtension($path) -in '.blend','.unitypackage') -and
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq $outputFolder) {
             $notes = @($result.warnings | Where-Object { $_ -is [string] })
-            $name = [IO.Path]::GetFileName($path)
-            $state = if ($path.EndsWith('.unitypackage')) { 'VRChat PC 试穿包' } elseif ($name -like '*-outline-on.blend') { '描边已开启' } else { '描边已关闭' }
-            $name = "$state  ·  $name"
-            $summary = if ($notes.Count) { "$name  ·  $($notes.Count) 项提示" } else { $name }
-            $item = [pscustomobject]@{FullName=$path; Name=$summary; Warnings=$notes}
+            $item = [pscustomobject]@{FullName=$path; Name=''; Warnings=$notes}
+            $item.Name = Get-ResultName $item
             [void]$ui.Models.Items.Add($item)
             $ui.Models.SelectedItem = $item
             $ui.Models.Visibility = 'Visible'
             $ui.OpenModel.Visibility = 'Visible'
             $ui.OpenFolder.IsEnabled = $true
-            $line = "已保存 $($item.Name)"
+            $line = (Tr 'Saved') -f $item.Name
         }
     }
-    $line = $line -replace '(?i)(?:0x)?[0-9a-f]{64}', '[密钥已隐藏]'
+    $line = $line -replace '(?i)(?:0x)?[0-9a-f]{64}', (Tr 'Hidden')
     [void]$feedback.log.AppendLine($line)
     if ($ui.Log.Text.Length -gt 96000) { $ui.Log.Text = $ui.Log.Text.Substring(32000) }
     $ui.Log.AppendText($line + [Environment]::NewLine)
@@ -179,23 +229,31 @@ function Finish-Export {
     $ui.Progress.IsIndeterminate = $false
     $ui.ProgressCount.Text = ''
     $ui.Progress.Value = 0
+    $ui.Language.IsEnabled = $true
     $count = $ui.Models.Items.Count
-    if ($jobState.cancelled) { $ui.Status.Text = "导出已取消，已保存 $count 个文件。" }
+    if ($jobState.portraits) {
+        $count = $jobState.rendered
+        Update-CharacterList
+    }
+    $jobState.first = $count
+    if ($jobState.cancelled) { $jobState.status = 'Cancelled' }
     elseif ($exitCode -eq 0 -and $count -gt 0) {
         $ui.Progress.Value = 100
-        $ui.Status.Text = "导出完成，共 $count 个文件。"
-    }
-    else {
-        $ui.Status.Text = "导出未完成（退出码 $exitCode），已保存 $count 个文件。请查看运行日志。"
+        $jobState.status = if ($jobState.portraits) { 'PreviewDone' } else { 'Done' }
+    } else {
+        $jobState.status = 'Failed'
+        $jobState.first = $exitCode
+        $jobState.second = $count
         $ui.Details.IsExpanded = $true
     }
+    $ui.Status.Text = (Tr $jobState.status) -f $jobState.first,$jobState.second
 }
 
 $timer.Add_Tick({
     foreach ($stream in $jobState.streams) {
         for ($i=0; $i -lt 120 -and $null -ne $stream.task -and $stream.task.IsCompleted; $i++) {
             if ($stream.task.IsFaulted) {
-                Add-LogLine "无法读取导出日志。"
+                Add-LogLine (Tr 'LogError')
                 $stream.task = $null
                 break
             }
@@ -214,20 +272,80 @@ $rosterJson = New-Object System.Web.Script.Serialization.JavaScriptSerializer
 $rosterJson.MaxJsonLength = [int]::MaxValue
 $rosterState = @{ digest=''; count=0 }
 
+# Read image bytes only. Never interpret strings in saves as filenames or URLs.
+function Read-Portrait($data) {
+    try {
+        if ($data -is [string]) {
+            if ($data.Length -gt 6MB) { return }
+            $data = $data -replace '^data:image/(?:png|jpeg);base64,',''
+            if ($data -cnotmatch '^(iVBORw0KGgo|/9j/)') { return }
+            $data = [Convert]::FromBase64String($data)
+        }
+        if ($data -isnot [byte[]] -or $data.Length -lt 12 -or $data.Length -gt 4MB) { return }
+        if ([BitConverter]::ToString($data,0,4) -notmatch '^(89-50-4E-47|FF-D8-FF-)') { return }
+        $stream = [IO.MemoryStream]::new($data,$false)
+        try {
+            $image = [Windows.Media.Imaging.BitmapImage]::new()
+            $image.BeginInit()
+            $image.CacheOption = 'OnLoad'
+            $image.DecodePixelWidth = 160
+            $image.StreamSource = $stream
+            $image.EndInit()
+            $image.Freeze()
+            return $image
+        } finally { $stream.Dispose() }
+    } catch { return }
+}
+function Read-LocalPortrait($path) {
+    try {
+        $file = [IO.FileInfo]::new($path)
+        if ($file.Exists -and $file.Length -le 4MB) { Read-Portrait ([IO.File]::ReadAllBytes($path)) }
+    } catch { return }
+}
+function Get-CharacterCard($row, $path, $digest, $slot) {
+    $source = Tr 'Embedded'
+    $photo = $null
+    foreach ($record in @($row, $row['characreate'])) {
+        if ($record -isnot [Collections.IDictionary]) { continue }
+        foreach ($field in 'avatar','portrait','thumbnail','avatar_image','character_image','player_avatar','icon') {
+            $photo = Read-Portrait $record[$field]
+            if ($photo) { break }
+        }
+        if ($photo) { break }
+    }
+    if (!$photo) {
+        $source = Tr 'Local'
+        foreach ($ext in 'png','jpg','jpeg') {
+            $photo = Read-LocalPortrait ([IO.Path]::ChangeExtension($path, "$slot.$ext"))
+            if ($photo) { break }
+        }
+    }
+    if (!$photo) {
+        $source = Tr 'Rendered'
+        $photo = Read-LocalPortrait (Join-Path $env:BP_STUDIO_HOME "character-cache\portraits\$digest-$slot.png")
+    }
+    $symbol = ''
+    if (!$photo) { $source = Tr 'Missing'; $symbol = [string][char]0xE77B }
+    $name = $row['name']
+    if ($name -isnot [string] -or !$name.Trim()) { $name = Tr 'Unnamed' }
+    return [pscustomobject]@{ Photo=$photo; Symbol=$symbol; Slot=((Tr 'Slot') -f $slot); Label=$name.Trim(); Source=$source }
+}
+
 function Update-CharacterList {
     $choice = $ui.CharacterChoice
+    $previous = $choice.SelectedIndex
+    $previousDigest = $rosterState.digest
     $choice.Items.Clear()
-    $choice.IsEnabled = $false
     $rosterState.count = 0
     $rosterState.digest = ''
     $path = $ui.SavePath.Text.Trim().Trim('"')
-    $hint = '请先选择角色存档'
+    $hint = Tr 'SelectFirst'
     if ([IO.File]::Exists($path)) {
         try {
             $file = [IO.File]::OpenRead($path)
             try {
                 $hash = [Security.Cryptography.SHA256]::Create()
-                try { $digest = [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-','') }
+                try { $digest = [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-','').ToLowerInvariant() }
                 finally { $hash.Dispose() }
                 $file.Position = 0
                 $reader = [IO.StreamReader]::new($file, [Text.Encoding]::UTF8, $true)
@@ -246,27 +364,31 @@ function Update-CharacterList {
                     })
                 }
             }
-            if (!$rows.Count) { throw '存档中没有可导出的角色外观' }
-            if ($rows.Count -gt 1) { [void]$choice.Items.Add("全部角色（$($rows.Count) 个）") }
-            for ($i = 0; $i -lt $rows.Count; $i++) {
-                $label = "角色 $($i + 1)"
-                $name = $rows[$i]['name']
-                if ($name -is [string] -and $name.Trim()) { $label += " · $($name.Trim())" }
-                [void]$choice.Items.Add($label)
+            if (!$rows.Count) { throw (Tr 'InvalidSave') }
+            if ($rows.Count -gt 1) {
+                [void]$choice.Items.Add([pscustomobject]@{
+                    Photo=$null; Symbol=[string][char]0xE716; Slot=(Tr 'AllHint')
+                    Label=(Tr 'All'); Source=((Tr 'Count') -f $rows.Count)
+                })
             }
+            for ($i = 0; $i -lt $rows.Count; $i++) {
+                [void]$choice.Items.Add((Get-CharacterCard $rows[$i] $path $digest ($i+1)))
+            }
+            $hint = (Tr 'Hint') -f $rows.Count
+            $choice.SelectedIndex = if ($previousDigest -eq $digest -and $previous -ge 0) { $previous } else { 0 }
             $rosterState.digest = $digest
             $rosterState.count = $rows.Count
-            $choice.IsEnabled = $rows.Count -gt 1
         } catch {
             $choice.Items.Clear()
-            $hint = '无法读取角色列表，请检查存档 JSON'
+            $hint = Tr 'BadSave'
         }
     }
-    if (!$rosterState.count) { [void]$choice.Items.Add($hint) }
-    $choice.SelectedIndex = 0
+    $ui.RosterHint.Text = $hint
+    $choice.Visibility = if ($rosterState.count) { 'Visible' } else { 'Collapsed' }
+    $ui.PortraitBar.Visibility = $choice.Visibility
 }
 
-function Start-Export {
+function Start-Export([bool]$portraits) {
     if ($jobState.process -or $update.job -or $update.installed) { return }
     [void]$feedback.log.Clear()
     $ui.Log.Clear()
@@ -274,24 +396,28 @@ function Start-Export {
     $feedback.outlines = [bool]$ui.Outlines.IsChecked
     $ui.Feedback.IsEnabled = $true
     $ui.SendFeedback.IsEnabled = !$upload.task
-    $save = Full-File $ui.SavePath.Text '角色存档 JSON'
-    if ([IO.Path]::GetExtension($save) -ne '.json') { throw '请选择 JSON 格式的角色存档。' }
-    if (!$rosterState.count) { throw '请先选择含有角色外观的有效 JSON 存档。' }
+    $save = Full-File $ui.SavePath.Text (Tr 'Json')
+    if ([IO.Path]::GetExtension($save) -ne '.json') { throw (Tr 'Ext') }
+    if (!$rosterState.count) { throw (Tr 'InvalidSave') }
     $feedback.save = $save
-    $blender = Full-File $ui.BlenderPath.Text ' Blender 可执行文件'
-    $umodel = Full-File $ui.UModelPath.Text ' UModel 可执行文件'
+    $blender = Full-File $ui.BlenderPath.Text (Tr 'BlenderFile')
+    $umodel = Full-File $ui.UModelPath.Text (Tr 'UModelFile')
     $paks = Find-Paks @($ui.PaksPath.Text.Trim().Trim('"'))
-    if (!$paks) { throw '请选择包含 .pak 文件的蓝色协议游戏包目录。' }
+    if (!$paks) { throw (Tr 'PaksError') }
     $key = $ui.Key.Password.Trim()
-    if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw 'AES 密钥应为 64 位十六进制，可带 0x 前缀。' }
+    if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw (Tr 'KeyError') }
     Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked)
     $scriptFile = Join-Path $studioScripts 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
+    if ($ui.CharacterChoice.SelectedIndex -lt 0) { throw (Tr 'InvalidSave') }
     $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
+    if ($portraits) { $info.Arguments += " --portraits-only" }
     if ($index -gt 0) {
         $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
+    } elseif ($portraits) {
+        $info.Arguments += " --save-sha256 $($rosterState.digest)"
     }
     $info.WorkingDirectory = $studioScripts
     $info.UseShellExecute = $false
@@ -304,6 +430,7 @@ function Start-Export {
     $info.EnvironmentVariables['BP_PAK_DIR'] = $paks
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
     $info.EnvironmentVariables['BP_EXPORT_VRC'] = if ($ui.ExportVRC.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_FIXED_GAZE'] = if ($ui.FixedGaze.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($ui.GameActions.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
@@ -322,11 +449,16 @@ function Start-Export {
         @{reader=$process.StandardOutput; task=$process.StandardOutput.ReadLineAsync()}
         @{reader=$process.StandardError; task=$process.StandardError.ReadLineAsync()}
     )
-    $ui.OpenModel.Visibility = 'Collapsed'
-    $ui.Models.Visibility = 'Collapsed'
-    $ui.Models.Items.Clear()
+    $jobState.portraits = $portraits
+    $jobState.rendered = 0
+    $ui.Language.IsEnabled = $false
+    if (!$portraits) {
+        $ui.OpenModel.Visibility = 'Collapsed'
+        $ui.Models.Visibility = 'Collapsed'
+        $ui.Models.Items.Clear()
+    }
     $ui.Log.Clear()
-    $ui.Status.Text = '正在从存档生成模型…'
+    $ui.Status.Text = if ($portraits) { Tr '生成角色头像' } else { Tr 'Starting' }
     $jobState.character = ''
     $ui.ProgressCount.Text = ''
     $ui.Progress.Value = 0
@@ -343,7 +475,7 @@ function Open-SelectedModel {
     $item = $ui.Models.SelectedItem
     if (!$item) { return }
     try {
-        if (![IO.File]::Exists($item.FullName)) { throw '模型文件已移动或删除。' }
+        if (![IO.File]::Exists($item.FullName)) { throw (Tr 'Moved') }
         if ($item.FullName.EndsWith('.unitypackage')) {
             Start-Process -FilePath explorer.exe -ArgumentList ('/select,"' + $item.FullName + '"')
             return
@@ -369,9 +501,9 @@ $uploadTimer.Add_Tick({
     try {
         $receipt = [Text.Encoding]::UTF8.GetString($upload.task.GetAwaiter().GetResult()) | ConvertFrom-Json
         $receiptId = [Guid]::Empty
-        if (![Guid]::TryParse([string]$receipt.id, [ref]$receiptId)) { throw '无效回执' }
-        $ui.Receipt.Text = "反馈已送达，编号 $($receipt.id)"
-    } catch { $ui.Receipt.Text = "未取得发送回执，可重试或保存反馈包。$($_.Exception.GetBaseException().Message)" }
+        if (![Guid]::TryParse([string]$receipt.id, [ref]$receiptId)) { throw (Tr 'ReceiptError') }
+        $ui.Receipt.Text = (Tr 'Received') -f $receipt.id
+    } catch { $ui.Receipt.Text = (Tr 'NotSent') -f $_.Exception.GetBaseException().Message }
     finally {
         $upload.client.Dispose()
         $upload.task = $null
@@ -388,14 +520,14 @@ function Submit-Feedback([bool]$online) {
         }
         $includeSave = $false
         if ($feedback.save) {
-            $action = if ($online) { "将向 $($uri.Host) 发送本次运行日志。" } else { '反馈包将包含本次运行日志。' }
-            $choice = [Windows.MessageBox]::Show($window, "${action}是否同时附上本次使用的存档 $([IO.Path]::GetFileName($feedback.save))？", '反馈内容', 'YesNoCancel', 'Question')
+            $action = if ($online) { (Tr 'Online') -f $uri.Host } else { (Tr 'Offline') }
+            $choice = [Windows.MessageBox]::Show($window, ((Tr 'AskSave') -f $action,[IO.Path]::GetFileName($feedback.save)), (Tr 'Contents'), 'YesNoCancel', 'Question')
             if ($choice -eq 'Cancel') { return }
             $includeSave = $choice -eq 'Yes'
         }
         if (!$online) {
             $dialog = New-Object Microsoft.Win32.SaveFileDialog
-            $dialog.Filter = '反馈包 ZIP|*.zip'
+            $dialog.Filter = (Tr 'Zip') + ' ZIP|*.zip'
             $dialog.FileName = 'BP-feedback-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip'
             if ($dialog.ShowDialog($window) -ne $true) { return }
         }
@@ -409,18 +541,18 @@ function Submit-Feedback([bool]$online) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
         if ($online) {
-            if ((Get-Item -LiteralPath $zip).Length -gt 5MB) { throw '反馈包超过 5 MB，请仅发送日志或保存反馈包。' }
+            if ((Get-Item -LiteralPath $zip).Length -gt 5MB) { throw (Tr 'Large') }
             $upload.client = New-Object Net.WebClient
             $upload.client.Headers['Content-Type'] = 'application/zip'
             $upload.task = $upload.client.UploadDataTaskAsync($uri, 'POST', [IO.File]::ReadAllBytes($zip))
             $ui.SendFeedback.IsEnabled = $false
-            $ui.Receipt.Text = '正在发送反馈…'
+            $ui.Receipt.Text = (Tr 'Sending')
             $uploadTimer.Start()
             return
         }
         if ([IO.File]::Exists($dialog.FileName)) { [IO.File]::Replace($zip, $dialog.FileName, $null) }
         else { [IO.File]::Move($zip, $dialog.FileName) }
-        [void][Windows.MessageBox]::Show($window, "反馈包已保存，可发给维护者。`n$($dialog.FileName)", '反馈包', 'OK', 'Information')
+        [void][Windows.MessageBox]::Show($window, "$(Tr 'ReportSaved')`n$($dialog.FileName)", (Tr 'Zip'), 'OK', 'Information')
     } catch { Show-Problem $_.Exception.Message }
     finally {
         if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
@@ -431,52 +563,64 @@ $ui.Feedback.Add_Click({ Submit-Feedback $false })
 $ui.SendFeedback.Add_Click({ Submit-Feedback $true })
 
 $ui.SavePath.Add_TextChanged({ Update-CharacterList })
-Update-CharacterList
-$ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath '选择角色存档' '角色存档|*.json' })
-$ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath '选择 Blender' 'Blender|blender.exe' })
-$ui.BrowseUModel.Add_Click({ Browse-File $ui.UModelPath '选择 UModel' 'UModel|umodel*.exe' })
+$ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath (Tr 'SelectSave') ((Tr 'Json') + '|*.json') })
+$ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath (Tr 'SelectBlender') 'Blender|blender.exe' })
+$ui.BrowseUModel.Add_Click({ Browse-File $ui.UModelPath (Tr 'SelectUModel') 'UModel|umodel*.exe' })
 $ui.BrowsePaks.Add_Click({
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
-    $dialog.Title = '选择游戏 Content\Paks 内的任一 .pak 文件'
-    $dialog.Filter = '游戏包|*.pak'
+    $dialog.Title = (Tr 'SelectPaks')
+    $dialog.Filter = (Tr 'Pak') + '|*.pak'
     if ($dialog.ShowDialog($window) -eq $true) { $ui.PaksPath.Text = [IO.Path]::GetDirectoryName($dialog.FileName) }
 })
-$ui.Start.Add_Click({
-    try { Start-Export } catch {
+function Invoke-StudioJob([bool]$preview) {
+    try { Start-Export $preview } catch {
         Add-LogLine $_.Exception.Message
         Add-LogLine "$($_.InvocationInfo.ScriptName) ($($_.InvocationInfo.ScriptLineNumber)) $($_.InvocationInfo.MyCommand.Name)"
         $ui.Details.IsExpanded = $true
         $ui.Progress.Value = 0
         $ui.ProgressCount.Text = ''
-        $ui.Status.Text = '启动导出失败'
+        $jobState.status = 'StartError'
+        $ui.Status.Text = Tr 'StartError'
         $ui.Settings.IsExpanded = $true
         Show-Problem $_.Exception.Message
     }
-})
+}
+$ui.Start.Add_Click({ Invoke-StudioJob $false })
+$ui.Preview.Add_Click({ Invoke-StudioJob $true })
 $ui.Cancel.Add_Click({
     if (!$jobState.process -or $jobState.process.HasExited) { return }
-    if ([Windows.MessageBox]::Show($window, '要停止当前导出吗？正在写入的模型可能不完整。', '取消导出', 'YesNo', 'Question') -ne 'Yes') { return }
+    if ([Windows.MessageBox]::Show($window, (Tr 'StopQuestion'), (Tr 'Cancel'), 'YesNo', 'Question') -ne 'Yes') { return }
     if (!$jobState.process -or $jobState.process.HasExited) { return }
     try {
         $kill = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') -ArgumentList "/T /F /PID $($jobState.process.Id)" -WindowStyle Hidden -Wait -PassThru
-        if ($kill.ExitCode -ne 0) { throw '未能停止导出进程。' }
+        if ($kill.ExitCode -ne 0) { throw (Tr 'StopError') }
         $jobState.cancelled = $true
-        $ui.Status.Text = '正在取消导出…'
+        $ui.Status.Text = (Tr 'Stopping')
         $ui.Cancel.IsEnabled = $false
     } catch { Show-Problem $_.Exception.Message }
 })
 $ui.OpenModel.Add_Click({ Open-SelectedModel })
-$ui.Models.Add_SelectionChanged({
+function Format-StudioNote([string]$note) {
+    if ($note -match '^(.+)：染色饱和度和明度调整尚未验证$') {
+        return (Tr 'DyeNote') -f $Matches[1]
+    }
+    if ($note -match '^游戏动作库：(\d+) 项未导出或缺少资源，(\d+) 项含未匹配轨道') {
+        return (Tr 'MotionNote') -f $Matches[1],$Matches[2]
+    }
+    return $note
+}
+function Update-Result {
     $item = $ui.Models.SelectedItem
-    $ui.OpenModel.Content = if ($item -and $item.FullName.EndsWith('.unitypackage')) { '定位 Unity 试穿包' } else { '打开 Blender 模型' }
+    $ui.OpenModel.Content = if ($item -and $item.FullName.EndsWith('.unitypackage')) { (Tr 'Locate') } else { (Tr 'Open') }
     if ($item -and $item.Warnings.Count) {
-        $ui.Quality.Text = $item.Warnings -join [Environment]::NewLine
+        $ui.Quality.Text = ($item.Warnings | ForEach-Object { Format-StudioNote $_ }) -join [Environment]::NewLine
         $ui.Quality.Visibility = 'Visible'
     } else {
         $ui.Quality.Text = ''
         $ui.Quality.Visibility = 'Collapsed'
     }
-})
+}
+$ui.Models.Add_SelectionChanged({ Update-Result })
 $ui.Models.Add_MouseDoubleClick({ Open-SelectedModel })
 $ui.OpenFolder.Add_Click({
     try { Start-Process -FilePath explorer.exe -ArgumentList ('"' + $outputFolder + '"') }
@@ -486,13 +630,13 @@ $window.Add_Closing({
     param($sender, $event)
     if ($upload.task) {
         $event.Cancel = $true
-        Show-Problem '正在发送反馈，请稍候。'
+        Show-Problem (Tr 'WaitSend')
         return
     }
     if ($update.job) {
         if ($update.action -eq 'install') {
             $event.Cancel = $true
-            Show-Problem '正在安装更新，请稍候。'
+            Show-Problem (Tr 'WaitInstall')
             return
         }
         $updateTimer.Stop()
@@ -501,7 +645,24 @@ $window.Add_Closing({
     }
     if ($jobState.process) {
         $event.Cancel = $true
-        Show-Problem '正在导出。请等待导出结束，或先点击“取消导出”。'
+        Show-Problem (Tr 'WaitExport')
     }
+})
+$ui.Language.SelectedIndex = $preferred
+Set-StudioLanguage $preferred
+$ui.Language.Add_SelectionChanged({
+    $index = $ui.Language.SelectedIndex
+    if ($index -lt 0) { return }
+    Set-StudioLanguage $index
+    if ($languageFile) {
+        try {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($languageFile))
+            [IO.File]::WriteAllText($languageFile,$codes[$index])
+        } catch { Write-Verbose $_ }
+    }
+})
+$ui.License.Add_Click({
+    try { Start-Process notepad.exe -ArgumentList ('"' + (Join-Path $studioScripts 'LICENSE') + '"') }
+    catch { Show-Problem $_.Exception.Message }
 })
 [void]$window.ShowDialog()

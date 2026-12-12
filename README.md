@@ -2,11 +2,27 @@
 
 把《蓝色协议》的角色存档 JSON 导出为可编辑的 Blender 模型。每个角色生成一个 `.blend`，内含网格、骨架、材质和打包贴图。可以按存档穿戴配饰、加入游戏动作，也可以同时生成 VRChat PC 试穿包。
 
-**本工具在我的监督下由 GPT 完成。**
+**本工具由 Codex 在项目维护者监督下完成。** 原创代码以 [GPL-3.0-only](LICENSE) 开源（仅第 3 版），不提供担保。详见[三语许可声明](NOTICE.txt)。
 
-[下载 Windows x64 测试版 v0.1.1-beta.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.6/BP-Character-Studio-v0.1.1-beta.6.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.6) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+本许可涵盖本项目的原创脚本和着色器。Blender、UModel、Unity、VRChat SDK 等第三方软件各自适用其许可。游戏模型、贴图、动作、存档和头像的权利归各自权利人，工具开源不代表可以自由分发这些内容。分发工具或其修改版时，请保留许可声明，并按 GPL 第 3 版提供对应源代码。Windows 启动器源码和构建命令见 [src/launcher.c](src/launcher.c)。
 
-> 需要配饰或 VRChat 试穿时，请下载 **beta.6** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
+## 语言与角色头像
+
+在窗口右上角切换 **简体中文 / 日本語 / English**，无需重启。工具会在本机记住语言，切换时保留角色和导出选项。运行日志和部分资源诊断沿用原文。使用旧测试版的用户可以点击「检查更新」升级至 beta.7。
+
+- **存档头像**。优先读取角色记录或其 characreate 中的 PNG / JPEG Base64 图片（如 avatar、portrait、thumbnail）。只有头像姿势编号的存档无法直接还原游戏截图。
+- **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
+- **模型预览**。选中角色或「全部角色」后点击「生成头像」。使用已配置的 Blender、UModel 和游戏资源在本机渲染，无需制作动作包或 VRChat 包。预览保存在 character-cache/portraits，按存档内容和角色编号区分。修改存档后需重新生成。预览光照和表情可能与游戏不同。
+
+日本語 · 右上で日本語を選択できます。画像がない場合は、キャラクターを選んで「プレビューを生成」を押してください。
+
+English · Select English in the top right. If a portrait is missing, select a character and click **Generate previews**.
+
+## 已发布版本
+
+[下载 Windows x64 测试版 v0.1.1-beta.7](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.7/BP-Character-Studio-v0.1.1-beta.7.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.7) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+
+> 使用三语界面、角色头像、配饰或 VRChat 试穿，请下载 **beta.7** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
 
 ## 需要准备什么
 
@@ -32,7 +48,7 @@
 
 ## 第一次导出
 
-1. 双击 `BP-Character-Studio.exe`，点「选择 JSON…」，在「导出角色」中选一个角色或全部角色。也可以把 JSON 拖到 EXE 上。
+1. 双击 `BP-Character-Studio.exe`，点「选择存档」，在「选择角色」中点击单个角色或「全部角色」卡片。也可以把 JSON 拖到 EXE 上。
 2. 展开「依赖与路径」，核对 Blender、UModel 和游戏包目录。第一次建议先选一个角色，保留默认选项。
 3. 按下表勾选需要的功能，点击「开始导出」。可在进度条查看当前阶段，展开「运行日志与反馈」查看详情。
 4. 完成后点「打开输出目录」。文件保存在工具目录的 `output` 下，文件名带角色编号和时间戳。再次导出会生成新文件。
@@ -58,15 +74,25 @@
 
 配饰跟随角色体型和游戏挂点偏移装配。静态配饰随对应骨骼移动，动态配饰保留原始蒙皮和独立骨链。工具按可用的游戏物理数据转换阻尼、刚度、重力、分段限角和碰撞限制。空槽保持为空，配饰表没有可用资源的款式会提示并跳过。
 
+开发版会在 Blender 烘焙和 Unity 生成角色时检查饰品骨点与胶囊的初始间距。双马尾饰品的左右骨链共用同一个限位，发生重叠时才缩小胶囊半径。捏脸发型的碰撞设置保持不变。Unity 生成的 `GarmentChainCheck.json` 在 `accessoryCapsules` 中记录调整前后的半径和间距，单位为米。
+
+已有包含饰品的试穿场景可在更新 Unity 编辑器脚本后，退出播放和动画预览，选中层级窗口中的角色，执行 **Tools → BP Character Studio → 修正所选角色的饰品碰撞**。该操作只修改场景实例，支持撤销。保存场景后再执行 Build & Test。旧版 Blender 动作需要重新导出才能更新烘焙结果。
+
 | 场景 | 配饰、发型与衣物的表现 |
 | --- | --- |
 | Blender 手动摆姿 | 可编辑配饰骨骼。手动摆姿或新加动作时，尾巴等配饰不会自动实时模拟。 |
 | Blender 游戏动作 | 匹配到的配饰和发型骨链会随身体动作烘焙。支持布料的装备会为预览动作烘焙衣物轨迹，切换动作后使用实时布料。 |
 | VRChat PC | 对匹配的动态骨链生成 PhysBone，衣物按可用数据转换为 Unity 布料或骨链。实际摆动和碰撞可能与游戏不同。 |
 
+勾选 **同时生成 VRChat PC 试穿包** 后，导出器会检查独立布片。对于缺少固定点且活动范围可能延伸到地面以下的布片，导出器会在上沿补固定点。这个调整只写入 VRChat 试穿包，保留 Blender 原有布料设置。重新导入后，若 Unity 中存在多个角色目录，请在 `Assets/BPCharacterStudio/Exports` 下选中新生成的 `-surface14` 目录，再执行 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。只有实际补了固定点的试穿包才会使用这个后缀。
+
 本版用本地资源检查了 146 件静态配饰、31 件带骨骼配饰及 38 条物理骨链。这些数字是资源解析结果。还需要在 Blender、Unity 和 VRChat 中实际检查不同体型、换装和动作下的摆动与穿模。光照、部分高光、特殊服装材质和染色也可能与游戏画面有差异。
 
 ## 导入 VRChat PC 试穿
+
+启动器默认勾选 **固定视线，保留眨眼**。角色的眼球会保持相对头部的正视方向，眨眼和表情仍使用原有设置。此选项对该角色的桌面和 VR 模式都生效。需要自动看向附近玩家或使用眼动追踪时，请取消勾选。两种设置会分别生成场景，固定视线的目录名包含 `-fixed-`。
+
+对于已导入的角色，安装新版编辑器脚本后，退出播放和动画预览，在 Hierarchy 选中角色，选择 **Tools → BP Character Studio → 视线 → 固定视线（保留眨眼）**，保存场景并重新执行 **Build & Test**。可用 **Ctrl+Z** 撤销，或用同一菜单的 **恢复 BP 自动注视** 恢复导出器默认的转动范围。
 
 1. 用 VCC 打开 Windows PC Avatars 项目，将本次导出的 `.unitypackage` 拖进 Unity 的 Project 面板，点击 **Import**，等待脚本编译完成。
 2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果导入过多个角色，在 Project 的 `Assets/BPCharacterStudio/Exports` 下选中本次导出的角色文件夹，再点此菜单。

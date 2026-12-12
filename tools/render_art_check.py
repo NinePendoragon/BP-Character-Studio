@@ -12,26 +12,8 @@ import bpy
 from mathutils import Vector
 
 
-def eye_landmarks(mesh_object):
-    """Locate each eye on the evaluated, posed character using its iris material."""
-    mesh = mesh_object.data
-    sides = {}
-    for index, material in enumerate(mesh.materials):
-        match = material and re.search(r"_eye_([lr])_", material.name, re.I)
-        if match:
-            sides[index] = match[1].lower()
-    indices = {"r": set(), "l": set()}
-    for face in mesh.polygons:
-        if face.material_index in sides:
-            indices[sides[face.material_index]].update(face.vertices)
-    centers = []
-    for side in ("r", "l"):
-        if not indices[side]:
-            raise ValueError(f"Missing iris material or geometry for side {side}")
-        points = [mesh_object.matrix_world @ mesh.vertices[i].co for i in indices[side]]
-        centers.append(Vector(tuple((max(p[k] for p in points) + min(p[k] for p in points)) / 2
-                                    for k in range(3))))
-    return (centers[0] + centers[1]) / 2, (centers[1] - centers[0]).length
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio_portrait import eye_landmarks
 
 
 @contextmanager

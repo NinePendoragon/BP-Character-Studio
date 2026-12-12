@@ -189,7 +189,7 @@ internal static class BPGarmentPhysics
 
     static bool Winter(Garment g) => BPWinterHem.Supports(g.asset, g.nativeParticles, g.faces);
 
-    [MenuItem("Tools/BP Character Studio/修复冬装后摆 R2")]
+    [MenuItem("Tools/BP Character Studio/修复冬装衣摆 R3")]
     static void RepairWinter() => UpdateScene(true);
 
     [MenuItem("Tools/BP Character Studio/稳定当前角色的厚外套")]
@@ -219,7 +219,7 @@ internal static class BPGarmentPhysics
             }
             if (candidates.Count != 1)
                 throw new InvalidOperationException(winterOnly
-                    ? "请打开原始或 R1 版角色 1 冬装 TryOn 场景。已安装 R2 的角色无需重复操作。"
+                    ? "请打开原始或 R1 版冬装 TryOn 场景。R2 请用新版导出包重新生成角色，R3 无需重复操作。"
                     : "请打开只包含一个 BP 厚外套布料组件的 TryOn 场景。");
             var item = candidates[0];
             Undo.IncrementCurrentGroup();
@@ -232,7 +232,7 @@ internal static class BPGarmentPhysics
                 {
                     var renderer = item.cloth.GetComponent<SkinnedMeshRenderer>();
                     BPWinterHem.Apply(renderer, item.avatar.transform, item.dir, true);
-                    message = $"已安装冬装后摆 R2，更新衣装骨链 {trims} 条。";
+                    message = $"已安装冬装衣摆 R3，更新衣装骨链 {trims} 条。";
                 }
                 else
                 {
@@ -276,7 +276,7 @@ internal static class BPGarmentPhysics
             if (Winter(garment))
             {
                 BPWinterHem.Apply(skin, avatar.transform, dir, false);
-                result.status = "winter hem R2 (skinning + PhysBone)";
+                result.status = "winter hem R3 (skinning + PhysBone)";
                 result.denseCoat = true;
                 result.collisionShapes = 2;
                 continue;

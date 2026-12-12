@@ -187,7 +187,7 @@ def import_static(path):
     data = path.read_bytes()
     size, = struct.unpack_from("<I", data, 12)
     model = json.loads(data[20:20+size])
-    binary = prepare_shells(model, data[28+size:])
+    binary = prepare_shells(model, data[28+size:], static_accessory=True)
     for mesh in model["meshes"]:
         visible = []
         for prim in mesh["primitives"]:

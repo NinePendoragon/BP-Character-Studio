@@ -1,8 +1,51 @@
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 from vrc.native_face import face_mapping, recover_opaque_uvs
+from vrc.surface_ink import atlas_opaque, outline_topology
+
+
+class AtlasCoverageTest(unittest.TestCase):
+    def test_only_explicit_opaque_surfaces_bypass_atlas_cutout(self):
+        alpha = SimpleNamespace(is_linked=False, default_value=1.0)
+        bsdf = SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Alpha": alpha}, label="")
+        tree = SimpleNamespace(nodes=[bsdf])
+        self.assertTrue(atlas_opaque(tree, None, 1.0))
+        self.assertFalse(atlas_opaque(tree, object(), 1.0))
+        self.assertFalse(atlas_opaque(tree, None, .9))
+        alpha.is_linked = True
+        self.assertFalse(atlas_opaque(tree, None, 1.0))
+        alpha.is_linked = False
+        for extra in (SimpleNamespace(type="BSDF_TRANSPARENT", label=""),
+                      SimpleNamespace(type="TEX_IMAGE", label="Filtered eyelash coverage"), bsdf):
+            self.assertFalse(atlas_opaque(SimpleNamespace(nodes=[bsdf, extra]), None, 1.0))
+        self.assertFalse(atlas_opaque(SimpleNamespace(nodes=[]), None, 1.0))
+
+
+class OutlineTopologyTest(unittest.TestCase):
+    def test_only_exact_coincident_corners_count_per_material(self):
+        entries = [{"slot": "hair"}, {"slot": "mouth", "depthShift": -0.035}]
+        points = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0],
+                           [0, 1e-8, 0], [0.5, 0, 0]], dtype=np.float32)
+        # Two distinct points at a seam, a narrow triangle and three distinct
+        # collinear points. Only the seam has an exactly zero-length edge.
+        triangles = np.array([[0, 1, 2], [0, 1, 3], [0, 1, 4], [0, 1, 5]])
+        result = outline_topology(entries, points, triangles, np.array([0, 1, 1, 0]))
+        self.assertEqual(result, {"topologyVersion": 1, "faceCount": 4, "materials": [
+            {"slot": "hair", "triangleCount": 2, "collapsedCount": 0},
+            {"slot": "mouth", "depthShift": -0.035, "triangleCount": 2, "collapsedCount": 1}]})
+
+    def test_invalid_outline_data_cannot_authorize_dropped_faces(self):
+        triangle = np.array([[0, 1, 2]])
+        points = np.eye(3)
+        for ids in (np.array([-1]), np.array([1]), np.array([], dtype=int)):
+            with self.assertRaises(ValueError):
+                outline_topology([{"slot": "mouth"}], points, triangle, ids)
+        points[1, 2] = np.nan
+        with self.assertRaises(ValueError):
+            outline_topology([{"slot": "mouth"}], points, triangle, np.array([0]))
 
 
 class NativeFaceTest(unittest.TestCase):

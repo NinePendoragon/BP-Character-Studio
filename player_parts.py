@@ -107,11 +107,15 @@ def saved_packages(rows, appearance, slots, *, locations=LOCATIONS):
 def accessory_packages(rows, appearance, slots):
     """The DB, not a CP or mesh filename, determines the socket family."""
     locations = {}
+    variant = body_variant(appearance)
     for slot in slots:
         key = appearance[slot]["parts_name"]
         location, refs = rows.get(key, ("", {}))
         if not location.startswith("Accessory") or not refs:
             warn(f"{slot}={key} 在配饰表中没有可用资源，已跳过")
+            continue
+        if not (refs.get(variant) or refs.get(variant[0] + "000")):
+            warn(f"{slot}={key} 在配饰表中没有适用于 {variant} 的资源，已跳过")
             continue
         locations[slot] = location
     packages = saved_packages(rows, appearance, locations, locations=locations)

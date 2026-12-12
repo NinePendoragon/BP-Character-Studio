@@ -10,7 +10,7 @@ using VRC.SDK3.Dynamics.PhysBone.Components;
 // outer panel. Keep the FBX intact and build a renderer-local binding in Unity.
 internal static class BPWinterHem
 {
-    const string DriverName = "BP Winter Hem R2";
+    const string DriverName = "BP Winter Hem R3";
     internal static bool Supports(string asset, int cage, int faces) =>
         asset == "SK_CH_F000_bdu_wnt_001_02_Clothing_0" && cage == 334 && faces == 10365;
 
@@ -19,10 +19,15 @@ internal static class BPWinterHem
     static BoneWeight Panel(BoneWeight source, Vector3 p, int hip, int left, int right, int driver)
     {
         // Coordinates in the reference outfit's hip frame, in metres.
-        float mix = Ramp((.020f - p.y) / .040f);
+        // Lift the front lining with the near thigh when the hip flexes. Fade
+        // back to the original hem below the pocket so crossed legs don't
+        // pull the bottom edge through the opposite knee.
+        float front = Ramp((p.z - .010f) / .045f) * Ramp((p.y + .200f) / .140f);
+        float mix = Mathf.Lerp(Ramp((.020f - p.y) / .040f), Ramp((.050f - p.y) / .040f), front);
         if (mix == 0) return source;
-        float side = Ramp(.5f + p.x / .31f);
+        float side = Mathf.Lerp(Ramp(.5f + p.x / .31f), Ramp(.5f + p.x / .20f), front);
         float legs = Ramp((.046f - p.y) / .13f) * Mathf.Lerp(.45f, .93f, Ramp((p.z + .155f) / .245f));
+        legs = Mathf.Lerp(legs, .90f * Ramp((.086f - p.y) / .180f), front);
         // Keep the middle of the back flap from being pulled into a split stride.
         legs *= 1f - .50f * Ramp((-p.z - .08f) / .08f) * Ramp(1f - Mathf.Abs(p.x) / .13f);
         float sway = Ramp((-.08f - p.y) / .24f);
@@ -82,7 +87,7 @@ internal static class BPWinterHem
         var weights = original.boneWeights;
         var limits = original.uv2;
         if (bones.Length != bind.Length || weights.Length != points.Length || limits.Length != points.Length ||
-            bones.Any(b => b && b.name == DriverName))
+            bones.Any(b => b && b.name.StartsWith("BP Winter Hem ", StringComparison.Ordinal)))
             throw new InvalidDataException("请使用原始冬装 FBX 蒙皮。");
         int Bone(string name)
         {
@@ -120,7 +125,7 @@ internal static class BPWinterHem
                 w.boneIndex2 == bones.Length || w.boneIndex3 == bones.Length) moving++;
         }
         if (moving == 0) throw new InvalidDataException("未匹配到冬装下摆顶点。");
-        string path = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Winter Hem R2.asset");
+        string path = AssetDatabase.GenerateUniqueAssetPath(dir + "/" + DriverName + ".asset");
         var mesh = UnityEngine.Object.Instantiate(original);
         mesh.name = original.name;
         mesh.bindposes = bind.Concat(new[] { Matrix4x4.Translate(-pivot) * bind[hip] }).ToArray();
@@ -149,7 +154,7 @@ internal static class BPWinterHem
             if (pb.colliders == null) pb.colliders = new();
             foreach (int knee in knees)
             {
-                var support = Child(bones[knee], "BP Winter Knee R2", Vector3.zero, editing);
+                var support = Child(bones[knee], "BP Winter Knee R3", Vector3.zero, editing);
                 var c = editing ? Undo.AddComponent<VRCPhysBoneCollider>(support.gameObject)
                                 : support.gameObject.AddComponent<VRCPhysBoneCollider>();
                 c.radius = (bind[knee] * meshToAvatar.inverse).MultiplyVector(.044f * scale * up).magnitude;
@@ -166,7 +171,7 @@ internal static class BPWinterHem
                 skin.bones.Last() != driver || mesh.vertexCount != original.vertexCount || pb.colliders.Count != 2)
                 throw new InvalidDataException("冬装后摆回读校验失败。");
             PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
-            Debug.Log($"BP 冬装 R2 已绑定 {moving} 个摆动顶点，保留原始 FBX。", skin);
+            Debug.Log($"BP 冬装 R3 已绑定 {moving} 个摆动顶点，保留原始 FBX。", skin);
         }
         catch
         {

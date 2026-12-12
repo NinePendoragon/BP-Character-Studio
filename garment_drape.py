@@ -13,11 +13,13 @@ def normals(points, faces):
 
 def simulate(reference, asset, config, shapes, scale, fps):
     """shapes holds animated outward convex planes, offsets and world bounds."""
-    from garment_limits import attachment_paths
+    from garment_limits import attachment_paths, playback_limits
     reference = np.asarray(reference,dtype=float)
     faces = asset.triangles
     inv = asset.inverse_masses
     motion = asset.maps[1]*.01*scale
+    soft_limit = playback_limits(asset, scale, config)
+    coat = np.any(soft_limit < motion - 1e-6)
     fixed = (inv==0)|(motion==0)
     mass = np.where(fixed,0.,inv)
     anchors,length = attachment_paths(asset.xyz,faces,fixed)
@@ -60,6 +62,9 @@ def simulate(reference, asset, config, shapes, scale, fps):
     strength = 1.-(1.-np.clip(strength,0.,1.))**(config.get("StiffnessFrequency",100.)*dt)
     # UE's Nv adapter maps the exported damping/drag onto a 10 Hz reference.
     retention = (1.-np.clip(config.get("Damping",(0.,0.,0.)),0.,1.))**(10.*dt)
+    # Drag acts on motion relative to the animated skin, not its world position.
+    drag = np.clip(config.get("LinearDrag", (0.,0.,0.)), 0., 1.)
+    retention = retention * (1. - drag)**(10.*dt)
     inertia = np.asarray(config.get("LinearInertiaScale",(1.,1.,1.)))
     gravity = np.array([0.,0.,-9.81])*config.get("GravityScale",1.)
     clearance = config.get("CollisionThickness",0.)*.01*scale
@@ -85,6 +90,8 @@ def simulate(reference, asset, config, shapes, scale, fps):
         dist = np.linalg.norm(d,axis=1)
         direction = np.where((dist>1e-12)[:,None],d/np.maximum(dist[:,None],1e-12),norm)
         x += direction*np.maximum(0.,stop_rad-dist)[:,None]
+        if coat:
+            x[:] = cap(x, skin, soft_limit)
         before_contact = x.copy()
         for n,h,lo,hi in contacts:
             ids = np.flatnonzero((~fixed)&np.all((x>=lo-clearance)&(x<=hi+clearance),axis=1))
@@ -144,6 +151,30 @@ def simulate(reference, asset, config, shapes, scale, fps):
         output[frame] = state
         prev_skin = posed
         previous = frame
+    if coat and len(output) > 2:
+        # Filter secondary motion in skin space, never the character's action.
+        # Bound the smoothing step by the supporting plane of each nearby
+        # collider so an existing contact cannot be pulled through the leg.
+        offsets = output - reference
+        for frame in range(0 if cycle else 1, len(output)-1):
+            prev = frame-1 if frame else len(output)-2
+            shift = .25*(offsets[prev] + offsets[frame+1] - 2.*offsets[frame])
+            x = output[frame]
+            blend = np.ones(len(x))
+            for planes, heights, lower, upper in shapes:
+                end = x + shift
+                ids = np.flatnonzero((~fixed)&np.all((np.maximum(x,end)>=lower[frame]) &
+                                                      (np.minimum(x,end)<=upper[frame]), axis=1))
+                if not ids.size:
+                    continue
+                n = planes[frame]
+                signed = x[ids] @ n.T - heights[frame]
+                side = np.argmax(signed, axis=1)
+                depth = signed[np.arange(len(ids)),side]
+                toward = -np.sum(shift[ids]*n[side],axis=1)
+                blend[ids] = np.minimum(blend[ids], np.where(toward>0,
+                    np.maximum(0.,depth)/np.maximum(toward,1e-12),1.))
+            x[~fixed] += shift[~fixed]*blend[~fixed,None]
     if cycle:
         output[-1] = output[0] + reference[-1]-reference[0]
     return output
@@ -247,7 +278,28 @@ def bake_preview(body, modifier, rig, asset, shapes, controls, scene):
     tree.links.new(baked.outputs["Geometry"],switch.inputs["True"])
     for target in consumers:
         tree.links.new(switch.outputs[0],target)
-    driver = switch.inputs["Switch"].driver_add("default_value").driver
+    # The live cage needs a firmer bound. In a baked clip the contact solver
+    # can exceed that soft bound to clear a leg, up to the original distance.
+    if "bp_native_limit" in ref.data.attributes:
+        live_radius = next(n for n in tree.nodes if n.bl_idname=="GeometryNodeInputNamedAttribute"
+                           and n.inputs["Name"].default_value=="bp_max_distance")
+        native = tree.nodes.new("GeometryNodeInputNamedAttribute")
+        native.data_type = "FLOAT"
+        native.inputs["Name"].default_value = "bp_native_limit"
+        choose = tree.nodes.new("GeometryNodeSwitch")
+        choose.input_type = "FLOAT"
+        radius = live_radius.outputs["Attribute"]
+        for socket in [edge.to_socket for edge in radius.links]:
+            tree.links.new(choose.outputs[0],socket)
+        tree.links.new(radius,choose.inputs["False"])
+        tree.links.new(native.outputs["Attribute"],choose.inputs["True"])
+        # One driver controls both switches via a common boolean input.
+        enabled = tree.nodes.new("FunctionNodeInputBool")
+        tree.links.new(enabled.outputs[0],choose.inputs["Switch"])
+        tree.links.new(enabled.outputs[0],switch.inputs["Switch"])
+        driver = enabled.driver_add("boolean").driver
+    else:
+        driver = switch.inputs["Switch"].driver_add("default_value").driver
     active = driver.variables.new()
     active.name = "active_clip"
     active.type = "SINGLE_PROP"

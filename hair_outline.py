@@ -1,11 +1,12 @@
-"""Camera-dependent terms of the player's M_CH_Outline hair vertex shader."""
+"""Camera-dependent terms shared by character outline materials."""
 from dataclasses import dataclass
 import math
 
 from materials import material_scalar
 
 HAIR_MATERIAL = "m_ch_outline_har_c000"
-PROFILE_MATERIALS = {HAIR_MATERIAL, "m_ch_outline_bd_c000"}
+ACCESSORY_MATERIAL = "m_ch_outline_acc"
+PROFILE_MATERIALS = {HAIR_MATERIAL, "m_ch_outline_bd_c000", ACCESSORY_MATERIAL}
 WEIGHTS = "_BP_OUTLINE_RGB"
 
 

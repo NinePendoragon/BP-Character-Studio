@@ -396,6 +396,7 @@ def outline_parameters(mat):
 
 def separate_outline(obj, dest):
     import bmesh
+    from surface_ink import outline_topology
 
     mesh = obj.data
     flags = mesh.attributes.get("bp_native_outline")
@@ -456,8 +457,16 @@ def separate_outline(obj, dest):
     for placeholder in placeholders:
         mesh.materials.append(placeholder)
     mesh.polygons.foreach_set("material_index", remapped.astype(np.int32))
-    (dest / "Outline.json").write_text(json.dumps({"materials": entries, "faceCount": len(indices)}), encoding="utf-8")
-    print(f"VRChat native outline: {len(indices)} source faces, {len(entries)} materials", flush=True)
+    mesh.calc_loop_triangles()
+    triangles = np.empty((len(mesh.loop_triangles), 3), dtype=np.int32)
+    polygons = np.empty(len(triangles), dtype=np.int32)
+    positions = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+    mesh.loop_triangles.foreach_get("vertices", triangles.ravel())
+    mesh.loop_triangles.foreach_get("polygon_index", polygons)
+    mesh.vertices.foreach_get("co", positions.ravel())
+    manifest = outline_topology(entries, positions, triangles, remapped.ravel()[polygons])
+    (dest / "Outline.json").write_text(json.dumps(manifest), encoding="utf-8")
+    print(f"VRChat native outline: {len(triangles)} triangles, {len(entries)} materials", flush=True)
     select(obj)
     return shell
 
@@ -513,7 +522,7 @@ def bake(obj, dest):
     hair_materials = {}
     eyes = {}
     opaque_face = set()
-    from surface_ink import ink_material
+    from surface_ink import atlas_opaque, ink_material
     ink, ink_maps = {}, {}
     face_skin = set()
     if face_points is not None:
@@ -599,6 +608,14 @@ def bake(obj, dest):
                 tree.links.new(n.outputs["Color"], color)
             if n.label == "Filtered eyelash coverage":
                 alpha = n.outputs["Color"]
+        # Empty atlas padding can be transparent even on a fully opaque mesh.
+        # Decide per source material before merging it into the shared atlas.
+        if mat in ink or mat in hair_materials:
+            opaque = atlas_opaque(tree, alpha, opacity)
+            if mat in ink:
+                ink[mat]["atlasOpaque"] = opaque
+            if mat in hair_materials:
+                hair_materials[mat][0]["atlasOpaque"] = opaque
         tex = tree.nodes.new("ShaderNodeTexImage")
         tex.image = image
         tree.nodes.active = tex
@@ -877,12 +894,13 @@ def main(destination=None, command_pack=False):
                     area.spaces.active.overlay.show_bones = True
             bpy.ops.wm.save_as_mainfile(filepath=str(stage / "Rig.blend"), copy=True)
         else:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from cloth_export import footwear_points, move_cloth_sections
             shell = separate_outline(obj, stage)
+            shoe_points = footwear_points(obj)
             brow_material = bake(obj, stage)
             brow_uv = {}
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from cloth_export import move_cloth_sections
-            garments = move_cloth_sections(body, obj, rig, stage, select, human_names())
+            garments = move_cloth_sections(body, obj, rig, stage, select, human_names(), shoe_points)
             write_bindings(recipe, body, rig, human_names(), stage)
             scene = bpy.context.scene
             if scene.get("bp_native_face_skin"):
@@ -961,9 +979,11 @@ def main(destination=None, command_pack=False):
             scripts = Path(__file__).parent
             (stage / "Editor").mkdir()
             copy2(scripts / "Editor" / "BPAvatarBuilder.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPStableGaze.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPFaceNormals.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPHandPoseCheck.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGarmentPhysics.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPWinterHem.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGarmentChains.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGameEmotes.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGroundMotion.cs", stage / "Editor")

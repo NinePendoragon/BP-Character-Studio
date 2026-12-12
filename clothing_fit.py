@@ -7,7 +7,22 @@ import re
 SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
 
 
-def glove_opacity_mask(package, cache):
+def occupied_locations(asset):
+    """Only boolean flags inside SubLocation can claim another equipment slot."""
+    from part_presets import names_from_header
+    from player_parts import properties
+
+    names = names_from_header(asset.read_bytes())
+    fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
+    kind, data = fields.get("SubLocation", (None, None))
+    if kind != "StructProperty":
+        return set()
+    flags, _ = properties(names, data)
+    return {key for key, value in flags.items() if value == ("BoolProperty", b"\x01")}
+
+
+def equipment_opacity_mask(package, cache):
+    """Read the equipped shoe/glove CP's cutoff, independent of mesh variants."""
     import struct
     from part_presets import names_from_header
     from player_parts import properties
@@ -24,18 +39,204 @@ def glove_opacity_mask(package, cache):
     return 0.
 
 
+def glove_opacity_mask(package, cache):
+    return equipment_opacity_mask(package, cache)
+
+
+def resolve_limb_coverage(parts, packages, cache):
+    """Resolve SubLocation before using the remaining equipment's masks."""
+    for owner, targets in (("upper", ("lower", "gloves", "shoes")), ("lower", ("gloves", "shoes"))):
+        if owner not in parts or owner not in packages:
+            continue
+        asset = unique_asset(cache / "part-presets", packages[owner] + ".uasset", companion=".uexp")
+        if asset is None:
+            continue
+        occupied = occupied_locations(asset)
+        for slot in targets:
+            if slot in parts and slot.title() in occupied:
+                print(f"{packages[owner]} occupies {slot.title()}: skipping {parts.pop(slot)}", flush=True)
+                packages.pop(slot, None)
+    return {slot: equipment_opacity_mask(packages[slot], cache)
+            if slot in parts and slot in packages else 0. for slot in ("gloves", "shoes")}
+
+
 def filter_gloved_arms(model, binary, mask):
-    """Filter upper skin indices without renumbering cloth sections or source vertices."""
+    return filter_limb_faces(model, binary, glove_mask=mask)
+
+
+def _limb_vertices(model, binary, attrs, family, alpha, mask):
+    from gltf_arrays import array
+
+    # The CP cutoffs are fractions, with some 8-bit values truncated by one.
+    # Alpha zero also occurs at unrelated seams, e.g. the collar.
+    selected = (alpha > 0.) & (alpha <= np.float32(mask)) & (alpha < 1.)
+    if not selected.any():
+        return selected
+    if len(model.get("skins", ())) != 1 or not {"JOINTS_0", "WEIGHTS_0"} <= attrs.keys():
+        # Without a skeleton only trust the observed 1/5 bands.
+        band = np.rint(alpha * 5)
+        return selected & (band >= 1) & (band <= 4) & (abs(alpha * 255 - band * 51) <= 1.0001)
+    pattern = r"Arm|Elbow|Wrist|Hand" if family == "bdu" else r"Leg|Knee|Foot|Ankle"
+    joints = model["skins"][0]["joints"]
+    limb = np.array([bool(re.search(pattern, model["nodes"][j].get("name", ""), re.I)) for j in joints])
+    weights = array(model, binary, attrs["WEIGHTS_0"])
+    bones = array(model, binary, attrs["JOINTS_0"])
+    dominant = weights.argmax(axis=1)
+    return selected & (weights.max(axis=1) > 0) & limb[bones[np.arange(len(alpha)), dominant]]
+
+
+# Only adjust inner cloth rims with verified overlap. The same CP cutoff also
+# appears on open heels and short gloves, where tightening would leave a gap.
+_CUFFS = {
+    ("M_CH_F000_bdu_cmn_002", "SK_CH_F000_glv_jun_000_01"): (.8, .36),
+    ("M_CH_F000_bdu_mdn_001_03", "SK_CH_F000_glv_jun_000_01"): (.8, .36),
+    ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_drs_001_03"): (.4, .10),
+    ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_cmn_002"): (.4, .12),
+    ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_drs_001_01"): (.2, .33),
+    ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_gkn_001_01"): (.6, .10),
+}
+
+
+def inset_rims(points, faces, hidden, factor, *, keep_outer_edge=False):
+    """Match coincident split vertices on the cut only, preserving IDs and skinning."""
+    unique, ids = np.unique(np.rint(points * 1e5), axis=0, return_inverse=True)
+    ids = ids.reshape(-1)
+    seam = np.intersect1d(ids[faces[hidden]], ids[faces[~hidden]])
+    result = points.copy()
+    for side in (-1, 1):
+        ring = seam[unique[seam, 0] * side > 0]
+        if len(ring) < 6:
+            continue
+        center = unique[ring].mean(axis=0) * 1e-5
+        radii = np.linalg.norm(unique[ring] * 1e-5 - center, axis=1)
+        if radii.min() < .01 or radii.max() > .09:
+            continue
+        use = np.isin(ids, ring)
+        weight = factor
+        if keep_outer_edge:
+            # The open side of the folded boot cuff needs the original width.
+            lateral = np.abs(unique[ring, 0]) * 1e-5
+            u = (lateral.max() - np.abs(points[use, 0])) / max(np.ptp(lateral), 1e-6)
+            weight = (factor * np.clip((u - .04) / .125, 0., 1.))[:, None]
+        result[use] += (center - result[use]) * weight
+    return result
+
+
+# These cuts run through folded cloth. Apply a short falloff in the plane
+# of the cuff so duplicate creases above the cut follow the edge as well.
+_FOLDED_RIMS = {
+    ("M_CH_F000_bdu_gkn_001_01", "SK_CH_F000_glv_jun_000_01"): (.8, .15),
+    ("M_CH_F000_bdu_gkn_001_01", "SK_CH_F000_glv_cmn_002"): (.6, .075),
+    ("M_CH_F000_bdu_mdn_001_03", "SK_CH_F000_glv_cmn_002"): (.6, .02),
+    # This boot shares a cut with the bare leg and multiple sock meshes.
+    **{(name, "SK_CH_F000_sho_drs_001_03"): (.4, .02)
+       for name in ("M_CH_skin_F000_bdl_000", "M_CH_F000_bdl_cmn_002_socks",
+                    "M_CH_F000_bdl_wnt_001_05_socks", "M_CH_F000_bdl_drs_001_03_socks",
+                    "M_CH_F000_bdl_gkn_001_01_socks", "M_CH_F000_bdl_jpn_001_04_socks")},
+}
+
+
+def taper_rim(points, faces, hidden, amount, width=.025):
+    """Compress near a fitted cut plane without pulling along the limb."""
+    unique, ids = np.unique(np.rint(points * 1e5), axis=0, return_inverse=True)
+    ids = ids.reshape(-1)
+    seam = np.intersect1d(ids[faces[hidden]], ids[faces[~hidden]])
+    result = points.copy()
+    for sign in (-1, 1):
+        ring = unique[seam[sign*unique[seam, 0] > 0]] * 1e-5
+        if not 6 <= len(ring) <= 64:
+            continue
+        center = ring.mean(axis=0)
+        relative = ring - center
+        if np.linalg.norm(relative,axis=1).max() > .09:
+            continue
+        _, axes, basis = np.linalg.svd(relative,full_matrices=False)
+        if axes[1] < .01 or axes[2] > axes[1] * .4:
+            continue
+        axis = basis[-1]
+        use = np.flatnonzero(np.linalg.norm(points-center,axis=1) < .09+width)
+        delta = points[use]-center
+        dist = np.linalg.norm(delta[:,None,:]-relative,axis=2).min(axis=1)
+        weight = amount*np.clip(1.-dist/width,0.,1.)
+        result[use] -= (delta-(delta@axis)[:,None]*axis)*weight[:,None]
+    return result
+
+
+def _store_fit(model, attrs, fitted):
     import base64
-    from face_surface import array
+    raw = fitted.astype("<f4").tobytes()
+    view = len(model["bufferViews"])
+    model["bufferViews"].append({"buffer": len(model["buffers"]), "byteLength": len(raw), "target": 34962})
+    model["buffers"].append({"byteLength": len(raw), "uri": "data:application/octet-stream;base64," +
+                             base64.b64encode(raw).decode("ascii")})
+    attrs["POSITION"] = len(model["accessors"])
+    model["accessors"].append({"bufferView": view, "type": "VEC3", "count": len(fitted),
+                               "componentType": 5126, "min": fitted.min(0).tolist(), "max": fitted.max(0).tolist()})
+
+
+def fit_boot_buckle(model, binary, lower):
+    """Leave room under the folded boot lip, retaining the open side of the sock."""
+    from gltf_arrays import array
+    if lower != "SK_CH_F000_bdl_mdn_001_03":
+        return False
+    changed = False
+    for mesh in model["meshes"]:
+        for prim in mesh["primitives"]:
+            if "material" not in prim or "POSITION" not in prim["attributes"]:
+                continue
+            if model["materials"][prim["material"]].get("name") != "M_CH_F000_sho_cmn_002":
+                continue
+            attrs = prim["attributes"]
+            points = array(model, binary, attrs["POSITION"])
+            # glTF is Y up. Fade a two millimetre allowance into the shaft.
+            x, height = points[:,0], points[:,1]
+            weight = np.clip((np.abs(x)-.132)/.027,0.,1.) * np.clip(1.-np.abs(height-.433)/.050,0.,1.)
+            medial = np.clip((.075-np.abs(x))/.021,0.,1.) * np.clip(1.-np.abs(height-.445)/.050,0.,1.)
+            if weight.any() or medial.any():
+                fitted = points.copy()
+                fitted[:,0] += np.sign(x)*(weight*.002-medial*.001)
+                _store_fit(model, attrs, fitted)
+                changed = True
+    return changed
+
+
+def _fit_cuff(model, binary, attrs, faces, hidden, name, outer, mask):
+    from gltf_arrays import array
+    key = (name, outer)
+    profile = _CUFFS.get(key) or _FOLDED_RIMS.get(key)
+    if not profile or abs(profile[0] - mask) > 1e-5 or "POSITION" not in attrs:
+        return
+    points = array(model, binary, attrs["POSITION"])
+    if key in _FOLDED_RIMS:
+        fitted = taper_rim(points, faces, hidden, profile[1])
+    else:
+        fitted = inset_rims(points, faces, hidden, profile[1], keep_outer_edge=outer=="SK_CH_F000_sho_cmn_002")
+    if not np.array_equal(points, fitted):
+        _store_fit(model, attrs, fitted)
+
+
+def filter_limb_faces(model, binary, *, glove_mask=0., shoe_mask=0., cuts=None, outer_parts=None):
+    """Apply CP coverage to the inner garment only, preserving original vertex IDs.
+
+    One-piece tops also contain bdl legs/stockings. Both the skin and the
+    costume itself (sleeves, trouser legs) can carry the authored alpha bands.
+    """
+    import base64
+    from gltf_arrays import array
 
     empty = set()
     removed = 0
-    if not mask or len(model["meshes"]) != 1:
+    if not (glove_mask or shoe_mask) or len(model["meshes"]) != 1:
         return removed, empty
     for section, prim in enumerate(model["meshes"][0]["primitives"]):
-        name = model["materials"][prim["material"]]["name"]
-        if not re.match(r"^M_CH_skin_[FM][0-9]{3}_bdu_", name, re.I):
+        if "material" not in prim or "indices" not in prim:
+            continue
+        name = model["materials"][prim["material"]].get("name", "")
+        family = re.match(r"^M_CH_(?:skin_)?[FM][0-9]{3}_(bdu|bdl)_", name, re.I)
+        if not family:
+            continue
+        mask = glove_mask if family[1].lower() == "bdu" else shoe_mask
+        if not 0 < mask <= 1:
             continue
         color = prim["attributes"].get("COLOR_0")
         if color is None or model["accessors"][color]["type"] != "VEC4" or prim.get("mode", 4) != 4:
@@ -46,14 +247,21 @@ def filter_gloved_arms(model, binary, mask):
                 continue
             alpha = alpha.astype(np.float32) / np.iinfo(alpha.dtype).max
         faces = array(model, binary, prim["indices"]).reshape(-1, 3)
-        # Keep the opaque base skin and any triangle spanning the cutoff.
-        hidden = ((alpha <= mask) & (alpha < 1.))[faces].all(axis=1)
+        # Keep triangles spanning a cuff, even when two corners are covered.
+        selected = _limb_vertices(model, binary, prim["attributes"], family[1].lower(), alpha, mask)
+        hidden = selected[faces].all(axis=1)
         if not hidden.any():
             continue
         removed += int(hidden.sum())
+        if cuts is not None:
+            cuts[name] = cuts.get(name, 0) + int(hidden.sum())
         if hidden.all():
             empty.add(section)
             continue
+        if outer_parts:
+            slot = "gloves" if family[1].lower() == "bdu" else "shoes"
+            _fit_cuff(model, binary, prim["attributes"], faces, hidden,
+                      name, outer_parts.get(slot), mask)
         kept = faces[~hidden].ravel()
         raw = kept.tobytes()
         view = len(model["bufferViews"])
@@ -168,26 +376,6 @@ def fit_stockings(scene, appearance):
             obj["bp_inner_fit_v2"] = True
         geo.update()
 
-def claims_underwear(asset, slot="Underwear"):
-    """Read the named sublocation flag from the equipped CP, including one-piece outfits."""
-    import struct
-    from part_presets import fname, names_from_header
-
-    names = names_from_header(asset.read_bytes())
-    required = {"SubLocation", "StructProperty", "CharaPartsSubLocation", slot, "BoolProperty"}
-    if not required.issubset(names):
-        return False
-    data = asset.with_suffix(".uexp").read_bytes()
-    tag = fname(names, "SubLocation") + fname(names, "StructProperty")
-    start = data.find(tag)
-    if start < 0 or data[start+20:start+49] != bytes(4) + fname(names, "CharaPartsSubLocation") + bytes(17):
-        return False
-    size, = struct.unpack_from("<I", data, start+16)
-    payload = data[start+49:start+49+size]
-    flag = fname(names, slot) + fname(names, "BoolProperty") + bytes(8)
-    return len(payload) == size and flag + bytes((1, 0)) in payload
-
-
 def underwear_coverage(packages, cache):
     """Resolve the equipped sublocations before importing the extra skinned mesh."""
     import struct
@@ -202,8 +390,9 @@ def underwear_coverage(packages, cache):
         asset = unique_asset(folder, package + ".uasset", companion=".uexp")
         if asset and asset.with_suffix(".uexp").is_file():
             try:
+                occupied = occupied_locations(asset)
                 for location in ("Underwear", "UnderwearUpper"):
-                    if claims_underwear(asset, location):
+                    if location in occupied:
                         claims.setdefault(location, package)
             except (OSError, ValueError, struct.error) as exc:
                 print(f"Cannot read underwear visibility from {package}: {exc}", flush=True)
@@ -253,7 +442,7 @@ def covered_underwear(scene, replacement):
     return hidden
 
 
-def covered_stockings(scene):
+def covered_stockings(scene, cuts=None):
     from skin_coverage import boot_enclosed_faces, covered_faces
     shoes, stockings = [], []
     for obj in scene.objects:
@@ -272,7 +461,11 @@ def covered_stockings(scene):
             if slot == "shoes" and "_sho_" in name:
                 if not SHOE_SOCK_SLOT.fullmatch(name):
                     shoes.append([tuple(obj.matrix_world @ mesh.vertices[i].co) for i in face.vertices])
-            elif "_socks" in name:
+            elif slot != "shoes" and "_socks" in name:
+                # Don't trim the preserved cuff twice or cut the shoe's instep.
+                original = re.sub(r"\.\d{3,}$", "", mat.name)
+                if cuts and original in cuts.get(slot, {}):
+                    continue
                 selected.append(face)
         if selected:
             stockings.append((obj, selected))

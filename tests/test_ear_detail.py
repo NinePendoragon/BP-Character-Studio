@@ -3,11 +3,38 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ear_outline import EAR_REGION, PREFIX, WEIGHTS, ear_region, prepare_shells
+from ear_outline import EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
 from face_surface import array
 
 
 class EarRegionTests(unittest.TestCase):
+    def test_unpainted_accessory_uses_full_width_only_on_native_static_shell(self):
+        for material, static, painted in (("M_CH_Outline_acc", True, False),
+                                          ("M_CH_Outline_acc", True, True),
+                                          ("M_CH_Outline_acc", False, False),
+                                          ("M_CH_Outline_bd_C000", True, False)):
+            with self.subTest(material=material, static=static, painted=painted):
+                data = bytearray()
+                doc = {"bufferViews":[], "accessors":[], "materials":[{"name":material}]}
+                xyz = np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+                normals = np.tile([0.,0.,-1.], (3,1))
+                attrs = {"POSITION":append_vectors(doc, data, xyz),
+                         "NORMAL":append_vectors(doc, data, normals)}
+                weights = np.tile([.25,.75,1.] if painted else [1.,1.,1.], (3,1))
+                if painted:
+                    attrs["COLOR_0"] = append_vectors(doc, data, weights)
+                shell = {"attributes":attrs, "material":0}
+                doc["meshes"] = [{"primitives":[shell]}]
+                with patch("ear_outline.style", return_value=({"name": PREFIX + material}, .0003, 1.)):
+                    binary = prepare_shells(doc, bytes(data), static_accessory=static)
+                if static and material == "M_CH_Outline_acc":
+                    np.testing.assert_allclose(array(doc,binary,attrs["POSITION"]), xyz-normals*weights[:,:1]*.0003)
+                    np.testing.assert_allclose(array(doc,binary,attrs[WEIGHTS]), weights)
+                    self.assertEqual(shell["material"], 1)
+                else:
+                    self.assertNotIn(WEIGHTS, attrs)
+                    self.assertEqual(shell["material"], 0)
+
     def test_follow_shell_across_normal_splits_but_stop_at_scalp_uv_seam(self):
         p = np.asarray([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0],
                         [1, 0, 0], [1, 1, 0], [2, 0, 0], [0, 1, 0]], np.float32)

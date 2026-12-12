@@ -12,6 +12,61 @@ from vrc import studio_export as studio
 
 
 class StudioExportTests(unittest.TestCase):
+    def test_panel_pins_force_new_cloth_for_both_modes_with_accessories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "skirt.unitypackage"
+            studio.write(stage / "Garments.json", {"garments":[{"anchoredPanels":6, "addedPins":114}]})
+            studio.write(stage / "GarmentChains.json", {"chains":[{"slot":"accessory1",
+                         "colliders":[{"radius":.1, "a":[0,0,0], "b":[0,1,0]}]}]})
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands":[]})
+                studio.pack_scene(stage, target, "Test", "abc")
+                with tarfile.open(target) as archive:
+                    paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                             if n.endswith("/pathname")]
+                self.assertTrue(any(p.endswith(f"-{mode}-surface14/Garments.json") for p in paths))
+
+    def test_only_accessory_capsules_force_a_fresh_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            hull = dict(a=[0,0,0], b=[0,.32,0], radius=.197)
+            row = dict(slot="accessory1", bones=["accessory1_L"], colliders=[hull])
+            mounts = {"accessory1":dict(chains=["L"], capsules=1)}
+            for actions in (False, True):
+                if actions:
+                    studio.write(stage / "Editor/Commands.json", {"commands":[]})
+                for change, fresh in [({}, True), (dict(slot="hair"), False),
+                                      (dict(colliders=[dict(hull, b=hull["a"])]), False),
+                                      (dict(colliders=[dict(hull, plane=True)]), False)]:
+                    studio.write(stage / "GarmentChains.json", {"chains":[row | change]})
+                    notes = studio.package_accessories(stage, mounts)
+                    self.assertEqual(any("胶囊" in msg for msg in notes), not fresh)
+                    studio.pack_scene(stage, target, "Test", "abc")
+                    with tarfile.open(target) as archive:
+                        paths = [archive.extractfile(n).read() for n in archive.getnames() if n.endswith("/pathname")]
+                    self.assertEqual(any(p.endswith(b"-surface13/Accessories.json") for p in paths), fresh)
+
+    def test_coverage_manifest_round_trips_in_both_package_modes(self):
+        coverage = {"masks": {"shoes": .6}, "removed_faces": {"lower": {"socks": 808}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            for actions in (False, True):
+                if actions:
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                studio.pack_scene(stage, target, "Test", "abc", limb_coverage=coverage)
+                with tarfile.open(target) as archive:
+                    marker, = [n for n in archive.getnames() if n.endswith("/pathname")
+                               and archive.extractfile(n).read().endswith(b"/StudioExport.json")]
+                    manifest = json.loads(archive.extractfile(marker.rsplit("/", 1)[0] + "/asset").read())
+                    self.assertEqual(manifest, {"name": "Test", "limbCoverage": coverage})
+
     @unittest.skipUnless(shutil.which("cpp"), "shader variant checks need cpp")
     def test_native_iris_coverage_is_independent_of_atlas_in_both_passes(self):
         shader = (studio.HERE / "BPToon.shader").read_text(encoding="utf-8")
@@ -21,6 +76,13 @@ class StudioExportTests(unittest.TestCase):
                 code = subprocess.check_output(["cpp", "-P", "-D" + variant], input=source, text=True)
                 forward = code.split("half4 frag(")[1].split("ENDCG")[0]
                 shadow = code.split("float4 shadowFrag(")[1].split("ENDCG")[0]
+                contour = code.split("half4 contourFrag(")[1].split("ENDCG")[0]
+                if variant in {"BP_NATIVE_HAIR", "BP_SURFACE_INK"}:
+                    self.assertIn("if (_AtlasOpaque > .5) texel.a = 1", forward)
+                    self.assertIn("if (_AtlasOpaque < .5) clip(pigment.a", contour)
+                    self.assertIn("if (_AtlasOpaque < .5 && i.paletteTag", shadow)
+                else:
+                    self.assertNotIn("_AtlasOpaque", forward)
                 if variant == "DEFAULT":
                     self.assertIn("tex2Dbias(_BrowDI", forward)
                     self.assertIn("alpha > .5 ? color.rgb : pigment", forward)
@@ -39,15 +101,54 @@ class StudioExportTests(unittest.TestCase):
                         if variant == "BP_NATIVE_LASH":
                             self.assertIn("tex2D(_LashCoverage", body)
 
+    def test_opaque_material_forces_fresh_unity_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            (stage / "Avatar.fbx").write_bytes(b"model")
+            target = Path(tmp) / "test.unitypackage"
+            for name, mode in (("Hair", "model"), ("SurfaceInk", "actions")):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                material = {"slot": "example", "atlasOpaque": True}
+                studio.write(stage / (name + ".json"), {"materials": [material]})
+                studio.pack_scene(stage, target, "Test", "abc")
+                with tarfile.open(target) as archive:
+                    paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                             if n.endswith("/pathname")]
+                self.assertTrue(any(p.endswith(f"-{mode}-surface12/Avatar.fbx") for p in paths))
+                (stage / (name + ".json")).unlink()
+
     def test_launcher_choices_independent(self):
         root = studio.HERE.parent
         layout = ET.parse(root / 'studio.xaml')
         controls = {box.get('{http://schemas.microsoft.com/winfx/2006/xaml}Name')
                     for box in layout.findall('.//{*}CheckBox')}
-        self.assertTrue({'GameActions', 'ExportVRC'} <= controls)
+        self.assertTrue({'GameActions', 'ExportVRC', 'FixedGaze'} <= controls)
         script = (root / 'studio-ui.ps1').read_text(encoding='utf-8-sig')
-        for choice, env in [('GameActions', 'BP_GAME_ACTIONS'), ('ExportVRC', 'BP_EXPORT_VRC')]:
+        for choice, env in [('GameActions', 'BP_GAME_ACTIONS'), ('ExportVRC', 'BP_EXPORT_VRC'),
+                            ('FixedGaze', 'BP_FIXED_GAZE')]:
             self.assertIn(f"EnvironmentVariables['{env}'] = if ($ui.{choice}.IsChecked)", script)
+
+    def test_fixed_gaze_uses_separate_scene_and_keeps_surface_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "Garments.json", {"garments":[{"anchoredPanels":6}]})
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands":[]})
+                for fixed in (True, False):
+                    studio.pack_scene(stage, target, "test", "abcd", fixed_gaze=fixed)
+                    with tarfile.open(target) as archive:
+                        assets = {archive.extractfile(n).read().decode(): n.split("/")[0]
+                                  for n in archive.getnames() if n.endswith("/pathname")}
+                        self.assertTrue(any(p.endswith("/Editor/BPStableGaze.cs") for p in assets))
+                        folder = mode + ("-fixed" if fixed else "") + "-surface14"
+                        key = next(v for k,v in assets.items() if k.endswith(folder + "/StudioExport.json"))
+                        manifest = json.load(archive.extractfile(key + "/asset"))
+                        self.assertEqual(manifest.get("fixedGaze", False), fixed)
 
     def test_catalog_keeps_complete_sequences(self):
         template = studio.read(studio.HERE / 'commands.json')
@@ -162,8 +263,20 @@ class StudioExportTests(unittest.TestCase):
             studio.pack_scene(stage, target, "冬装", "abcd")
             with tarfile.open(target) as archive:
                 paths = [archive.extractfile(n).read().decode() for n in archive.getnames() if n.endswith("/pathname")]
-                self.assertIn(directory.replace("surface4", "surface5") + "Avatar.fbx", paths)
+                self.assertIn(directory.replace("surface4", "surface11") + "Avatar.fbx", paths)
                 self.assertTrue(any(p.endswith("/Editor/BPWinterHem.cs") for p in paths))
+
+            studio.write(stage / "BrowInk.json", {"points": []})
+            studio.write(stage / "FaceNormals.json", {"version": 1})
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    (stage / "Editor").mkdir(exist_ok=True)
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                studio.pack_scene(stage, target, "冬装", "abcd")
+                with tarfile.open(target) as archive:
+                    paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                             if n.endswith("/pathname")]
+                self.assertIn(directory.replace("model-surface4", mode + "-surface11") + "Avatar.fbx", paths)
 
     def test_model_and_action_assets_are_isolated(self):
         reference = studio.read(studio.HERE / 'legacy_role1/MouthPlayback.json')
@@ -194,10 +307,12 @@ class StudioExportTests(unittest.TestCase):
                 with tarfile.open(target) as archive:
                     paths = {archive.extractfile(n).read().decode(): n.split('/')[0]
                              for n in archive.getnames() if n.endswith('/pathname')}
+                for name in ('LICENSE.txt', 'NOTICE.txt'):
+                    self.assertTrue(any(p.endswith('/Editor/' + name) for p in paths))
                 self.assertEqual(any(p.endswith('/Commands.json') for p in paths), actions)
                 self.assertEqual(any(p.endswith('/Motion01.bytes') for p in paths), actions)
                 folder = next(p for p in paths if p.endswith('/Avatar.fbx'))
-                self.assertIn('-actions-surface9/' if actions else '-model-surface7/', folder)
+                self.assertIn('-actions-surface10/' if actions else '-model-surface7/', folder)
                 scripts = {p: guid for p, guid in paths.items() if p.endswith(('.shader', '.cs'))}
                 self.assertTrue(any(p.endswith('/Editor/BPGroundMotion.cs') for p in scripts))
                 self.assertIn(folder.replace('/Avatar.fbx', '/FaceNormals.json'), paths)

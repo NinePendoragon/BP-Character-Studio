@@ -2,6 +2,37 @@ import unittest
 
 
 class GarmentProvenanceTests(unittest.TestCase):
+    def test_playback_bound_does_not_change_source_or_light_fabric(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from garment_limits import playback_limits
+        a = SimpleNamespace(name="SK_CH_F000_bdu_test", inverse_masses=np.array([0.,1.,1.,1.]),
+                            maps={1:np.array([40.,40.,40.,.5]),2:np.full(4,50.),
+                                  3:np.array([48.,48.,0.,48.])})
+        cfg = dict(GravityScale=2., LinearInertiaScale=[.1]*3, SelfCollisionRadius=6.)
+        np.testing.assert_allclose(playback_limits(a, .8, cfg), [0.,.0488,.32,.004])
+        np.testing.assert_allclose(playback_limits(a, .8, dict(cfg,GravityScale=.7)), [0.,.32,.32,.004])
+        np.testing.assert_array_equal(a.maps[1],[40,40,40,.5])
+
+    def test_damped_coat_retains_moving_pins_and_loops(self):
+        from types import SimpleNamespace
+        from garment_drape import simulate
+        import numpy as np
+        xyz=np.array([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.]])
+        a=SimpleNamespace(name="SK_CH_F000_bdu_test", xyz=xyz, triangles=np.array([[0,1,2]]),
+                          inverse_masses=np.array([0.,1.,0.]), maps={1:np.array([0.,30.,0.]),
+                          2:np.full(3,50.),3:np.full(3,48.)})
+        cfg=dict(GravityScale=2.,LinearInertiaScale=[.1]*3,SelfCollisionRadius=6.,
+                 SolverFrequency=100.,Damping=[.8]*3,LinearDrag=[.4]*3)
+        ref=np.tile(xyz,(5,1,1))
+        ref[1:4,:,0]+=.01
+        pos=simulate(ref,a,cfg,[],1.,24.)
+        np.testing.assert_allclose(pos[:,[0,2]],ref[:,[0,2]])
+        np.testing.assert_allclose(pos[0],pos[-1])
+        self.assertTrue(np.isfinite(pos).all())
+        self.assertGreater(np.max(abs(pos-ref)),1e-5)
+        self.assertLessEqual(np.max(np.linalg.norm(pos-ref,axis=2)),.3)
+
     def test_action_drape_starts_outside_the_leg_and_repeats_at_the_loop(self):
         import numpy as np
         from types import SimpleNamespace

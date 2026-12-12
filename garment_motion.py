@@ -5,6 +5,16 @@ import struct
 MODIFIER = "衣物惯性摆动"
 
 
+def cloth_property(mod, key, default=None):
+    tree = mod.node_group
+    return tree.get(key, mod.get(key, default)) if tree else mod.get(key, default)
+
+
+def is_cloth(mod):
+    return mod.type == "NODES" and (cloth_property(mod, "bp_cloth_mesh") or
+            (mod.node_group and mod.node_group.name.startswith("服装裙摆 · 物理网格位移")))
+
+
 def exclude_saved_helpers(body, slot, doc, binary, garments):
     """Remove helpers already joined to an older Character, using its source vertex IDs."""
     import numpy as np
@@ -46,9 +56,9 @@ def install(body, *, repair_saved=False, bake_action=False):
     from part_presets import extract
     from player_parts import COSTUME
     from garment_asset import config_mapping, read_clothing, read_override
-    from garment_limits import install_cloth
+    from garment_limits import CLOTH_VERSION, install_cloth
     from garment_binding import section_bindings
-    from garment_collision import collision_shapes
+    from garment_collision import boot_support, collision_shapes
     from face_surface import load
 
     scene = bpy.context.scene
@@ -99,11 +109,11 @@ def install(body, *, repair_saved=False, bake_action=False):
                 item["serialized_overrides"] = g.config
                 label = MODIFIER if slot=="upper" and not index else f"{MODIFIER} · {slot} {index+1}"
                 existing = body.modifiers.get(label)
-                if (not bake_action and existing and existing.get("bp_limits_version")==6
-                        and existing.get("bp_clothing_asset")==g.name):
-                    if not g.collider or existing.get("bp_cloth_colliders",0)>0:
+                if (not bake_action and existing and cloth_property(existing, "bp_limits_version")==CLOTH_VERSION
+                        and cloth_property(existing, "bp_clothing_asset")==g.name):
+                    if not g.collider or cloth_property(existing, "bp_cloth_colliders",0)>0:
                         item["status"] = "已绑定"
-                        item["parameter_mapping"] = config_mapping(g.config,existing.get("bp_cloth_colliders",0)>0)
+                        item["parameter_mapping"] = config_mapping(g.config,cloth_property(existing, "bp_cloth_colliders",0)>0)
                         continue
                 sections = list(section_bindings(g.render_data,doc,binary,g.xyz))
                 indices = {s[0] for s in sections}
@@ -115,12 +125,16 @@ def install(body, *, repair_saved=False, bake_action=False):
                     shapes = list(collision_shapes(physics[g.collider],doc,binary))
                 elif g.collider:
                     warn(f"{name}：缺少引用的碰撞资产 {g.collider}")
+                native_shapes = shapes
+                fit = (g.name, parts.get("shoes"), rigs[slot].data.bones)
+                shapes = native_shapes + list(boot_support(*fit))
                 item["parameter_mapping"] = config_mapping(g.config,bool(shapes))
                 active = install_cloth(body,assets[name],slot,rigs[slot],skin,existing,label,shapes,g,
                                        sections,f"bp_cloth_{slot}_{index}")
                 if active and bake_action:
                     from garment_drape import bake_preview
-                    bake_preview(body, body.modifiers[label], rigs[slot], g, shapes, controls, scene)
+                    preview_shapes = native_shapes + list(boot_support(*fit, baked=True))
+                    bake_preview(body, body.modifiers[label], rigs[slot], g, preview_shapes, controls, scene)
                 item.update(status="已绑定" if active else "布料分区已被服装装配移除",
                             sections=sorted(indices),particles=len(g.xyz),collision_shapes=len(shapes))
         except (ValueError, KeyError, IndexError, OSError, struct.error) as exc:
@@ -145,7 +159,7 @@ def check_bridal_dance(body, scene):
     import numpy as np
     from mathutils.bvhtree import BVHTree
     mod = body.modifiers.get(MODIFIER)
-    if not mod or mod.get("bp_cloth_mesh") != "SK_CH_F000_bdu_jun_000_01":
+    if not mod or cloth_property(mod, "bp_cloth_mesh") != "SK_CH_F000_bdu_jun_000_01":
         raise ValueError("婚纱动作检查需要角色穿着 jun_000_01 婚纱")
     first, last = scene.frame_start, scene.frame_end
     hits = []
@@ -197,7 +211,7 @@ def check_saved_cloth_motion(body, scene):
     """Evaluate the displayed garment against the same pose over the complete action."""
     import bpy
     import numpy as np
-    mods = [m for m in body.modifiers if m.type=="NODES" and m.show_viewport and m.get("bp_cloth_mesh")]
+    mods = [m for m in body.modifiers if is_cloth(m) and m.show_viewport]
     if not mods:
         raise ValueError("当前角色没有可检查的布料绑定")
     def points(mesh):
@@ -215,7 +229,7 @@ def check_saved_cloth_motion(body, scene):
     base = body.copy()
     try:
         for m in list(base.modifiers):
-            if m.type=="NODES" and m.get("bp_cloth_mesh"):
+            if is_cloth(m):
                 base.modifiers.remove(m)
         scene.collection.objects.link(base)
         base.hide_render = True
@@ -291,7 +305,7 @@ if __name__ == "__main__":
             if "error" in result or any("error" in item for item in result.get("assets",[])):
                 raise ValueError(f"{slot} 衣物修复未完成：{result}")
     if "--save-garment-preview" in sys.argv:
-        if not any(m.get("bp_cloth_mesh") for m in body.modifiers if m.type=="NODES"):
+        if not any(is_cloth(m) for m in body.modifiers):
             raise ValueError("此模型未找到可摆动的衣物分区")
         scene = bpy.context.scene
         scene.frame_set(scene.frame_start)

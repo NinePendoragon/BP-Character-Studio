@@ -25,13 +25,14 @@ Shader "BP Character Studio/PC Toon" {
         _EarWidths ("Ear widths", Vector) = (1,0.4,0.2,0)
         _EarInk ("Ear ink in linear RGB", Vector) = (.04,.02,.022,1)
         _Cutoff ("Coverage cutoff", Range(0,1)) = 0.5
+        [HideInInspector] _AtlasOpaque ("Opaque source material", Float) = 0
     }
     SubShader {
         Tags { "Queue"="AlphaTest" "RenderType"="TransparentCutout" }
         Cull Back
         CGINCLUDE
         #include "UnityCG.cginc"
-        float _NativeCostumeUV, _UseCostumeShadowDetail;
+        float _NativeCostumeUV, _UseCostumeShadowDetail, _AtlasOpaque;
         #include "Lighting.cginc"
         void incidentLight(half3 n, float3 worldPos, half atten, out half band, out half3 sky, out half3 key) {
             float3 lightDir = UnityWorldSpaceLightDir(worldPos);
@@ -179,6 +180,10 @@ Shader "BP Character Studio/PC Toon" {
                 half4 texel = tex2D(_MainTex, i.uv);
                 #if defined(BP_NATIVE_LASH)
                 texel.a = tex2D(_LashCoverage, i.nativeUV.xy).r;
+                #elif defined(BP_NATIVE_HAIR) || defined(BP_SURFACE_INK)
+                // Mips average atlas islands with unused transparent padding.
+                // Leave the shadow palette and authored ink alpha intact.
+                if (_AtlasOpaque > .5) texel.a = 1;
                 #endif
                 #endif
                 half4 shadowTexel = tex2D(_ShadowTex,i.uv);
@@ -365,7 +370,7 @@ Shader "BP Character Studio/PC Toon" {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 clip(i.widthDistance.x - .0001);
                 half4 pigment = tex2D(_MainTex, i.uv);
-                clip(pigment.a - _Cutoff);
+                if (_AtlasOpaque < .5) clip(pigment.a - _Cutoff);
                 UNITY_LIGHT_ATTENUATION(atten, i, i.worldPos);
                 half3 n = normalize(i.normal), sky, key, paletteWeight, brightness;
                 half band;
@@ -429,7 +434,7 @@ Shader "BP Character Studio/PC Toon" {
                 #if defined(BP_NATIVE_LASH)
                 clip(tex2D(_LashCoverage,i.uv).r - _Cutoff);
                 #elif !defined(BP_NATIVE_IRIS)
-                if (i.paletteTag >= -3) clip(tex2D(_MainTex,i.uv).a - _Cutoff);
+                if (_AtlasOpaque < .5 && i.paletteTag >= -3) clip(tex2D(_MainTex,i.uv).a - _Cutoff);
                 #endif
                 SHADOW_CASTER_FRAGMENT(i)
             }

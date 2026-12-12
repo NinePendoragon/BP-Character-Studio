@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.6'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.7'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,22 +27,27 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.6
+          test "$tag" = v0.1.1-beta.7
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.6.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.7.zip，完整解压后运行 BP-Character-Studio.exe。
 
-          - 新增「导出配饰」，默认关闭。按存档穿戴、体型和挂点装配头饰、耳饰、尾巴、戒指等，保留材质分段、染色和骨骼权重。
-          - Blender 勾选「包含游戏动作包」后，匹配的配饰摆动会烘焙到身体动作。VRChat PC 使用 PhysBone，无需勾选动作包即可生成动态配饰。
-          - 更新面部表情与描边、冬装布料和坐姿校准。动作菜单增加「未实装」分类，跳过只适合椅子的上半身片段。
+          - 启动器支持简体中文、日本語和 English。右上角可切换语言，保留当前角色选择，并记住语言偏好。运行日志和部分资源提示保留原文。
+          - 新版角色卡片优先显示存档内嵌头像，也支持与存档同目录的图片，如 personal.1.png。没有图片时，点击「生成头像」即可在本机用 Blender 渲染所选角色，无需导出模型和动作包。
+          - 更新靴子、长手套和配饰的装配，调整部分裙摆和冬装的布料处理。VRChat PC 试穿新增默认勾选的「固定视线，保留眨眼」。
+          - 本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，详见随包提供的 LICENSE 和 NOTICE.txt。游戏资源和第三方软件另行授权。
 
-          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.6/README.md)。
+          日本語 · 右上で日本語を選択できます。画像がない場合は「プレビューを生成」を押してください。
 
-          旧模型请重新导出。配饰摆动、碰撞和换装后的穿模仍需实机验证。此版本保留在测试渠道。
+          English · Choose English in the top right. Select a character and click Generate previews to render a missing portrait locally.
+
+          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.7/README.md)。
+
+          仅切换语言或查看头像无需重新导出。要应用服装或视线调整，请重新导出对应角色。尚未逐套验证所有服装和 VRChat 实机效果。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 配饰导出与尾巴物理" \
+            --title "BP Character Studio $tag · 三语界面与角色头像" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"

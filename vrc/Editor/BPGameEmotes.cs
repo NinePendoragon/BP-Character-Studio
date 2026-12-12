@@ -225,9 +225,32 @@ internal static class BPGameEmotes
                 Debug.LogWarning(check.source + " 的手指弯曲角与游戏动作偏差超过 25 度，详见 " + dir + "/EmoteCheck.json");
     }
 
-    static int[] PalmVertices(Animator avatar, SkinnedMeshRenderer skin, Vector3[] vertices, bool left)
+    static int[] PalmVertices(Animator avatar, SkinnedMeshRenderer skin, bool left)
     {
-        Vector3 Pivot(HumanBodyBones l, HumanBodyBones r) => avatar.GetBoneTransform(left ? l : r).position;
+        // At frame zero the hands may already overlap. Select disjoint, visible
+        // palm patches on the undeformed mesh, then track those IDs in BakeMesh.
+        var bones = skin.bones;
+        var mesh = skin.sharedMesh;
+        var bind = mesh.bindposes;
+        var weights = mesh.boneWeights;
+        var vertices = mesh.vertices;
+        var hand = avatar.GetBoneTransform(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+        var onHand = bones.Select(b => b && b.IsChildOf(hand)).ToArray();
+        var visible = new bool[vertices.Length];
+        var materials = skin.sharedMaterials;
+        for (int i = 0; i < mesh.subMeshCount; ++i)
+        {
+            if (i < materials.Length && materials[i] && materials[i].name.StartsWith("BP_Ink_", StringComparison.Ordinal))
+                continue;
+            foreach (int index in mesh.GetIndices(i)) visible[index] = true;
+        }
+        Vector3 Pivot(HumanBodyBones l, HumanBodyBones r)
+        {
+            var bone = avatar.GetBoneTransform(left ? l : r);
+            int index = Array.IndexOf(bones, bone);
+            if (!bone || index < 0) throw new InvalidDataException("拍掌采样缺少绑定骨骼 " + (left ? l : r));
+            return bind[index].inverse.MultiplyPoint3x4(Vector3.zero);
+        }
         var wrist = Pivot(HumanBodyBones.LeftHand,HumanBodyBones.RightHand);
         var along = Pivot(HumanBodyBones.LeftMiddleProximal,HumanBodyBones.RightMiddleProximal)-wrist;
         var across = Pivot(HumanBodyBones.LeftIndexProximal,HumanBodyBones.RightIndexProximal)
@@ -235,7 +258,8 @@ internal static class BPGameEmotes
         var ids = new List<int>();
         for (int i=0; i<vertices.Length; i++)
         {
-            var offset = skin.transform.TransformPoint(vertices[i])-wrist;
+            if (!visible[i] || weights[i].weight0 <= 0 || !onHand[weights[i].boneIndex0]) continue;
+            var offset = vertices[i]-wrist;
             float u = Vector3.Dot(offset,along)/along.sqrMagnitude;
             float v = Vector3.Dot(offset,across)/across.sqrMagnitude;
             if (u>.30f && u<.85f && Mathf.Abs(v)<.37f && offset.sqrMagnitude<along.sqrMagnitude)
@@ -266,13 +290,12 @@ internal static class BPGameEmotes
             int[] palmL = Array.Empty<int>(), palmR = Array.Empty<int>();
             if (take.state == "stand_clap_loop")
             {
-                skin.BakeMesh(baked,false);
-                var neutral = baked.vertices;
-                palmL = PalmVertices(animator,skin,neutral,true);
-                palmR = PalmVertices(animator,skin,neutral,false);
+                palmL = PalmVertices(animator,skin,true);
+                palmR = PalmVertices(animator,skin,false);
                 result.leftPalmVertices = palmL.Length;
                 result.rightPalmVertices = palmR.Length;
                 if (palmL.Length>0 && palmR.Length>0) result.palmVertexGapMm = new float[take.frames];
+                else Debug.LogWarning("拍掌检测缺少可用的掌面顶点，未测量双掌距离。");
             }
             var fingers = new List<Transform[]>();
             if (take.referenceFingerBendDegrees != null)

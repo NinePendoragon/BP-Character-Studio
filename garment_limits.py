@@ -219,6 +219,53 @@ def moving_frame_tree(reference, translation_factor):
     return tree,sign.identifier
 
 
+CLOTH_VERSION = 8
+
+
+def playback_limits(asset, scale, config):
+    """Use the lining clearance to bound heavy low-inertia coats in Blender only."""
+    limits = np.where(asset.inverse_masses == 0, 0., asset.maps[1] * (.01 * scale))
+    radius = config.get("SelfCollisionRadius", 0.)
+    if (radius <= 0 or config.get("GravityScale", 1.) < 1.5
+            or np.max(config.get("LinearInertiaScale", 1.)) > .25
+            or "_bdu_" not in getattr(asset, "name", "").lower()
+            or not {2, 3}.issubset(asset.maps)):
+        return limits
+    # Same envelope as the dense Unity coat, with extra allowance for the
+    # coarser cage's barycentric extrapolation at folds. Units here are cm.
+    clearance = np.maximum(asset.maps[2] - asset.maps[3], 0.)
+    cap = (.65 * radius + 1.1 * clearance) * (.01 * scale)
+    return np.where(asset.maps[3] > 0, np.minimum(limits, cap), limits)
+
+
+def tune_cloth(cloth, config):
+    """Approximate the cooked dimensionless coefficients on Blender's angular springs."""
+    settings = cloth.settings
+    def coefficient(name, fallback):
+        value = float(np.mean(config.get(name, fallback)))
+        return float(np.clip(value, 0., 1.))
+
+    def stiffness(name):
+        return float(np.clip(config.get(name, {}).get("Stiffness", 1.), 0., 1.))
+
+    if "VerticalConstraint" in config or "HorizontalConstraint" in config:
+        # Blender has a common warp/weft stiffness. Preserve anisotropy in the
+        # baked solver, and use the mean here to avoid bias towards either axis.
+        stretch = (stiffness("HorizontalConstraint") + stiffness("VerticalConstraint")) / 2
+        settings.tension_stiffness = settings.compression_stiffness = 15. + 45. * stretch
+    if "BendConstraint" in config:
+        settings.bending_stiffness = .5 + 3. * stiffness("BendConstraint")
+    if "ShearConstraint" in config:
+        settings.shear_stiffness = 5. + 15. * stiffness("ShearConstraint")
+    if "Damping" in config:
+        damp = coefficient("Damping", 0.)
+        settings.tension_damping = settings.compression_damping = 5. + 10. * damp
+        settings.shear_damping = 5. + 5. * damp
+        settings.bending_damping = .5 + 1.5 * damp
+    if "LinearDrag" in config:
+        settings.air_damping = 1. + 5. * coefficient("LinearDrag", 0.)
+
+
 def install_cloth(body, asset, slot, rig, skin, existing, label, collider, native, sections, namespace):
     import bpy
     from garment_binding import legacy_indices
@@ -286,6 +333,13 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
             values = np.zeros(len(coords),np.float32)
             values[:len(xyz)] = native.maps[key]*.01*scale
             ref.data.attributes.new(name,"FLOAT","POINT").data.foreach_set("value",values)
+        # Do not change the source distances on sim.data used by Unity.
+        playback = playback_limits(native, scale, config)
+        if np.any(playback < limits - 1e-6):
+            ref.data.attributes.new("bp_native_limit","FLOAT","POINT").data.foreach_set(
+                "value", np.pad(limits.astype(np.float32), (0, len(xyz))))
+            ref.data.attributes["bp_max_distance"].data.foreach_set(
+                "value", np.pad(playback.astype(np.float32), (0, len(xyz))))
         ref.data.update()
     sim["bp_nvcloth_config"] = json.dumps(config,ensure_ascii=False)
     sim["bp_clothing_asset"] = native.name
@@ -302,6 +356,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
         frame_tree,sign = moving_frame_tree(ref,(1.-inertia).tolist())
         sim.modifiers.new("进入布料坐标系","NODES").node_group = frame_tree
     cloth = sim.modifiers.new("裙摆布料","CLOTH")
+    tune_cloth(cloth, config)
     cloth.settings.vertex_group_mass = pins.name
     cloth.settings.effector_weights.gravity = config.get("GravityScale",1.)
     radius = config.get("SelfCollisionRadius",0.)
@@ -365,7 +420,8 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     mod = existing or body.modifiers.new(label,"NODES")
     previous_tree = mod.node_group
     previous_proxies = set()
-    if previous_tree and mod.get("bp_cloth_mesh"):
+    if previous_tree and (mod.get("bp_cloth_mesh") or previous_tree.get("bp_cloth_mesh")
+                          or previous_tree.name.startswith("服装裙摆 · 物理网格位移")):
         for node in previous_tree.nodes:
             if node.bl_idname == "GeometryNodeObjectInfo":
                 obj = node.inputs["Object"].default_value
@@ -381,11 +437,14 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
                 bpy.data.objects.remove(proxy, do_unlink=True)
                 if not data.users:
                     bpy.data.meshes.remove(data)
-    mod["bp_limits_version"] = 6
-    mod["bp_clothing_asset"] = native.name
-    mod["bp_cloth_slot"] = slot
-    mod["bp_cloth_mesh"] = asset.stem
-    mod["bp_cloth_colliders"] = len(collider)
+    # Blender rebuilds modifier ID properties from the node interface on load.
+    # The tree itself survives save/reopen, including on localized installations.
+    for owner in (mod.node_group, mod):
+        owner["bp_limits_version"] = CLOTH_VERSION
+        owner["bp_clothing_asset"] = native.name
+        owner["bp_cloth_slot"] = slot
+        owner["bp_cloth_mesh"] = asset.stem
+        owner["bp_cloth_colliders"] = len(collider)
     body.modifiers.move(body.modifiers.find(mod.name),body.modifiers.find(skin.name)+1)
     print(f"服装裙摆：{sum(len(v) for v,_,_ in matches)} 个可见顶点使用原始绑定，{len(xyz)} 个物理顶点，"
           f"{sum(limits==0)} 个固定点，{len(collider)} 个装备碰撞形状", flush=True)

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>衣橱图鉴 · BP Character Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f5f1;color:#182f34;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;max-width:1550px;padding:34px 4%}
+small{font-size:12px;color:#44605c;letter-spacing:1px}h1{margin:6px 0;font:600 34px/1.4 serif}header,footer,nav,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer,.bar{justify-content:space-between}p{color:#526866;margin:5px 0}
+a{color:#116a64;text-decoration:none}section{position:sticky;top:0;background:#f4f5f1;padding:15px 0 9px;z-index:1}
+input,select,button{font:inherit;border:1px solid #d7dfdb;border-radius:8px;background:#fff;color:#183b3c;padding:8px 14px}button{cursor:pointer}
+button:hover,a:hover{color:#018d77}button:disabled{opacity:.45;cursor:auto}button[aria-pressed=true]{background:#14594f;color:#fff;border-color:#14594f}
+input{flex:1;min-width:170px}nav{gap:6px;margin-top:12px}nav button{padding:6px 12px;border-radius:40px}main{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+article{background:white;overflow:hidden;border:1px solid #e1e6e2;border-radius:12px;padding:10px 12px}figure{margin:0 0 10px;border-radius:7px;background:linear-gradient(135deg,#eef2ef,#dde6e6);display:grid;place-content:center;height:142px}img{width:124px;height:124px;object-fit:contain}
+b,code{display:block;overflow-wrap:anywhere}code{font-size:12px;color:#526866;margin:4px 0}em{font-style:normal;color:#116a64;font-size:13px}footer{margin:22px 0}.count{margin:13px 0;color:#466763;font-size:14px}
+@media(max-width:600px){main{grid-template-columns:1fr 1fr}section{position:static}figure{height:116px}img{width:108px;height:108px}}
+</style>
+<header><div><small>BP CHARACTER STUDIO　 /　WARDROBE</small><h1>衣橱图鉴</h1></div><a href="BP-Wardrobe.csv">打开完整清单 ↗</a></header>
+<p>本机物品图标 · 配色单独列出。粒子数来自已读取的布料文件，未标注的款式仍需检查。</p>
+<section>
+<div class="bar"><input id="q" type="search" placeholder="搜索名称、款式或物品编号，如 雪精灵" aria-label="搜索">
+<select id="gender" aria-label="体型"><option value="">全部体型</option><option>女</option><option>男</option></select>
+<select id="physical" aria-label="物理数据"><option value="">全部数据</option><option value="cloth">已读布料</option></select><button id="reset">重置</button></div>
+<nav id="categories"></nav><div class="count" id="total" aria-live="polite"></div></section>
+<main></main><footer><button id="prev">← 上一页</button><span id="page"></span><button id="next">下一页 →</button></footer>
+<script>
+const rows=/*DATA*/;
+const el=id=>document.getElementById(id),size=60,main=document.querySelector('main');
+let category='全部服装',page=0;
+function element(tag,label){const e=document.createElement(tag);if(label)e.textContent=label;return e}
+function render(){
+ const words=el('q').value.trim().toLowerCase().split(/\s+/);
+ const filtered=rows.filter(r=>(category==='所有物品'||(category==='全部服装'?r.clothing:category==='全部饰品'?!r.clothing:r.slot===category))
+ &&(!el('gender').value||el('gender').value===r.gender)&&(!el('physical').value||r.count)
+ &&words.every(s=>[r.id,r.part,r.name,r.slot].join(' ').toLowerCase().includes(s)));
+ for(const b of el('categories').children)b.setAttribute('aria-pressed',b.textContent===category);
+ const pages=Math.ceil(filtered.length/size);page=Math.min(page,Math.max(0,pages-1));
+ el('total').textContent=filtered.length+' 件  ·  '+new Set(filtered.map(r=>r.part)).size+' 个存档款式';
+ el('page').textContent=pages?(page+1)+' / '+pages:'没有符合条件的记录';
+ el('prev').disabled=!page;el('next').disabled=page+1>=pages;
+ main.replaceChildren();
+ for(const r of filtered.slice(page*size,(page+1)*size)){
+  const card=element('article'),figure=element('figure'),img=element('img');
+  img.alt=r.name;img.src=r.image;img.loading='lazy';figure.append(img);
+  card.append(figure,element('small',r.slot+' · '+r.gender+'　'+r.id),element('b',r.name),element('code',r.part));
+  if(r.occupies)card.append(element('p','另占用'+r.occupies));
+  if(r.count)card.append(element('em',r.count+' 个布料粒子'));
+  main.append(card)
+ }
+}
+function update(){page=0;render()}
+for(const c of ['全部服装','上装','下装','手套','鞋靴','帽子','内搭','全部饰品','所有物品']){
+ const b=element('button',c);b.onclick=()=>{category=c;update()};el('categories').append(b)
+}
+for(const id of ['q','gender','physical'])el(id).oninput=update;
+el('reset').onclick=()=>{for(const id of ['q','gender','physical'])el(id).value='';category='全部服装';update()};
+for(const id of ['next','prev'])el(id).onclick=()=>{page+=id==='next'?1:-1;render();scrollTo(0,0)};
+render()
+</script></html>

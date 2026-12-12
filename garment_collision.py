@@ -127,3 +127,46 @@ def add_collisions(body,rig,shapes,cloth,config,frame_tree=None):
     mesh.materials.append(material)
     obj.display_type = "WIRE"
     obj.hide_set(True)
+
+
+def boot_support(garment, shoe, bones, *, baked=False):
+    """Supplement leg hulls where fitted boots extend past the native calf.
+
+    Coordinates are in the common F000 bind frame, before the player's limb
+    scaling. Both Blender collision paths and the exported Unity hulls use
+    this same geometry. Do not add supports to short or unrelated clothing.
+    """
+    kimono = garment == "SK_CH_F000_bdu_jpn_001_02_Clothing_3"
+    tall = shoe == "SK_CH_F000_sho_gkn_001_01"
+    if not kimono and garment not in ("SK_CH_F000_bdu_drs_001_03_Clothing_0",
+                                      "SK_CH_F000_bdu_jun_000_01_Clothing_1"):
+        return
+    # Extents measured at the backs of the shafts, excluding toes and heels.
+    calf = {
+        "SK_CH_F000_sho_cmn_002": (.20, .49, .025, .115),
+        "SK_CH_F000_sho_drs_001_03": (.24, .47, .018, .103),
+        "SK_CH_F000_sho_gkn_001_01": (.21, .52, .006, .123),
+        "SK_CH_F000_sho_wnt_001_04_hl_": (.175, .26, .024, .107),
+    }
+    for side, sign in (("L", 1), ("R", -1)):
+        if kimono and shoe in calf:
+            low, high, offset, radius = calf[shoe]
+            bone = side + "_Leg_J__offset"
+            if bone in bones:
+                v, f = capsule(high-low, radius, radius)
+                yield bone, v + [sign*.095, offset, (low+high)/2], f
+        if tall:
+            # Above the joint the outward flap follows the thigh, not the shin.
+            bone = side + "_UpLeg_J__offset"
+            if bone in bones:
+                v, f = capsule(.060, .128, .128)
+                # In the baked solver only the sparse cage samples contact.
+                # Account for the measured gap between its particles and the
+                # rendered flap without pushing out Unity's denser cloth.
+                x = .108
+                if baked:
+                    if kimono:
+                        x += .012
+                    elif garment == "SK_CH_F000_bdu_jun_000_01_Clothing_1":
+                        x += .038
+                yield bone, v + [sign*x, -.018, .604], f

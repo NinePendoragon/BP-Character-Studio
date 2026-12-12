@@ -16,7 +16,7 @@ public static class BPAvatarBuilder
         finally { EditorUtility.ClearProgressBar(); }
     }
 
-    [Serializable] class StudioExport { public string name; }
+    [Serializable] class StudioExport { public string name; public bool fixedGaze; }
 
     [MenuItem("Tools/BP Character Studio/打开导出的 VRChat 角色")]
     static void OpenStudioExport()
@@ -150,7 +150,7 @@ public static class BPAvatarBuilder
     [Serializable] class NativeMaterial
     {
         public string slot, di, hi, lash, iris, spec, bodyDI, earDI;
-        public bool shadowDetail;
+        public bool shadowDetail, atlasOpaque;
         public float[] emission, earDistances, earWidths, earColor;
         public float strength;
         public bool diSRGB;
@@ -213,6 +213,8 @@ public static class BPAvatarBuilder
                     throw new InvalidOperationException("角色模型缺少原始材质 UV：" + source.slot);
             }
             var material = new Material(body);
+            if (source.atlasOpaque && string.IsNullOrEmpty(source.lash) && string.IsNullOrEmpty(source.iris))
+                material.SetFloat("_AtlasOpaque", 1);
             if (!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI))
             {
                 material.EnableKeyword("BP_SURFACE_INK");
@@ -268,12 +270,74 @@ public static class BPAvatarBuilder
                 ? mapped : m && m.shader && m.shader.name == "BP Character Studio/Native Outline" ? m : body).ToArray();
     }
 
-    [Serializable] class OutlineManifest { public OutlineMaterial[] materials; public int faceCount; public bool onCharacter; }
+    [Serializable] class OutlineManifest
+    {
+        public OutlineMaterial[] materials;
+        public int topologyVersion, faceCount;
+        public bool onCharacter;
+    }
     [Serializable] class OutlineMaterial
     {
         public string slot;
         public float[] color, distances, widthSteps;
         public float normalScale, depthShift;
+        public int triangleCount, collapsedCount;
+    }
+
+    static Dictionary<int, OutlineMaterial> ValidateOutline(Mesh mesh, Material[] assigned, OutlineManifest source)
+    {
+        int uvCount = mesh.uv.Length;
+        if (uvCount != mesh.vertexCount)
+            throw new InvalidDataException($"描边线宽数据 UV0 不完整，Unity 顶点 {mesh.vertexCount}，UV0 {uvCount}。");
+        if (source.topologyVersion != 0 && source.topologyVersion != 1)
+            throw new InvalidDataException("不支持的描边数据版本，请更新 Unity 导入脚本。");
+        var slots = new Dictionary<int, OutlineMaterial>();
+        var names = new HashSet<string>();
+        Vector3[] positions = null;
+        long total = 0;
+        for (int i = 0; i < assigned.Length; ++i)
+        {
+            var name = assigned[i] ? assigned[i].name : "";
+            var item = source.materials.SingleOrDefault(m => m.slot == name);
+            if (item == null && source.onCharacter) continue;
+            if (item == null) throw new InvalidDataException("无法识别独立描边材质：" + name);
+            if (i >= mesh.subMeshCount || mesh.GetTopology(i) != MeshTopology.Triangles || !names.Add(name))
+                throw new InvalidDataException("描边子网格缺失、重复或拓扑异常：" + name);
+            slots.Add(i, item);
+            int actual = (int)(mesh.GetIndexCount(i) / 3);
+            if (source.topologyVersion == 0)
+            {
+                // Legacy exports have no evidence of collapsed corners.
+                total += actual;
+                continue;
+            }
+            if (item.triangleCount <= 0 || item.collapsedCount < 0 || item.collapsedCount > item.triangleCount)
+                throw new InvalidDataException("描边三角面记录无效：" + name);
+            total += item.triangleCount;
+            int retained = 0;
+            if (item.collapsedCount > 0)
+            {
+                if (positions == null) positions = mesh.vertices;
+                var indices = mesh.GetTriangles(i);
+                for (int j = 0; j < indices.Length; j += 3)
+                {
+                    var a = positions[indices[j]];
+                    var b = positions[indices[j + 1]];
+                    var c = positions[indices[j + 2]];
+                    // Vector3.operator == uses a tolerance that swallows small facial details.
+                    if (a.Equals(b) || b.Equals(c) || c.Equals(a)) ++retained;
+                }
+            }
+            if (actual > item.triangleCount || actual - retained != item.triangleCount - item.collapsedCount)
+                throw new InvalidDataException($"描边 {name} 三角面不一致，Blender {item.triangleCount}（重合 {item.collapsedCount}），Unity {actual}（重合 {retained}）。");
+        }
+        foreach (var item in source.materials)
+            if (!names.Contains(item.slot)) throw new InvalidDataException("Unity 缺少描边材质：" + item.slot);
+        if (total != source.faceCount)
+            throw new InvalidDataException(source.topologyVersion == 0
+                ? $"旧版描边三角面数不一致，Blender {source.faceCount}，Unity {total}。请使用新版导出器重新导出。"
+                : "Outline.json 描边总数与各材质的三角面数不一致。");
+        return slots;
     }
 
     static SkinnedMeshRenderer PrepareOutline(GameObject obj, string dir)
@@ -282,17 +346,19 @@ public static class BPAvatarBuilder
         var manifest = dir + "/Outline.json";
         if (!File.Exists(manifest)) return skins.SingleOrDefault();
         var source = JsonUtility.FromJson<OutlineManifest>(File.ReadAllText(manifest));
-        var shell = skins.Single(r => r.sharedMaterials.Any(m => m && m.name == source.materials[0].slot));
+        if (source?.materials == null || source.materials.Length == 0 ||
+            source.materials.Any(m => string.IsNullOrEmpty(m?.slot)))
+            throw new InvalidDataException("Outline.json 缺少描边材质记录。");
+        var shell = skins.SingleOrDefault(r => r.sharedMaterials.Any(m => m && m.name == source.materials[0].slot));
+        if (!shell) throw new InvalidDataException("Unity 缺少描边材质：" + source.materials[0].slot);
         var shader = Shader.Find("BP Character Studio/Native Outline");
         if (!shader || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
             throw new InvalidOperationException("Unity 无法加载 BPNativeOutline.shader。");
         var assigned = shell.sharedMaterials;
-        long triangles = 0;
-        for (int i = 0; i < assigned.Length; ++i)
+        var slots = ValidateOutline(shell.sharedMesh, assigned, source);
+        foreach (var slot in slots)
         {
-            var item = source.materials.SingleOrDefault(m => m.slot == assigned[i].name);
-            if (item == null && source.onCharacter) continue;
-            if (item == null) throw new InvalidDataException("无法识别独立描边材质：" + assigned[i].name);
+            var item = slot.Value;
             var material = new Material(shader);
             material.SetVector("_Ink", new Vector4(item.color[0], item.color[1], item.color[2], 1));
             if (item.distances != null && item.distances.Length == 3)
@@ -303,11 +369,8 @@ public static class BPAvatarBuilder
                     item.normalScale, item.depthShift));
             }
             AssetDatabase.CreateAsset(material, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + item.slot + ".mat"));
-            assigned[i] = material;
-            triangles += shell.sharedMesh.GetIndexCount(i) / 3;
+            assigned[slot.Key] = material;
         }
-        if (triangles != source.faceCount || shell.sharedMesh.uv.Length != shell.sharedMesh.vertexCount)
-            throw new InvalidOperationException("Unity 描边的面数或顶点权重与 Blender 不一致。");
         shell.sharedMaterials = assigned;
         if (source.onCharacter) return shell;
         shell.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -315,7 +378,7 @@ public static class BPAvatarBuilder
         return skins.Single(r => r != shell);
     }
 
-    static void ConfigureGaze(VRCAvatarDescriptor descriptor, SkinnedMeshRenderer skin, Transform head)
+    static void ConfigureGaze(VRCAvatarDescriptor descriptor, SkinnedMeshRenderer skin, Transform head, bool fixedGaze)
     {
         var bones = skin.bones;
         var weighted = new System.Collections.Generic.HashSet<Transform>();
@@ -348,22 +411,13 @@ public static class BPAvatarBuilder
         avatar.FindProperty("enableEyeLook").boolValue = true;
         settings.FindPropertyRelative("leftEye").objectReferenceValue = left;
         settings.FindPropertyRelative("rightEye").objectReferenceValue = right;
-        var root = descriptor.transform;
-        void SetRotation(string field, Vector3 axis, float degrees)
-        {
-            var pose = settings.FindPropertyRelative(field);
-            pose.FindPropertyRelative("linked").boolValue = false;
-            Quaternion Local(Transform eye) =>
-                Quaternion.AngleAxis(degrees, eye.parent.InverseTransformDirection(axis)) * eye.localRotation;
-            pose.FindPropertyRelative("left").quaternionValue = Local(left);
-            pose.FindPropertyRelative("right").quaternionValue = Local(right);
-        }
-        SetRotation("eyesLookingStraight", root.up, 0);
-        SetRotation("eyesLookingLeft", root.up, -10);
-        SetRotation("eyesLookingRight", root.up, 10);
-        SetRotation("eyesLookingUp", root.right, -6);
-        SetRotation("eyesLookingDown", root.right, 6);
+        var straight = settings.FindPropertyRelative("eyesLookingStraight");
+        straight.FindPropertyRelative("linked").boolValue = false;
+        straight.FindPropertyRelative("left").quaternionValue = left.localRotation;
+        straight.FindPropertyRelative("right").quaternionValue = right.localRotation;
         avatar.ApplyModifiedPropertiesWithoutUndo();
+        if (!BPStableGaze.Apply(descriptor, fixedGaze, false))
+            Debug.LogWarning("双眼视线设置未生效，请检查角色眼骨。", descriptor);
     }
 
     // A renderer bind pose maps mesh-local coordinates to bone-local coordinates.
@@ -393,6 +447,35 @@ public static class BPAvatarBuilder
             (hips.HasValue && midpoint.y <= hips.Value.y))
             throw new InvalidDataException("双眼绑定坐标无效，无法设置第一人称视点");
         return midpoint;
+    }
+
+    static Dictionary<string, Quaternion> HandBindRotations(GameObject model)
+    {
+        // An animated FBX can open on the first applause frame. Recover hand
+        // pivots from the skin instead of treating that frame as a T-pose.
+        var rotations = new Dictionary<string, Quaternion>();
+        foreach (var skin in model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                     .Where(s => s.sharedMesh && !BPGarmentPhysics.IsGarment(s)))
+        {
+            var bones = skin.bones;
+            var poses = skin.sharedMesh.bindposes;
+            if (bones.Length != poses.Length) continue;
+            var binds = new Dictionary<Transform, Matrix4x4>();
+            for (int i = 0; i < bones.Length; ++i)
+                if (bones[i]) binds[bones[i]] = poses[i];
+            foreach (var hand in binds.Keys.Where(b => b.name == "LeftHand" || b.name == "RightHand"))
+            {
+                foreach (var bone in hand.GetComponentsInChildren<Transform>(true))
+                {
+                    if (rotations.ContainsKey(bone.name) || !binds.TryGetValue(bone, out var child) ||
+                        !binds.TryGetValue(bone.parent, out var parent)) continue;
+                    // Both matrices use the same mesh space, including palm helpers.
+                    var local = parent * child.inverse;
+                    if (local.determinant > 0f) rotations.Add(bone.name, local.rotation);
+                }
+            }
+        }
+        return rotations;
     }
 
     static bool RestoreStandingSkeleton(SkinnedMeshRenderer skin, Transform avatar, bool migrating)
@@ -578,13 +661,10 @@ public static class BPAvatarBuilder
         }
         if (importer.animationType != ModelImporterAnimationType.Human)
         {
-            var source = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<Transform>(true);
+            var sourceModel = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var source = sourceModel.GetComponentsInChildren<Transform>(true);
             var names = source.Select(t => t.name).ToHashSet();
-            // Snapshot the native local rotations before Unity constructs its automatic
-            // Humanoid reference pose. Intermediate palm bones affect several fingers.
-            var palms = source.Where(t => t.name == "LeftHand" || t.name == "RightHand");
-            var fingerRotations = palms.SelectMany(hand => hand.GetComponentsInChildren<Transform>(true))
-                .ToDictionary(t => t.name, t => t.localRotation);
+            var fingerRotations = HandBindRotations(sourceModel);
             importer.animationType = ModelImporterAnimationType.Human;
             importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             importer.importNormals = ModelImporterNormals.Import;
@@ -675,7 +755,9 @@ public static class BPAvatarBuilder
             var descriptor = obj.AddComponent<VRCAvatarDescriptor>();
             if (!obj.GetComponent<VRC.Core.PipelineManager>()) obj.AddComponent<VRC.Core.PipelineManager>();
             var head = animator.GetBoneTransform(HumanBodyBones.Head);
-            ConfigureGaze(descriptor, skin, head);
+            string manifest = dir + "/StudioExport.json";
+            var studio = File.Exists(manifest) ? JsonUtility.FromJson<StudioExport>(File.ReadAllText(manifest)) : null;
+            ConfigureGaze(descriptor, skin, head, studio != null && studio.fixedGaze);
             // Hand and action checks find the renderer on a fresh FBX instance by mesh identity.
             var importedMesh = skin.sharedMesh;
             BPHandPoseCheck.Run(model, skin, dir + "/HandPoseCheck.json");
@@ -687,10 +769,9 @@ public static class BPAvatarBuilder
             var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Character 1.prefab");
             if (!PrefabUtility.SaveAsPrefabAssetAndConnect(obj, prefabPath, InteractionMode.AutomatedAction))
                 throw new IOException("保存角色预制体失败。");
-            string manifest = dir + "/StudioExport.json";
-            if (File.Exists(manifest))
+            if (studio != null)
             {
-                obj.name = JsonUtility.FromJson<StudioExport>(File.ReadAllText(manifest)).name;
+                obj.name = studio.name;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(obj);
             }
             else NameTryOnAvatar(obj);

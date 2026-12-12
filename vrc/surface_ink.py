@@ -4,6 +4,38 @@ from collections import deque
 import numpy as np
 
 
+def atlas_opaque(tree, alpha, opacity):
+    """Only bypass atlas alpha for a known opaque surface, never a cutout."""
+    if alpha is not None or opacity != 1.0:
+        return False
+    principled = 0
+    for node in tree.nodes:
+        if node.type in {"BSDF_TRANSPARENT", "HOLDOUT"} or node.label == "Filtered eyelash coverage":
+            return False
+        if node.type == "BSDF_PRINCIPLED":
+            principled += 1
+            if node.inputs["Alpha"].is_linked or node.inputs["Alpha"].default_value != 1.0:
+                return False
+    return principled == 1
+
+
+def outline_topology(entries, positions, triangles, material_ids):
+    """Record triangles Unity may discard when two corners coincide at rest."""
+    if len(triangles) != len(material_ids) or np.any(material_ids < 0) or np.any(material_ids >= len(entries)):
+        raise ValueError("Invalid outline triangle material mapping")
+    corners = np.asarray(positions, dtype=np.float32)[triangles]
+    if not np.isfinite(corners).all():
+        raise ValueError("Non-finite outline vertex")
+    # Exact equality, including across a split seam. Never use an area threshold
+    # here: many real mouth and eyelid triangles are extremely small.
+    collapsed = (corners == np.roll(corners, 1, axis=1)).all(axis=2).any(axis=1)
+    counts = np.bincount(material_ids, minlength=len(entries))
+    duplicates = np.bincount(material_ids[collapsed], minlength=len(entries))
+    materials = [dict(item, triangleCount=int(counts[i]), collapsedCount=int(duplicates[i]))
+                 for i, item in enumerate(entries)]
+    return {"topologyVersion": 1, "materials": materials, "faceCount": len(triangles)}
+
+
 def upstream(socket):
     """Walk only the nodes feeding a particular output."""
     pending = deque(link.from_node for link in socket.links)

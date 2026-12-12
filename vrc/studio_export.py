@@ -1,6 +1,7 @@
 """Build a self-contained PC avatar package from the Studio scene just saved."""
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -286,7 +287,11 @@ def prepare_mouth(stage, appearance, parts, catalog, digest):
     return notes
 
 
-def pack_scene(stage, target, model_name, digest):
+def is_capsule(hull):
+    return not hull.get("plane") and hull.get("radius", 0) > 0 and hull.get("a") != hull.get("b")
+
+
+def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_gaze=False):
     from vrc.package_tryon import ROOT, write_assets
     # Use the same script GUIDs as the earlier trial, with independent model data.
     assets = {ROOT + "/Editor/" + p.name: p for p in (HERE / "Editor").glob("*.cs")
@@ -296,18 +301,41 @@ def pack_scene(stage, target, model_name, digest):
     mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
     # Unity reopens an existing TryOn scene without rebuilding its mesh or Cloth.
     surface = "surface3"
-    if mode == "actions":
-        surface = "surface9"
+    garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
+    chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
+    if any(g.get("anchoredPanels", 0) > 0 for g in garments):
+        # Previously built scenes retain their original Cloth coefficients.
+        surface = "surface14"
+    elif any(c["slot"].startswith("accessory") and is_capsule(h)
+           for c in chains for h in c.get("colliders", [])):
+        # Existing TryOn scenes retain the SDK's old segment collisions.
+        surface = "surface13"
+    elif any(row.get("atlasOpaque") for name in ("Hair.json", "SurfaceInk.json")
+           if (stage / name).is_file() for row in read(stage / name)["materials"]):
+        # Existing scenes have no per-material atlas coverage setting.
+        surface = "surface12"
+    elif any(g.get("asset") == "SK_CH_F000_bdu_wnt_001_02_Clothing_0" for g in garments):
+        # R3 replaces the generated skinned mesh, including in model-only scenes.
+        surface = "surface11"
+    elif mode == "actions":
+        # Old action scenes used the first animated frame as the Humanoid hand pose.
+        surface = "surface10"
     elif (stage / "BrowInk.json").is_file():
         surface = "surface7"
     elif (stage / "FaceNormals.json").is_file():
         surface = "surface6"
     elif (stage / "Garments.json").is_file():
-        garments = read(stage / "Garments.json")["garments"]
-        winter = any(g.get("asset") == "SK_CH_F000_bdu_wnt_001_02_Clothing_0" for g in garments)
-        surface = "surface5" if winter else "surface4"
+        surface = "surface4"
+    # A previously saved TryOn scene would keep its original eye rotations.
+    if fixed_gaze:
+        surface = "fixed-" + surface
     folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-{mode}-{surface}"
-    write(stage / "StudioExport.json", {"name": model_name})
+    manifest = {"name": model_name}
+    if fixed_gaze:
+        manifest["fixedGaze"] = True
+    if limb_coverage:
+        manifest["limbCoverage"] = limb_coverage
+    write(stage / "StudioExport.json", manifest)
     assets.update({folder + "/" + p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()})
     write_assets(assets, target)
 
@@ -325,6 +353,9 @@ def package_accessories(stage, mounts):
         planes = sum(1 for row in chains for hull in row["colliders"] if hull.get("plane"))
         if planes != mount.get("planes", 0):
             notes.append(f"{slot} 配饰碰撞平面数量不符，请检查 GarmentChains.json")
+        capsules = sum(is_capsule(h) for row in chains for h in row["colliders"])
+        if capsules != mount.get("capsules", capsules):
+            notes.append(f"{slot} 配饰碰撞胶囊数量不符，请检查 GarmentChains.json")
     write(stage / "Accessories.json", mounts)
     return notes
 
@@ -362,6 +393,8 @@ def export_package(model, actions):
         if (stage / "SkippedCommands.json").exists():
             notes.append("当前骨架未导出的动作指令：" + "、".join(read(stage / "SkippedCommands.json")))
         progress("封装 Unity 试穿包")
-        pack_scene(stage, target, model.stem, digest)
+        report = json.loads(scene.get("bp_export_report", "{}"))
+        pack_scene(stage, target, model.stem, digest, limb_coverage=report.get("limb_coverage"),
+                   fixed_gaze=os.environ.get("BP_FIXED_GAZE") == "1")
     print("已保存 VRChat PC 试穿包：" + str(target), flush=True)
     return target, notes

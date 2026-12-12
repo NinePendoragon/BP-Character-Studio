@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -11,6 +12,7 @@ import numpy as np
 
 from accessory_fit import read_offset
 from garment_bones import plane_limits
+from kimono_sleeves import accessory_capsule_fit, constrained_direction, fit_accessory_limits
 from part_presets import fname
 from player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
                           body_variant, mesh_list, resolve_parts)
@@ -19,13 +21,94 @@ from vrc.garment_chains import prepare
 
 
 class AccessoryTests(unittest.TestCase):
+    def test_contact_preserves_length_and_bend_at_the_cone_rim(self):
+        # Free projection onto the contact plane would exceed the 40 degree limit.
+        angle = np.deg2rad(40.)
+        for sign in (-1., 1.):
+            rest, normal = [1.,0.,0.], [0.,sign,0.]
+            point = constrained_direction(rest, [np.cos(angle),0.,np.sin(angle)], normal, .5, angle)
+            self.assertAlmostEqual(np.linalg.norm(point), 1.)
+            self.assertAlmostEqual(point @ normal, .5)
+            self.assertAlmostEqual(point @ rest, np.cos(angle))
+            self.assertGreater(point[2], 0.)
+            # When no contact-free direction is reachable, stop at the bend limit.
+            point = constrained_direction(rest, rest, normal, 1.2, angle)
+            self.assertAlmostEqual(point @ normal, np.sin(angle))
+            self.assertAlmostEqual(point @ rest, np.cos(angle))
+
+    def test_contact_for_rotated_and_rapidly_moving_capsules(self):
+        rng = np.random.default_rng(429)
+        for _ in range(200):
+            rest, tangent, _ = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+            normal = rng.normal(size=3)
+            normal /= np.linalg.norm(normal)
+            limit = rng.uniform(.05, np.pi)
+            tilt = rng.uniform(0., limit)
+            candidate = rest*np.cos(tilt) + tangent*np.sin(tilt)
+            # A known point inside the bend cone guarantees the plane is reachable.
+            height = normal @ (rest*np.cos(tilt)-tangent*np.sin(tilt))
+            point = constrained_direction(rest, candidate, normal, height, limit)
+            self.assertAlmostEqual(np.linalg.norm(point), 1.)
+            self.assertGreaterEqual(point @ rest, np.cos(limit)-1e-8)
+            self.assertGreaterEqual(point @ normal, height-1e-8)
+
+    def test_capsule_clearance_uses_both_branches_and_is_idempotent(self):
+        a, b = [0,0,0], [0,.32235,0]
+        left = [([.22054,.1,0],.04)]
+        right = [([-.230,.1,0],.04), ([-.21573,.2,0],.04)]
+        for branches in ((left, right), (right, left)):
+            def fit(r):
+                samples = [("shared",a,b,r,points) for points in branches]
+                samples += [("clear",a,b,.15,right), ("sphere",a,a,.2,left),
+                            ("beyond_cap",a,b,.2,[([0,.65,0],.04)])]
+                return accessory_capsule_fit(samples)
+            result = fit(.196932)
+            self.assertEqual(list(result), ["shared"])
+            self.assertAlmostEqual(result["shared"], .17523)
+            self.assertFalse(fit(result["shared"]))
+
+    def test_unsupported_variant_does_not_abort_other_slots(self):
+        rows = {"glasses": ("AccessoryHeadMid", {"F000":"CP_glasses"}),
+                "tail": ("AccessoryHipBack", {"M000":"CP_tail", "F000":"CP_tail"})}
+        slots = {"accessory1":{"parts_name":"glasses"}, "accessory8":{"parts_name":"tail"}}
+        with patch("player_parts.warn") as warn:
+            packages, sockets = accessory_packages(rows, dict(slots, gender=0, body_type=3), slots)
+            self.assertEqual(packages, {"accessory8":"CP_tail"})
+            self.assertEqual(sockets, {"accessory8":"AccessoryHipBack"})
+            self.assertIn("M200", warn.call_args.args[0])
+            packages, _ = accessory_packages(rows, dict(slots, gender=1, body_type=3), slots)
+            self.assertEqual(packages["accessory1"], "CP_glasses")
+            warn.assert_called_once()
+
+    def test_blender_mount_rotation_tip_and_shared_limit(self):
+        # A local Y capsule along rig -X. Only the second branch's virtual tip overlaps.
+        class Translation:
+            def __init__(self, offset):
+                self.offset = offset
+
+            def __matmul__(self, point):
+                return self.offset + point
+
+        driver = SimpleNamespace(matrix_local=np.array([[0,-1,0],[1,0,0],[0,0,1]]))
+        rig = SimpleNamespace(data=SimpleNamespace(bones={"Root_J":driver}))
+        branches = {}
+        for name, side, width in (("left", 1, 1.), ("right", -1, 3.)):
+            head = np.array([-.1,.32*side,0])
+            leaf = SimpleNamespace(head_local=head, matrix_local=Translation(head))
+            limit = ("Root_J",np.zeros(3),np.array([0,.2,0]),.20)
+            branches[name] = ([SimpleNamespace(bone=leaf)], dict(dummy=.05, Radius=2.),
+                              2., [limit], np.array([0,-side,0]), [dict(Radius=width)], [])
+        fit_accessory_limits(branches, rig)
+        for branch in branches.values():
+            self.assertAlmostEqual(branch[3][0][3], .22 - .06 - .0005)
+
     def test_gui_option_is_independent(self):
         root = Path(__file__).resolve().parents[1]
         view = ElementTree.parse(root / "studio.xaml")
         key = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
         check = [node for node in view.iter() if node.get(key) == "Accessories"]
         self.assertEqual(len(check), 1)
-        self.assertEqual(check[0].get("Content"), "导出配饰")
+        self.assertEqual(check[0].get("Content"), "{DynamicResource T.Accessories}")
         ui = (root / "studio-ui.ps1").read_text(encoding="utf-8-sig")
         self.assertIn("EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked)", ui)
 

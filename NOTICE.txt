@@ -1,0 +1,8 @@
+BP Character Studio
+SPDX-License-Identifier: GPL-3.0-only
+
+本工具由 Codex 在项目维护者监督下完成。本项目的原创代码按 GNU 通用公共许可证第 3 版（仅此版本）发布，不提供担保。许可全文见 LICENSE（Unity 试穿包内为 LICENSE.txt）。此声明涵盖本项目的原创脚本和着色器，不授予任何游戏素材、玩家存档或第三方软件的使用或分发权。
+
+本ツールはプロジェクト管理者の監督下で Codex が開発しました。独自のスクリプトとシェーダーを含む本プロジェクトの独自コードは GNU GPL 第 3 版のみで提供され、無保証です。全文は LICENSE（Unity パッケージでは LICENSE.txt）をご覧ください。ゲーム素材、セーブデータ、第三者のソフトウェアの利用・配布に関する権利は含まれません。
+
+Built by Codex under the project maintainer's supervision. The original code of BP Character Studio, including its original scripts and shaders, is distributed under the GNU General Public License, version 3 only, without warranty. See LICENSE (LICENSE.txt in the Unity package) for the full terms. This notice grants no rights to use or redistribute game assets, player saves or third-party software.

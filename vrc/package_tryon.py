@@ -39,6 +39,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPCharacterOneTryOn.cs": HERE / "Editor/BPCharacterOneTryOn.cs",
         "Editor/BPHandPoseCheck.cs": HERE / "Editor/BPHandPoseCheck.cs",
         "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
+        "Editor/BPStableGaze.cs": HERE / "Editor/BPStableGaze.cs",
         "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
         "BPToon.shader": HERE / "BPToon.shader",
     }
@@ -89,6 +90,9 @@ def write_package(files, target):
 
 
 def write_assets(files, target):
+    if any(name.endswith((".cs", ".shader")) for name in files):
+        files = {**files, ROOT + "/Editor/LICENSE.txt": HERE.parent / "LICENSE",
+                 ROOT + "/Editor/NOTICE.txt": HERE.parent / "NOTICE.txt"}
     folders = sorted({parent.as_posix() for path in files for parent in Path(path).parents
                       if parent.as_posix() not in (".", "Assets")})
 

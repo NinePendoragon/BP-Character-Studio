@@ -3,8 +3,87 @@ import json
 import math
 
 
+def accessory_capsule_fit(samples):
+    """Return safe outer radii in rig space. Shared limits use the tightest branch."""
+    import numpy as np
+    gaps = {}
+    for key, start, end, radius, joints in samples:
+        a = np.asarray(start, dtype=float)
+        axis = np.asarray(end, dtype=float) - a
+        length2 = axis @ axis
+        if length2 <= 1e-10 or radius <= 0:
+            continue
+        for point, width in joints:
+            offset = np.asarray(point, dtype=float) - a
+            distance = np.linalg.norm(offset - axis * np.clip(offset @ axis / length2, 0., 1.))
+            gap = float(distance - width - radius)
+            if key not in gaps or gap < gaps[key][1]:
+                gaps[key] = (radius, gap)
+    fitted = {}
+    for key, (radius, gap) in gaps.items():
+        safe = radius + gap - .0005
+        if gap < 0 and safe > 0:
+            fitted[key] = safe
+    return fitted
 
-def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=()):
+
+def fit_accessory_limits(branches, rig):
+    samples, limits = [], []
+    for bones, settings, scale, colliders, direction, overrides, _ in branches.values():
+        widths = [(settings | values)["Radius"] * .01 * scale for values in overrides]
+        # chain_settings samples the end of each segment, including a virtual tip.
+        joints = [(p.bone.head_local, widths[max(0, i-1)]) for i, p in enumerate(bones)]
+        if settings["dummy"] > 0:
+            tip = bones[-1].bone.matrix_local @ (direction * (settings["dummy"] * scale))
+            joints.append((tip, widths[-1]))
+        for i, (driver, a, b, r) in enumerate(colliders):
+            matrix = rig.data.bones[driver].matrix_local
+            key = driver, tuple(round(v, 5) for v in (*a, *b, r))
+            samples.append((key, matrix @ a, matrix @ b, r, joints))
+            limits.append((colliders, i, key))
+    fitted = accessory_capsule_fit(samples)
+    for colliders, i, key in limits:
+        if key in fitted:
+            colliders[i] = (*colliders[i][:3], fitted[key])
+
+
+def constrained_direction(rest, candidate, normal, height, angle):
+    """Closest direction on the sphere satisfying a tangent plane and the bending cone.
+
+    All three inputs are unit vectors. Height is the plane offset divided by bone length.
+    If the constraints conflict, keep the cone and maximize clearance.
+    """
+    import numpy as np
+    vectors = np.asarray([tuple(v) for v in (rest, candidate, normal)], dtype=float)
+    axis, direction, n = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    if direction @ n >= height:
+        return direction
+    h = min(1., max(-1., height))
+    angle = min(math.pi, angle)
+    cosine = math.cos(angle)
+    dot = float(np.clip(axis @ n, -1., 1.))
+    tangent = direction - n * (direction @ n)
+    if np.linalg.norm(tangent) < 1e-8:
+        tangent = axis - n * dot
+        if np.linalg.norm(tangent) < 1e-8:
+            tangent = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+    on_plane = h*n + math.sqrt(max(0., 1.-h*h))*tangent/np.linalg.norm(tangent)
+    if on_plane @ axis >= cosine:
+        return on_plane
+    # In the cone's rim plane, choose the nearer of the two circle intersections.
+    side = n - dot * axis
+    width = np.linalg.norm(side)
+    if width < 1e-8:
+        return direction
+    side /= width
+    sine = math.sin(angle)
+    x = min(sine, max(-sine, (h - dot*cosine)/width))
+    across = np.cross(axis, side)
+    y = math.copysign(math.sqrt(max(0., 1.-cosine*cosine-x*x)), direction @ across)
+    return cosine * axis + x * side + y * across
+
+
+def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=(), *, accessory=False):
     """Project onto the outer collision limits, the bending cone and the bone length."""
     from mathutils import Quaternion
     for a, b, r in colliders:
@@ -18,11 +97,36 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=()):
         predicted += normal*max(0., radius-(predicted-point).dot(normal))
     direction = predicted-parent
     if direction.length < 1e-8:
-        return parent+rest
+        if not accessory:
+            return parent+rest
+        direction = rest
     turn = rest.rotation_difference(direction)
     if turn.angle > angle:
         direction = Quaternion(turn.axis, angle) @ rest
     result = parent+direction.normalized()*rest.length
+    if accessory:
+        # Normalizing the length or limiting the bend can undo the first projection.
+        # A capsule's supporting plane also protects both rounded ends.
+        from mathutils import Vector
+        for a, b, r in colliders:
+            axis = b-a
+            if axis.length_squared <= 1e-10:
+                continue
+            t = min(1., max(0., (result-a).dot(axis)/axis.length_squared))
+            center = a + axis*t
+            offset = result-center
+            if offset.length >= r+radius:
+                continue
+            if offset.length < 1e-9:
+                # Keep the parent's side on an exact axial hit.
+                delta = parent-a
+                offset = delta-axis*(delta.dot(axis)/axis.length_squared)
+                if offset.length < 1e-9:
+                    continue
+            normal = offset.normalized()
+            height = (r+radius-(parent-center).dot(normal))/rest.length
+            projected = constrained_direction(rest.normalized(), direction.normalized(), normal, height, angle)
+            result = parent + Vector(projected.tolist()).normalized()*rest.length
     # Shortening an overextended segment after contact can put it back across the plane.
     for point, normal in planes:
         if (result-point).dot(normal) < radius:
@@ -120,6 +224,8 @@ def bake(action, rig, source, fps):
         branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized(), per_joint, planes)
     if not branches:
         return False
+    if slot.startswith("accessory"):
+        fit_accessory_limits(branches, rig)
     for name in list(needed):
         needed.update(p.name for p in rig.pose.bones[name].parent_recursive)
     order = sorted((rig.pose.bones[n] for n in needed), key=lambda p: len(p.parent_recursive))
@@ -179,7 +285,8 @@ def bake(action, rig, source, fps):
                 predicted += Vector(params["gravity"])*dt**2
                 predicted = predicted.lerp(target,1-(1-params["Stiffness"])**(dt*rate))
                 pos = solve_tip(origin, span, predicted, spheres, params["Radius"]*.01*scale,
-                                math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi, contacts)
+                                math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi, contacts,
+                                accessory=slot.startswith("accessory"))
                 state[p.name] = pos, old
                 rotation = vector.rotation_difference(matrix.to_3x3().inverted() @ (pos-origin))
                 rows = keys.setdefault(p.name, [])

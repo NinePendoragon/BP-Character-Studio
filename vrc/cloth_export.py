@@ -26,8 +26,8 @@ def sphere_ends(points):
     return a, ra, b, rb
 
 
-def _islands(mesh):
-    parent = list(range(len(mesh.vertices)))
+def _components(count, edges):
+    parent = list(range(count))
 
     def root(i):
         while parent[i] != i:
@@ -35,13 +35,48 @@ def _islands(mesh):
             i = parent[i]
         return i
 
-    for edge in mesh.edges:
-        a, b = edge.vertices
+    for a, b in edges:
         parent[root(a)] = root(b)
     groups = {}
     for i in range(len(parent)):
         groups.setdefault(root(i), []).append(i)
     return groups.values()
+
+
+def _islands(mesh):
+    return _components(len(mesh.vertices), (edge.vertices for edge in mesh.edges))
+
+
+def anchor_detached_panels(xyz, edges, distances):
+    """Pin the top strip only on detached panels able to fall below the floor.
+
+    xyz is the standing export pose in world metres, Z up. Unity welds render
+    vertices split along UV seams. Test connectivity and existing pins after
+    that weld, then write each added pin to every copy of its vertex.
+    """
+    points, inverse = np.unique(xyz, axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    limits = np.full(len(points), np.inf)
+    np.minimum.at(limits, inverse, distances)
+    if not np.any(limits <= 1e-7) or not np.any(limits > points[:, 2]):
+        return 0, 0
+    copies = np.bincount(inverse)
+    pinned = np.zeros(len(points), bool)
+    panels = 0
+    for group in _components(len(points), inverse[edges]):
+        if len(group) < 3 or np.any(limits[group] <= 1e-7):
+            continue
+        height = points[group, 2]
+        if not np.any(limits[group] > height):
+            continue
+        # Use the same render-vertex percentile as the Unity motion probe.
+        top = height >= np.percentile(np.repeat(height, copies[group]), 90)
+        if top.all():
+            continue  # No distinct upper edge. Never freeze a whole panel.
+        pinned[np.asarray(group)[top]] = True
+        panels += 1
+    distances[pinned[inverse]] = 0
+    return panels, int(pinned.sum())
 
 
 def _colliders(sim, body, rig, rename):
@@ -127,22 +162,77 @@ def contact_samples(owner, support, visible, collidable):
     return order[np.r_[True, np.diff(owner[order]) != 0]] if len(order) else order
 
 
+def solver_object(tree):
+    """Version 6 files can lose modifier ID properties when Blender reloads them."""
+    if tree is None:
+        return None
+    for node in tree.nodes:
+        if node.bl_idname == "GeometryNodeObjectInfo":
+            obj = node.inputs["Object"].default_value
+            if obj and obj.get("bp_nvcloth_config") and obj.get("bp_clothing_asset"):
+                return obj
+    return None
+
+
 def active_cloth_modifiers(body):
     # Armature and other built-in modifiers can reject all ID-property reads.
     return [mod for mod in body.modifiers if mod.type == "NODES" and mod.show_viewport
-            and mod.get("bp_clothing_asset")]
+            and (mod.get("bp_clothing_asset") or solver_object(getattr(mod, "node_group", None)))]
 
 
-def move_cloth_sections(body, obj, rig, stage, select, rename):
+def footwear_points(obj):
+    """Sample the visible shoe before baking replaces material slot names."""
+    mesh = obj.data
+    slots = {i for i, mat in enumerate(mesh.materials) if mat and "_sho_" in mat.name
+             and not any(skip in mat.name for skip in ("_sho_socks", "_naked", "_outline"))}
+    if not slots:
+        return None
+    indices = sorted({i for face in mesh.polygons if face.material_index in slots for i in face.vertices})
+    if not indices:
+        return None
+    points = np.empty((len(mesh.vertices), 3), np.float32)
+    mesh.vertices.foreach_get("co", points.ravel())
+    world = np.asarray(obj.matrix_world)
+    xyz = points[indices] @ world[:3, :3].T + world[:3, 3]
+    return xyz[:, [0, 2, 1]] * (-1, 1, -1)
+
+
+def fit_boot_colliders(asset, colliders, shoes):
+    """Fit only the ankle of the long skirt tested with the Unity cloth solver."""
+    if asset != "SK_CH_F000_bdu_drs_001_03_Clothing_0" or shoes is None:
+        return
+    for hull in colliders:
+        if hull["bone"] not in ("LeftLowerLeg", "RightLowerLeg") and not hull["bone"].startswith(
+                ("L_Leg_J", "R_Leg_J")):
+            continue
+        low, high = ("a", "b") if hull["a"][1] < hull["b"][1] else ("b", "a")
+        a = np.asarray(hull[low])
+        axis = np.asarray(hull[high]) - a
+        ra, rb = hull["r" + low], hull["r" + high]
+        if axis[1] <= 1e-6 or min(ra, rb) <= 0:
+            continue
+        # Exclude the opposite boot, foot, knee and projecting accessories.
+        delta = shoes[shoes[:, 0] * a[0] > 0] - a
+        t = delta @ axis / (axis @ axis)
+        radius = np.linalg.norm(delta - t[:, None] * axis, axis=1)
+        shaft = (t >= 0) & (t <= 1/3) & (radius <= 1.55 * ra)
+        if shaft.sum() < 16 or np.quantile(radius[shaft], .99) <= ra * 1.02:
+            continue
+        # Interpolate back from each point on the taper. The margin covers the
+        # solver particle spacing at deep flexion, with the knee end left fixed.
+        needed = (radius[shaft] + .17 * ra - t[shaft] * rb) / (1 - t[shaft])
+        hull["r" + low] = float(np.clip(np.quantile(needed, .99), ra, 1.30 * ra))
+
+
+def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None):
     import bmesh
     import bpy
     records, objects = [], []
     for mod in active_cloth_modifiers(body):
         nodes = list(mod.node_group.nodes)
-        sim = next((n.inputs["Object"].default_value for n in nodes if n.bl_idname == "GeometryNodeObjectInfo" and
-                    n.inputs["Object"].default_value and n.inputs["Object"].default_value.get("bp_nvcloth_config")), None)
+        sim = solver_object(mod.node_group)
         if not sim:
-            continue
+            raise ValueError(f"Missing garment solver for {mod.name}")
         prefixes = sorted({n.inputs["Name"].default_value[:-6] for n in nodes if n.bl_idname == "GeometryNodeInputNamedAttribute"
                            and n.inputs["Name"].default_value.endswith("_weight")})
         if not prefixes:
@@ -211,6 +301,18 @@ def move_cloth_sections(body, obj, rig, stage, select, rename):
         vertices = np.empty(len(clothing.loops), dtype=np.int32)
         clothing.loops.foreach_get("vertex_index", vertices)
         distances = _data(clothing, "bp_vrc_cloth_limit")
+        panels = pins = 0
+        if np.any(limits == 0):
+            xyz = np.empty((len(clothing.vertices), 3), np.float32)
+            clothing.vertices.foreach_get("co", xyz.ravel())
+            world = np.asarray(cloth.matrix_world)
+            xyz = xyz @ world[:3, :3].T + world[:3, 3]
+            edges = np.empty((len(clothing.edges), 2), np.int32)
+            clothing.edges.foreach_get("vertices", edges.ravel())
+            panels, pins = anchor_detached_panels(xyz, edges, distances)
+            if panels:
+                print(f"VRC 布料 {sim['bp_clothing_asset']} 修复悬空布片 {panels} 块，新增固定点 {pins} 个")
+                clothing.attributes["bp_vrc_cloth_limit"].data.foreach_set("value", distances)
         uv = np.zeros((len(vertices), 2), dtype=np.float32)
         uv[:, 0] = distances[vertices]
         uv[:, 1] = _data(clothing, "bp_vrc_cloth_contact")[vertices]
@@ -223,8 +325,10 @@ def move_cloth_sections(body, obj, rig, stage, select, rename):
             if index not in used:
                 clothing.materials.pop(index=index)
         colliders, skipped = _colliders(sim, body, rig, rename)
+        fit_boot_colliders(sim["bp_clothing_asset"], colliders, shoe_points)
         records.append(dict(renderer=cloth.name, asset=sim["bp_clothing_asset"], nativeParticles=len(limits),
                             nativePinned=int(sum(limits==0)), faces=len(selected), maxDistance=float(max(distances)),
+                            anchoredPanels=panels, addedPins=pins,
                             coefficientVersion=3, useBackstop=backstop is not None,
                             linearDrag=float(np.mean(config.get("LinearDrag",(0.,0.,0.)))),
                             selfDistance=config.get("SelfCollisionRadius", 0.) * .01 * scale,

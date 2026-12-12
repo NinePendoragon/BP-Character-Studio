@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
 from studio_progress import progress
-from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, unique_asset, umodel, warn
+from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn
 
 
 def resolve(a):
@@ -48,16 +48,17 @@ def static_accessory(cache, name, export):
     return asset
 
 
-def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0.):
+def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0., shoe_mask=0., cuts=None, outer_parts=None):
+    """Return False only when equipment coverage removes the entire part."""
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
     if slot.startswith("accessory") and asset.name.endswith("-sections.glb"):
         from static_mesh import import_static
         import_static(asset)
-        return
+        return True
     if asset.suffix.lower() != ".gltf" or replaced:
         bpy.ops.import_scene.gltf(filepath=str(asset))
-        return
+        return True
     import tempfile
     model = json.loads(asset.read_text(encoding="utf-8"))
     from ear_outline import prepare
@@ -82,15 +83,25 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
             except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
                 warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
-    upper_source = (asset.parent / model["buffers"][0]["uri"]).read_bytes() if slot == "upper" and glove_mask else None
+    if slot != "upper":
+        glove_mask = 0.
+    if slot not in ("upper", "lower"):
+        shoe_mask = 0.
+    source = (asset.parent / model["buffers"][0]["uri"]).read_bytes() if glove_mask or shoe_mask else None
     prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper, head_back=slot == "head_back")
-    if upper_source is not None:
-        from clothing_fit import filter_gloved_arms
-        removed_faces, empty_sections = filter_gloved_arms(model, upper_source, glove_mask)
+    if slot == "shoes" and outer_parts and asset.stem == "SK_CH_F000_sho_cmn_002":
+        from clothing_fit import fit_boot_buckle
+        raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
+        prepared = fit_boot_buckle(model, raw, outer_parts.get("lower")) or prepared
+    empty_sections = set()
+    if source is not None:
+        from clothing_fit import filter_limb_faces
+        removed_faces, empty_sections = filter_limb_faces(
+            model, source, glove_mask=glove_mask, shoe_mask=shoe_mask, cuts=cuts, outer_parts=outer_parts)
         hidden_helpers.update(empty_sections)
         if removed_faces:
             prepared = True
-            print(f"手套 OpacityMask={glove_mask:g}，已移除上衣附带的 {removed_faces} 个手臂皮肤面", flush=True)
+            print(f"{slot} 遮挡分区（手套 {glove_mask:g}，鞋靴 {shoe_mask:g}），移除 {removed_faces} 个内层面", flush=True)
     if slot in COSTUME:
         from garment_binding import tag_render_vertices
         prepared = tag_render_vertices(model,slot) or prepared
@@ -103,12 +114,15 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
     for mesh in model["meshes"]:
         primitives = mesh["primitives"]
         surface = [p for j,p in enumerate(primitives) if p.get("material") not in excluded and j not in hidden_helpers]
+        if not surface and empty_sections:
+            print(f"{slot} 已完全被装备覆盖，跳过 {asset.stem}", flush=True)
+            return False
         if surface:
             removed += len(primitives) - len(surface)
             mesh["primitives"] = surface
     if not removed and not prepared:
         bpy.ops.import_scene.gltf(filepath=str(asset))
-        return
+        return True
     # The glTF's relative buffer URIs must resolve next to the original.
     with tempfile.NamedTemporaryFile(dir=asset.parent, suffix=".gltf", delete=False) as file:
         temporary = Path(file.name)
@@ -121,6 +135,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         print(f"Restored game outline from {asset.stem}", flush=True)
     if removed:
         print(f"Excluded {removed} mesh section(s) from {slot} ({asset.stem})", flush=True)
+    return True
 
 
 def prepare_textures(appearance, parts, cache, export):
@@ -159,7 +174,7 @@ class CharacterResourceError(ValueError):
     pass
 
 
-def run(save, character=None, save_digest=None):
+def run(save, character=None, save_digest=None, *, portraits_only=False):
     rows = appearances(save, save_digest)
     if not rows:
         raise ValueError("存档中没有可导出的角色外观")
@@ -172,7 +187,13 @@ def run(save, character=None, save_digest=None):
         progress("匹配角色资源", character=index)
         stem = f"{save.stem}-{index}" if len(rows) > 1 else save.stem
         try:
-            export_character(appearance, stem)
+            if portraits_only:
+                from studio_portrait import portrait_path
+                target = portrait_path(STUDIO_HOME, save_digest, index)
+                export_character(appearance, stem, portrait=target)
+                print(f"BP_STUDIO_PORTRAIT {index}", flush=True)
+            else:
+                export_character(appearance, stem)
         except CharacterResourceError as exc:
             failures.append(str(exc))
             print(exc, flush=True)
@@ -180,15 +201,8 @@ def run(save, character=None, save_digest=None):
         raise CharacterResourceError("\n".join(failures))
 
 
-def export_character(appearance, stem):
-    import bpy
-    from ear_outline import style
-    style.cache_clear()
-    asset_index.cache_clear()
-    mesh_refs.clear()
-    quality_notes.clear()
-    mesh_paths = {}
-    missing = []
+def resource_tools():
+    """Shared Studio resource setup for normal export and local cache checks."""
     exe = umodel()
     cache = CACHE
     cache.mkdir(parents=True, exist_ok=True)
@@ -197,6 +211,27 @@ def export_character(appearance, stem):
     key = pak_key(pak.resolve())
     if key:
         os.environ["BP_CHARACTER_KEY"] = key
+    return exe, cache, pak, key
+
+
+def export_mesh_package(exe, cache, pak, package):
+    args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
+            "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
+    code = subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
+    asset_index.cache_clear()
+    return code
+
+
+def export_character(appearance, stem, *, portrait=None):
+    import bpy
+    from ear_outline import style
+    style.cache_clear()
+    asset_index.cache_clear()
+    mesh_refs.clear()
+    quality_notes.clear()
+    mesh_paths = {}
+    missing = []
+    exe, cache, pak, key = resource_tools()
     from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
@@ -209,16 +244,10 @@ def export_character(appearance, stem):
         missing = [s for s in ACCESSORY_SLOTS if s not in parts and
                    (appearance.get(s) or {}).get("parts_name") not in (None, "", "None")]
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
-    from clothing_fit import underwear_coverage
-    from clothing_fit import claims_underwear
-    from clothing_fit import glove_opacity_mask
-    glove_mask = glove_opacity_mask(costume_packages["gloves"], cache) if "gloves" in parts else 0.
-    upper_package = costume_packages.get("upper")
-    if upper_package and "lower" in parts:
-        upper_asset = unique_asset(cache / "part-presets", upper_package + ".uasset", companion=".uexp")
-        if upper_asset and claims_underwear(upper_asset, "Lower"):
-            print(f"{upper_package} occupies Lower: skipping {parts.pop('lower')}", flush=True)
-            costume_packages.pop("lower", None)
+    from clothing_fit import resolve_limb_coverage, underwear_coverage
+    limb_masks = resolve_limb_coverage(parts, costume_packages, cache)
+    limb_cuts = {}
+    occupied = sorted((COSTUME & packages.keys()) - costume_packages.keys())
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
     inner_mesh = None
     if omit_inner_mesh:
@@ -238,14 +267,11 @@ def export_character(appearance, stem):
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
-    for completed, (slot, name) in enumerate(parts.items()):
-        progress("装配模型部件", completed, len(parts))
+    selected_parts = list(parts.items())
+    for completed, (slot, name) in enumerate(selected_parts):
+        progress("装配模型部件", completed, len(selected_parts))
         def export_mesh(package=mesh_refs.get(name, name).split(".", 1)[0]):
-            args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
-                    "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
-            code = subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
-            asset_index.cache_clear()
-            return code
+            return export_mesh_package(exe, cache, pak, package)
 
         asset = None
         if slot in locations:
@@ -269,8 +295,15 @@ def export_character(appearance, stem):
                         f"{stem}：{slot} / {packages[slot]} 缺少游戏网格或 UModel 未能导出 {mesh_refs[name]}")
         mesh_paths[slot] = asset.relative_to(cache).as_posix()
         before = set(bpy.data.objects)
-        import_part(asset, slot, rebuilding_face=rebuilding_face, glove_mask=glove_mask,
-                    glove_upper=parts.get("upper") if slot == "gloves" else None)
+        imported = import_part(asset, slot, rebuilding_face=rebuilding_face,
+                               glove_mask=limb_masks["gloves"], shoe_mask=limb_masks["shoes"],
+                               outer_parts=parts,
+                               cuts=limb_cuts.setdefault(slot, {}) if slot in ("upper", "lower") else None,
+                               glove_upper=parts.get("upper") if slot == "gloves" else None)
+        if not imported:
+            parts.pop(slot)
+            mesh_paths.pop(slot)
+            continue
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
         if slot in locations:
@@ -327,7 +360,7 @@ def export_character(appearance, stem):
                     tex.image = bpy.data.images.load(str(paths[0]), check_existing=True)
                     tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
                     material["bp_diffuse"] = paths[0].stem
-    progress("装配模型部件", len(parts), len(parts))
+    progress("装配模型部件", len(selected_parts), len(selected_parts))
     progress("重建面部与骨骼")
     bpy.context.scene["bp_part_packages"] = json.dumps(packages)
     bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
@@ -338,7 +371,7 @@ def export_character(appearance, stem):
     if missing:
         print("Missing character slots: " + ", ".join(missing), flush=True)
     from repair_face import apply as rebuild_face
-    want_actions = os.environ.get("BP_GAME_ACTIONS") == "1"
+    want_actions = portrait is None and os.environ.get("BP_GAME_ACTIONS") == "1"
     expression_nodes = [] if want_actions else None
     adjustments, neutral = None, {}
     if rebuilding_face:
@@ -394,7 +427,7 @@ def export_character(appearance, stem):
     from makeup import apply as apply_makeup
     apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
-    covered_socks = covered_stockings(bpy.context.scene)
+    covered_socks = covered_stockings(bpy.context.scene, limb_cuts)
     bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
@@ -426,6 +459,12 @@ def export_character(appearance, stem):
         composite_body(bpy.context.scene, bpy.context.view_layer)
     from body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
+    if portrait is not None:
+        from studio_portrait import render_portrait
+        progress("生成角色头像")
+        bpy.context.scene.render.use_high_quality_normals = True
+        render_portrait(body, portrait)
+        return
     controls = add_pose_controls(body)
     if mounts:
         from garment_bones import linked_profile
@@ -436,6 +475,8 @@ def export_character(appearance, stem):
             info.update(blueprint=blueprint, chains=sorted(profiles))
             if profiles:
                 info["planes"] = sum(len(p.get("planes", [])) for p in profiles.values())
+                info["capsules"] = sum(1 for p in profiles.values() for _, a, b, r in p["colliders"]
+                                       if r > 0 and a != b)
                 print(f"{slot} {blueprint} 配饰物理骨链：{', '.join(profiles)}", flush=True)
             elif any("Acce" in b.name and "OPT" in b.name for r in rigs if r["bp_slot"] == slot
                      for b in r.data.bones):
@@ -517,6 +558,8 @@ def export_character(appearance, stem):
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
     report = {"pose_controls": controls.name, "pose_bones": len(controls.data.bones),
+              "limb_coverage": {"masks": limb_masks, "occupied_slots": occupied,
+                                "removed_faces": limb_cuts, "stocking_fallback_faces": covered_socks},
               "pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,
               "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
                            "evaluated_faces": visible_outlines, "body_post_enabled": body_post_enabled,
@@ -565,5 +608,8 @@ if __name__ == "__main__":
     parser.add_argument("save", type=Path)
     parser.add_argument("--character", type=int)
     parser.add_argument("--save-sha256")
+    parser.add_argument("--portraits-only", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
-    run(args.save, args.character, args.save_sha256)
+    if args.portraits_only and not args.save_sha256:
+        parser.error("--portraits-only requires --save-sha256")
+    run(args.save, args.character, args.save_sha256, portraits_only=args.portraits_only)

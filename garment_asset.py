@@ -206,6 +206,12 @@ def config_mapping(config, has_colliders):
     mapped = {}
     for key in config:
         target = {
+            "Damping":"按三轴平均值映射到拉伸、压缩、剪切与弯曲阻尼（近似）",
+            "LinearDrag":"映射到空气阻力（近似）",
+            "BendConstraint":"刚度映射到弯曲弹簧（近似）",
+            "ShearConstraint":"刚度映射到剪切弹簧（近似）",
+            "VerticalConstraint":"经纬向刚度取平均映射到拉伸与压缩弹簧（近似）",
+            "HorizontalConstraint":"经纬向刚度取平均映射到拉伸与压缩弹簧（近似）",
             "LinearInertiaScale":"用固定粒子的中心建立随动平移坐标系，按轴保留惯性（近似）",
             "TetherLimit":"从本衣物固定点重建的网格路径长度倍率（近似）",
             "TetherStiffness":"对超出固定点距离的位移施加回拉的比例（近似）",

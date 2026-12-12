@@ -1,22 +1,22 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BP Character Studio" Width="750" Height="750" MinWidth="510" MinHeight="440"
-        WindowStartupLocation="CenterScreen" Background="#F4F6F7" FontFamily="Segoe UI, Microsoft YaHei UI"
-        FontSize="14" Foreground="#233536" UseLayoutRounding="True">
+        Title="BP Character Studio" Width="860" Height="822" MinWidth="650" MinHeight="440"
+        WindowStartupLocation="CenterScreen" Background="#F3F6FB" FontFamily="Segoe UI, Microsoft YaHei UI, Yu Gothic UI"
+        FontSize="14" Foreground="#182840" UseLayoutRounding="True">
   <Window.Resources>
     <Style TargetType="TextBox">
       <Setter Property="Padding" Value="10,7"/>
-      <Setter Property="BorderBrush" Value="#ADBEBD"/>
+      <Setter Property="BorderBrush" Value="#C4CFE2"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style TargetType="Button">
       <Setter Property="Padding" Value="14,7"/>
       <Setter Property="Margin" Value="6,0,0,0"/>
       <Setter Property="MinHeight" Value="32"/>
-      <Setter Property="Background" Value="#EAF0EF"/>
-      <Setter Property="BorderBrush" Value="#CAD7D5"/>
+      <Setter Property="Background" Value="#EFF4FD"/>
+      <Setter Property="BorderBrush" Value="#D5DFF1"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Foreground" Value="#203E40"/>
+      <Setter Property="Foreground" Value="#284575"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -28,7 +28,7 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.85"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.7"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="#318E98"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="#305CDE"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -37,8 +37,8 @@
     </Style>
     <Style TargetType="Label"><Setter Property="Padding" Value="0,4,12,4"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
     <Style x:Key="Section" TargetType="Border">
-      <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="20,16"/>
-      <Setter Property="CornerRadius" Value="9"/><Setter Property="BorderBrush" Value="#D7E1E0"/>
+      <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="20,12"/>
+      <Setter Property="CornerRadius" Value="9"/><Setter Property="BorderBrush" Value="#DCE4F1"/>
       <Setter Property="BorderThickness" Value="1"/>
     </Style>
     <Style x:Key="Heading" TargetType="TextBlock">
@@ -49,92 +49,162 @@
       <Setter Property="Margin" Value="0,6"/><Setter Property="Padding" Value="5,0"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
-  </Window.Resources>
-  <DockPanel>
-    <Border DockPanel.Dock="Top" Background="#173638" Padding="24,15">
+    <Style x:Key="RosterItem" TargetType="ListBoxItem">
+      <Setter Property="Margin" Value="0,3,10,3"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Surface" Width="224" Height="94" CornerRadius="10" Background="#F8FAFE" BorderBrush="#DCE4F2" BorderThickness="1.5" Padding="7">
+              <Grid>
+                <ContentPresenter VerticalAlignment="Center"/>
+                <Border x:Name="Picked" Visibility="Hidden" Background="#2A5CDC" Width="17" Height="17" CornerRadius="9" HorizontalAlignment="Right" VerticalAlignment="Top">
+                  <Path Stroke="White" StrokeThickness="1.7" Data="M 4,8 L 7,11 13,5"/>
+                </Border>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#EEF3FF"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Surface" Property="BorderBrush" Value="#3467EC"/>
+                <Setter TargetName="Surface" Property="Background" Value="#EDF3FF"/>
+                <Setter TargetName="Picked" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#132F65"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <DataTemplate x:Key="Portrait">
       <DockPanel>
-        <Button x:Name="CheckUpdate" DockPanel.Dock="Right" Content="检查更新" VerticalAlignment="Center"
-                Foreground="#F2F7F6" Background="#29494B" BorderBrush="#567273"/>
-        <TextBlock Text="角色模型导出" Foreground="White" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Border Width="74" Height="74" CornerRadius="37" Margin="0,0,10,0" Background="#DCE7FE">
+          <Grid>
+            <Grid.Clip><EllipseGeometry Center="37,37" RadiusX="37" RadiusY="37"/></Grid.Clip>
+            <Image Source="{Binding Photo}" Stretch="UniformToFill"/>
+            <TextBlock Text="{Binding Symbol}" FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#3C61AF" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="{Binding Slot}" FontSize="11" Foreground="#45648F" Margin="0,0,14,1"/>
+          <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding Source}" FontSize="11" Foreground="#536885" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DockPanel>
+    </DataTemplate>
+  </Window.Resources>
+  <DockPanel Background="#F3F6FB">
+    <Border DockPanel.Dock="Top" Padding="24,13">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.5">
+          <GradientStop Color="#101C37" Offset="0"/><GradientStop Color="#203D73" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
+      <DockPanel>
+        <Button x:Name="CheckUpdate" DockPanel.Dock="Right" VerticalAlignment="Center"
+                Foreground="#FFFFFF" Background="#254479" BorderBrush="#6384BC" Content="{DynamicResource T.Update}"/>
+        <ComboBox x:Name="Language" DockPanel.Dock="Right" Width="114" Height="33" Margin="6,0" Padding="8,5"
+                  VerticalContentAlignment="Center" AutomationProperties.Name="{DynamicResource T.Language}">
+          <ComboBoxItem Content="简体中文"/><ComboBoxItem Content="日本語"/><ComboBoxItem Content="English"/>
+        </ComboBox>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="BP Character Studio" Foreground="White" FontSize="21" FontWeight="SemiBold"/>
+          <WrapPanel Margin="0,2,0,0">
+            <TextBlock x:Name="Byline" FontSize="12" Foreground="#C1D7FF" VerticalAlignment="Center"/>
+            <Button x:Name="License" Padding="0" Margin="8,0,0,0" MinHeight="18" Background="Transparent" BorderThickness="0"
+                    Foreground="#8BE2FF" FontSize="12" ToolTip="{DynamicResource T.LicenseHelp}" Content="{DynamicResource T.License}"/>
+          </WrapPanel>
+        </StackPanel>
       </DockPanel>
     </Border>
-    <Border DockPanel.Dock="Bottom" Background="#FFFFFF" Padding="24,14" BorderBrush="#CFDCD9" BorderThickness="0,1,0,0">
+    <Border DockPanel.Dock="Bottom" Background="#FFFFFF" Padding="24,12" BorderBrush="#CFDCD9" BorderThickness="0,1,0,0">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
           <DockPanel>
-            <TextBlock x:Name="ProgressCount" DockPanel.Dock="Right" Margin="8,0,0,0" Foreground="#386B67" VerticalAlignment="Center"/>
-            <TextBlock x:Name="Status" Text="等待导出" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ProgressCount" DockPanel.Dock="Right" Margin="8,0,0,0" Foreground="#2758C2" VerticalAlignment="Center"/>
+            <TextBlock x:Name="Status" Text="{DynamicResource T.Ready}" FontWeight="SemiBold" TextWrapping="Wrap"/>
           </DockPanel>
           <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Value="0" Height="6" Margin="0,8,0,0"
-                       Background="#DFE9E7" Foreground="#1B7770" BorderThickness="0" AutomationProperties.Name="当前导出阶段进度"/>
+                       Background="#E4EAF5" Foreground="#265ADC" BorderThickness="0" AutomationProperties.Name="{DynamicResource T.Progress}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button x:Name="Cancel" Visibility="Collapsed" Content="取消导出"/>
-          <Button x:Name="Start" Background="#19635E" BorderBrush="#19635E" Foreground="White" FontWeight="SemiBold" Padding="22,9" Content="开始导出"/>
+          <Button x:Name="Cancel" Visibility="Collapsed" Content="{DynamicResource T.Cancel}"/>
+          <Button x:Name="Start" Background="#265ADC" BorderBrush="#265ADC" Foreground="White" FontWeight="SemiBold" Padding="22,9" Content="{DynamicResource T.Start}"/>
         </StackPanel>
       </Grid>
     </Border>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="24,16">
+      <StackPanel Margin="24,12">
         <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,10"/>
         <StackPanel x:Name="Inputs">
           <Border Style="{StaticResource Section}">
             <StackPanel>
-              <TextBlock Style="{StaticResource Heading}" Text="角色存档" Margin="0,0,0,12"/>
+              <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Roster}" Margin="0,0,0,8"/>
               <DockPanel>
-                <Button x:Name="BrowseSave" DockPanel.Dock="Right" Content="选择 JSON…"/>
-                <TextBox x:Name="SavePath" AutomationProperties.Name="存档路径" ToolTip="选择或粘贴角色存档 JSON 的路径"/>
+                <Button x:Name="BrowseSave" DockPanel.Dock="Right" Content="{DynamicResource T.BrowseSave}"/>
+                <TextBox x:Name="SavePath" AutomationProperties.Name="{DynamicResource T.SavePath}" ToolTip="{DynamicResource T.SaveHelp}"/>
               </DockPanel>
-              <DockPanel Margin="0,10,0,0">
-                <Label Content="导出角色" Target="{Binding ElementName=CharacterChoice}"/>
-                <ComboBox x:Name="CharacterChoice" Padding="8,5" IsEnabled="False"/>
+              <TextBlock x:Name="RosterHint" TextWrapping="Wrap" Foreground="#617391" FontSize="13" Margin="0,8,0,0"/>
+              <ListBox x:Name="CharacterChoice" BorderThickness="0" Background="Transparent" Margin="0,5,0,0" MaxHeight="220"
+                       Visibility="Collapsed" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ItemContainerStyle="{StaticResource RosterItem}" ItemTemplate="{StaticResource Portrait}"
+                       AutomationProperties.Name="{DynamicResource T.Choose}">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+              </ListBox>
+              <DockPanel x:Name="PortraitBar" Margin="0,8,0,0" Visibility="Collapsed">
+                <Button x:Name="Preview" DockPanel.Dock="Right" Content="{DynamicResource T.Preview}" Padding="12,5"/>
+                <TextBlock Text="{DynamicResource T.PreviewHelp}" FontSize="12" Foreground="#536885" TextWrapping="Wrap" VerticalAlignment="Center"/>
               </DockPanel>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource Section}" Margin="0,10,0,0">
+          <Border Style="{StaticResource Section}" Margin="0,8,0,0">
             <StackPanel>
-              <TextBlock Style="{StaticResource Heading}" Text="导出选项" Margin="0,0,0,4"/>
-              <CheckBox x:Name="Outlines" Content="使用游戏原版描边"/>
-              <CheckBox x:Name="Accessories" Content="导出配饰" ToolTip="跟随存档穿戴。动态配饰在 Blender 动作中烘焙，VRChat 试穿包使用实时物理。"/>
-              <CheckBox x:Name="ExportVRC" Content="同时生成 VRChat PC 试穿包（.unitypackage）"/>
-              <CheckBox x:Name="GameActions" Content="包含游戏动作包"/>
-              <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#536763" TextWrapping="Wrap"
-                         Text="动作将写入 Blender 模型，同时导出试穿包时也会包含动作。"/>
-              <Border BorderBrush="#DCE5E3" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,10,0,0">
-                <Expander x:Name="Settings" Header="依赖与路径">
+              <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Options}" Margin="0,0,0,4"/>
+              <WrapPanel>
+              <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
+              <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
+              </WrapPanel>
+              <CheckBox x:Name="ExportVRC" Content="{DynamicResource T.VRC}" ToolTip="{DynamicResource T.VRCHelp}"/>
+              <CheckBox x:Name="FixedGaze" Margin="24,0,0,4" IsEnabled="{Binding IsChecked, ElementName=ExportVRC}"
+                        Content="{DynamicResource T.FixedGaze}" ToolTip="{DynamicResource T.GazeHelp}"/>
+              <CheckBox x:Name="GameActions" Content="{DynamicResource T.Actions}"/>
+              <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#596C88" TextWrapping="Wrap"
+                         Text="{DynamicResource T.ActionHelp}"/>
+              <Border BorderBrush="#DCE5E3" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
+                <Expander x:Name="Settings" Header="{DynamicResource T.Settings}">
                 <Grid Margin="2,8,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                  <Label Content="Blender"/><TextBox x:Name="BlenderPath" Grid.Column="1"/><Button x:Name="BrowseBlender" Grid.Column="2" Content="浏览…"/>
-                  <Label Grid.Row="1" Content="UModel"/><TextBox x:Name="UModelPath" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowseUModel" Grid.Row="1" Grid.Column="2" Margin="6,6,0,0" Content="浏览…"/>
-                  <Label Grid.Row="2" Content="游戏包目录"/><TextBox x:Name="PaksPath" Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowsePaks" Grid.Row="2" Grid.Column="2" Margin="6,6,0,0" Content="浏览…"/>
-                  <Label Grid.Row="3" Content="AES 密钥"/><PasswordBox x:Name="Key" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Padding="8,6" Margin="0,6,0,0"/>
-                  <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#456575" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Text="留空时使用本机环境变量或 FModel 配置。手动输入仅用于本次导出。"/>
+                  <Label Content="Blender"/><TextBox x:Name="BlenderPath" Grid.Column="1"/><Button x:Name="BrowseBlender" Grid.Column="2" Content="{DynamicResource T.Browse}"/>
+                  <Label Grid.Row="1" Content="UModel"/><TextBox x:Name="UModelPath" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowseUModel" Grid.Row="1" Grid.Column="2" Margin="6,6,0,0" Content="{DynamicResource T.Browse}"/>
+                  <Label Grid.Row="2" Content="{DynamicResource T.Paks}"/><TextBox x:Name="PaksPath" Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowsePaks" Grid.Row="2" Grid.Column="2" Margin="6,6,0,0" Content="{DynamicResource T.Browse}"/>
+                  <Label Grid.Row="3" Content="{DynamicResource T.AES}"/><PasswordBox x:Name="Key" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Padding="8,6" Margin="0,6,0,0"/>
+                  <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#456575" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Text="{DynamicResource T.KeyHelp}"/>
                 </Grid>
                 </Expander>
               </Border>
             </StackPanel>
           </Border>
         </StackPanel>
-        <Border Style="{StaticResource Section}" Margin="0,10,0,0">
+        <Border Style="{StaticResource Section}" Margin="0,8,0,0">
           <StackPanel>
             <DockPanel>
-              <Button x:Name="OpenFolder" DockPanel.Dock="Right" Content="打开输出目录"/>
-              <TextBlock Style="{StaticResource Heading}" Text="导出结果"/>
+              <Button x:Name="OpenFolder" DockPanel.Dock="Right" Content="{DynamicResource T.Folder}"/>
+              <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Results}"/>
             </DockPanel>
             <ListBox x:Name="Models" DisplayMemberPath="Name" MaxHeight="120" Visibility="Collapsed"
-                     Margin="0,8,0,0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="已保存文件"/>
+                     Margin="0,8,0,0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{DynamicResource T.Files}"/>
             <TextBox x:Name="Quality" IsReadOnly="True" TextWrapping="Wrap" Visibility="Collapsed"
                      MaxHeight="120" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" Foreground="#754314"/>
-            <Button x:Name="OpenModel" Visibility="Collapsed" Content="打开 Blender 模型" HorizontalAlignment="Left" Margin="0,8,0,0"/>
-            <Expander x:Name="Details" Header="运行日志与反馈" Margin="0,10,0,0">
+            <Button x:Name="OpenModel" Visibility="Collapsed" Content="{DynamicResource T.Open}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+            <Expander x:Name="Details" Header="{DynamicResource T.Details}" Margin="0,8,0,0">
               <StackPanel>
                 <TextBox x:Name="Log" Height="145" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Margin="0,8,0,0"
-                         IsReadOnly="True" AcceptsReturn="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Background="#F5F8F7"/>
+                         IsReadOnly="True" AcceptsReturn="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Background="#F4F7FC"/>
                 <WrapPanel Margin="0,8,0,0">
-                  <Button x:Name="Feedback" Content="保存反馈包…" Margin="0" IsEnabled="False"/>
-                  <Button x:Name="SendFeedback" Visibility="Collapsed" Content="发送反馈…" IsEnabled="False"/>
+                  <Button x:Name="Feedback" Content="{DynamicResource T.Feedback}" Margin="0" IsEnabled="False"/>
+                  <Button x:Name="SendFeedback" Visibility="Collapsed" Content="{DynamicResource T.Send}" IsEnabled="False"/>
                 </WrapPanel>
                 <TextBlock x:Name="Receipt" TextWrapping="Wrap"/>
               </StackPanel>
