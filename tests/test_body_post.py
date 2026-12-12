@@ -50,3 +50,59 @@ class BodyOutlineTests(unittest.TestCase):
             obj.data.attributes.new.assert_called_once_with(WEIGHTS, "FLOAT_VECTOR", "CORNER")
             _, data = obj.data.attributes.new.return_value.data.foreach_set.call_args.args
             np.testing.assert_allclose(data.reshape(3, 3), [expected] * 3)
+
+    def test_partial_body_coverage_does_not_add_ink_at_the_jaw(self):
+        try:
+            import bpy
+        except ImportError:
+            self.skipTest("Requires Blender")
+        import tempfile
+        from pathlib import Path
+        from body_post import ALBEDO, CONTROL, NORMAL, composite_body
+
+        scene = bpy.data.scenes.new("Outline coverage test")
+        self.addCleanup(bpy.data.scenes.remove, scene)
+        window = bpy.context.window
+        self.addCleanup(setattr, window, "scene", window.scene)
+        window.scene = scene
+        layer = scene.view_layers[0]
+        for name in (ALBEDO, CONTROL, NORMAL):
+            aov = layer.aovs.add()
+            aov.name, aov.type = name, "COLOR"
+        scene.render.engine = "BLENDER_EEVEE_NEXT"
+        scene.eevee.taa_render_samples = 1
+        scene.render.resolution_x = scene.render.resolution_y = 32
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "OPEN_EXR"
+        camera = bpy.data.cameras.new("Coverage")
+        self.addCleanup(bpy.data.cameras.remove, camera)
+        obj = bpy.data.objects.new("Coverage", camera)
+        self.addCleanup(bpy.data.objects.remove, obj, do_unlink=True)
+        scene.collection.objects.link(obj)
+        scene.camera = obj
+        composite_body(scene, layer)
+        tree = scene.node_tree
+        group = next(n for n in tree.nodes if n.type == "GROUP")
+        self.addCleanup(bpy.data.node_groups.remove, group.node_tree, do_unlink=True)
+        for socket in group.inputs:
+            tree.links.remove(socket.links[0])
+        group.inputs["Image"].default_value = (1, 1, 1, 1)
+        group.inputs["Shadow"].default_value = (1, 1, 1, 1)
+        group.inputs["Depth"].default_value = 1
+        with tempfile.TemporaryDirectory() as folder:
+            # A face covers 75% of the pixel. The other samples are neck skin.
+            for keep in (1, 0):
+                group.inputs[CONTROL].default_value = (.25, .2, .25 * keep, .25)
+                group.inputs[NORMAL].default_value = (0, 0, .25, .25)
+                group.inputs[ALBEDO].default_value = (.15, .1, .1, .25)
+                scene.render.filepath = str(Path(folder) / f"coverage-{keep}.exr")
+                bpy.ops.render.render(scene=scene.name, write_still=True)
+                image = bpy.data.images.load(scene.render.filepath)
+                try:
+                    red = image.pixels[(16 * 32 + 16) * 4]
+                    if keep:
+                        self.assertAlmostEqual(red, 1, places=3)
+                    else:
+                        self.assertLess(red, .5)  # Authored ink still renders.
+                finally:
+                    bpy.data.images.remove(image)

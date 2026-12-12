@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.8'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.9'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,28 +27,27 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.8
+          test "$tag" = v0.1.1-beta.9
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.8.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.9.zip，完整解压后运行 BP-Character-Studio.exe。
 
-          - 修复上装和下装材质同名时 Blender 提示「游戏资源重名」并退出的问题。按网格所属目录读取材质、染色参数和贴图，保留共享资源的重名检查。
-          - 已在 Blender 4.4.1 用 mdn_001_03 套装复现并回读验证。更新后只需重新导出失败的角色，无需删除缓存。
-          - 创角姿势 M01 的开始和结束片段改从本机游戏资源读取。缺少这两段时跳过 M01，F01 仍可独立导出。
-          - 勾选 VRChat 试穿包时显示素材授权提示。
+          - 修复 Windows 下安装目录较深时，UModel 提取配饰失败并提示「缺少配饰网格」的问题。新提取的配饰使用短路径临时目录，仍可复用已有缓存。
+          - 修复 Blender 中下颌与颈部交界处、发梢附近多出的黑线，保留衣领和肩部描边。
+          - 测试版用户可点击「检查更新」。更新后重新导出受影响的角色即可，无需清理缓存或关闭配饰。已有的 .blend 文件不会自动更新。
           - 本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，详见随包提供的 LICENSE 和 NOTICE.txt。游戏资源和第三方软件另行授权。
 
-          日本語 · 衣装のマテリアル名が重複すると書き出しが停止する問題を修正しました。キャッシュは削除せずに、対象のキャラクターを再度書き出してください。
+          日本語 · Windows で保存先のパスが長いとアクセサリーの書き出しに失敗する問題と、Blender であごと首の境目に黒い線が出る問題を修正しました。キャッシュは削除せずに、対象のキャラクターを再度書き出してください。
 
-          English · Fixed export failures caused by duplicate clothing material names. Re-export the affected character without clearing the cache.
+          English · Fixed accessory export failures on long Windows paths and unwanted black lines along the jaw and neck in Blender. Re-export the affected character without clearing the cache.
 
-          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.8/README.md)。
+          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.9/README.md)。
 
-          本次验证覆盖 Blender 导出和贴图回读，未逐套验证所有服装和 VRChat 实机效果。
+          已在 Blender 4.4.1 验证空缓存和已有缓存下的配饰导出，并从三个角度检查了两个角色的描边。本次未进行 VRChat 实机测试。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 修复服装同名材质导出错误" \
+            --title "BP Character Studio $tag · 修复配饰长路径导出失败与颈部黑线" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"

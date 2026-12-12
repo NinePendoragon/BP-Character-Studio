@@ -16,7 +16,7 @@ from kimono_sleeves import accessory_capsule_fit, constrained_direction, fit_acc
 from part_presets import fname
 from player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
                           body_variant, mesh_list, resolve_parts)
-from static_mesh import convert, sections
+from static_mesh import accessory_package, convert, sections
 from vrc.garment_chains import prepare
 
 
@@ -157,6 +157,51 @@ class AccessoryTests(unittest.TestCase):
                 struct.pack("<i",len(row))+bytes(29)+row)
             np.testing.assert_allclose(read_offset(path,"F100")[:3,3], [.01, .03, .02])
             np.testing.assert_array_equal(read_offset(path,"M000"), np.eye(4))
+
+    def test_deep_accessory_cache_uses_short_work_dir_and_reuses_bulk_data(self):
+        from paths import asset_index
+
+        name = "SM_CH_C000_acc_hdt_wng_001_000"
+        relative = Path("UmodelSaved/Game/Character/Creation/C000/Accessory/HeadTop") / (
+            "C000_acc_hdt_wng_001_000/Model/" + name + ".uasset")
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp) / ("Studio " * 9 + "x") / "character-cache/pak-versions" / ("7" * 24) / "static-packages"
+            folder.mkdir(parents=True)
+            self.assertGreaterEqual(len(str(folder / relative)), 260)
+
+            def save(args, *, cwd, **kwargs):
+                self.assertNotEqual(cwd, folder)
+                self.assertIn("-out=" + str(cwd), args)
+                target = cwd / relative
+                target.parent.mkdir(parents=True)
+                for ext in (".uasset", ".uexp", ".ubulk"):
+                    target.with_suffix(ext).write_bytes(ext.encode())
+                return SimpleNamespace(returncode=0)
+
+            tool = Path(tmp) / "umodel.exe"
+            tool.touch()
+            with patch("part_presets.subprocess.run", side_effect=save) as run:
+                path = accessory_package(folder, name, tool, Path(tmp))
+                self.assertEqual(path.parent, folder)
+                for ext in (".uasset", ".uexp", ".ubulk"):
+                    self.assertEqual(path.with_suffix(ext).read_bytes(), ext.encode())
+                self.assertEqual(accessory_package(folder, name, tool, Path(tmp)), path)
+                run.assert_called_once()
+                self.assertFalse(run.call_args.kwargs["cwd"].exists())
+            asset_index.cache_clear()
+
+    def test_legacy_accessory_cache_and_incomplete_extraction(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            cached = folder / "UmodelSaved/Game/Model/SM_Old.uasset"
+            cached.parent.mkdir(parents=True)
+            cached.touch()
+            cached.with_suffix(".uexp").touch()
+            with patch("static_mesh.extract", return_value={}) as save:
+                self.assertEqual(accessory_package(folder, "SM_Old", None, None), cached)
+                save.assert_not_called()
+                self.assertIsNone(accessory_package(folder, "SM_Missing", None, None))
+                self.assertFalse((folder / "SM_Missing.uasset").exists())
 
     def test_static_mesh_only_for_accessory_and_sections_kept(self):
         ref = "/Game/SM_ears.SM_ears"

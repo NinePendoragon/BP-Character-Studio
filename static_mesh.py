@@ -2,10 +2,13 @@
 import json
 from pathlib import Path
 import struct
+import shutil
+import tempfile
 
 import numpy as np
 
 from part_presets import extract, names_from_header
+from paths import asset_index, unique_asset
 
 
 def lod(data, offset):
@@ -146,7 +149,6 @@ def convert(asset, output, info=None):
     meta=json.dumps(doc,separators=(",",":")).encode()
     meta+=b" "*(-len(meta)%4)
     payload=struct.pack("<4sII",b"glTF",2,28+len(meta)+len(blob))+struct.pack("<I4s",len(meta),b"JSON")+meta+struct.pack("<I4s",len(blob),b"BIN\0")+blob
-    import tempfile
     with tempfile.NamedTemporaryFile(dir=output.parent,delete=False) as stream:
         stream.write(payload)
         tmp=Path(stream.name)
@@ -154,11 +156,35 @@ def convert(asset, output, info=None):
     return True
 
 
+def accessory_package(folder, name, exe, pak):
+    """Read old nested caches too, but never give UModel the deep cache as its output."""
+    cached = unique_asset(folder, name + ".uasset", companion=".uexp")
+    if cached:
+        return cached
+
+    # UModel appends UmodelSaved/Game/.../Accessory/.../Model to its working
+    # directory. On Windows it can abort before writing anything at MAX_PATH.
+    with tempfile.TemporaryDirectory(prefix="bp-") as work:
+        asset = extract([name], Path(work), exe, pak).get(name)
+        if not asset:
+            return None
+        # Keep the complete package together in this game version's cache.
+        # Publish the header last so readers never see it without the buffers.
+        with tempfile.TemporaryDirectory(dir=folder) as staging:
+            files = [asset.with_suffix(ext) for ext in (".ubulk", ".uptnl", ".uexp")]
+            files = [p for p in files if p.is_file()] + [asset]
+            for src in files:
+                shutil.copyfile(src, Path(staging) / src.name)
+            for src in files:
+                (Path(staging) / src.name).replace(folder / src.name)
+        asset_index.cache_clear()
+        return folder / asset.name
+
+
 def recover(cache, name, exe, pak, export_texture):
-    from paths import unique_asset
     folder = cache/"static-packages"
     folder.mkdir(exist_ok=True)
-    asset = extract([name],folder,exe,pak).get(name)
+    asset = accessory_package(folder, name, exe, pak)
     if not asset:
         return None
     info = metadata(asset)
@@ -181,7 +207,6 @@ def import_static(path):
     """Apply the same outline preparation as skeletal glTF without caching material choices."""
     import base64
     import bpy
-    import tempfile
     from ear_outline import prepare_shells
     from paths import warn
     data = path.read_bytes()

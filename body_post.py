@@ -209,7 +209,15 @@ def composite_body(scene, layer):
             connect(value, n.inputs[i])
         return n.outputs[0]
 
-    width, priority, keep = list(split(entry.outputs[CONTROL]))[:3]
+    def straight(image):
+        # EEVEE averages color AOVs with uncovered samples at a silhouette.
+        # Decode the values before using them as masks, normals or pigment.
+        n = tree.nodes.new("CompositorNodePremulKey")
+        n.mapping = "PREMUL_TO_STRAIGHT"
+        link(image, n.inputs[0])
+        return n.outputs[0]
+
+    width, priority, keep = list(split(straight(entry.outputs[CONTROL])))[:3]
     valid = math("GREATER_THAN", width, 0)
     depth = math("DIVIDE", 1, entry.outputs["Depth"])
     fields = pack(width, priority, math("MULTIPLY", valid, depth))
@@ -272,10 +280,12 @@ def composite_body(scene, layer):
                      math("ADD", ref_prio, DEPTH_THRESHOLD))
     depth_edge = math("GREATER_THAN", sobel(depth_taps), threshold)
 
-    normal = entry.outputs[NORMAL]
+    normal = straight(entry.outputs[NORMAL])
     center = split(normal)
     def normal_response(scale):
-        other = split(shift(normal, normal, scale, scale))
+        # Filter premultiplied normals first, so an adjacent face or hair
+        # without a body AOV cannot pull the sampled normal toward zero.
+        other = split(straight(shift(entry.outputs[NORMAL], normal, scale, scale)))
         products = [math("MULTIPLY", center[i], other[i]) for i in range(3)]
         dot = math("ADD", products[0], math("ADD", products[1], products[2]))
         has_neighbor = math("GREATER_THAN", split(shift(fields, normal, scale, scale))[0], 0)
@@ -301,7 +311,7 @@ def composite_body(scene, layer):
     shadow_strength = math("ADD", .6, math("MULTIPLY", .4, far))
     strength = math("ADD", lit_strength, math("MULTIPLY", shadow,
                     math("SUBTRACT", shadow_strength, lit_strength)))
-    tint = mix(1, entry.outputs[ALBEDO], (.21, .21, .21, 1.), "SUBTRACT")
+    tint = mix(1, straight(entry.outputs[ALBEDO]), (.21, .21, .21, 1.), "SUBTRACT")
     tint = mix(1, tint, (1/.79, 1/.79, 1/.79, 1.), "MULTIPLY", clamp=True)
     tint = mix(math("MULTIPLY", shadow, .5), tint, (0., 0., 0., 1.))
     ink = mix(.5, mix(1, (*COLOR, 1.), pack(strength, strength, strength), "MULTIPLY"), tint)

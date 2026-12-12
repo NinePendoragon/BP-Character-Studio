@@ -8,7 +8,7 @@
 
 ## 语言与角色头像
 
-在窗口右上角切换 **简体中文 / 日本語 / English**，无需重启。工具会在本机记住语言，切换时保留角色和导出选项。运行日志和部分资源诊断沿用原文。使用旧测试版的用户可以点击「检查更新」升级至 beta.8。
+在窗口右上角切换 **简体中文 / 日本語 / English**，无需重启。工具会在本机记住语言，切换时保留角色和导出选项。运行日志和部分资源诊断沿用原文。使用旧测试版的用户可以点击「检查更新」升级至 beta.9。
 
 - **存档头像**。优先读取角色记录或其 characreate 中的 PNG / JPEG Base64 图片（如 avatar、portrait、thumbnail）。只有头像姿势编号的存档无法直接还原游戏截图。
 - **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
@@ -20,11 +20,11 @@ English · Select English in the top right. If a portrait is missing, select a c
 
 ## 已发布版本
 
-[下载 Windows x64 测试版 v0.1.1-beta.8](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.8/BP-Character-Studio-v0.1.1-beta.8.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.8) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+[下载 Windows x64 测试版 v0.1.1-beta.9](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.9/BP-Character-Studio-v0.1.1-beta.9.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.9) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
 
-> 使用三语界面、角色头像、配饰或 VRChat 试穿，请下载 **beta.8** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
+> 使用三语界面、角色头像、配饰或 VRChat 试穿，请下载 **beta.9** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
 
-本版修复了上装与下装材质同名导致导出中断的问题。遇到此报错时，更新后直接重新导出失败的角色即可，无需清理缓存。
+本版修复了 Windows 下因缓存路径过长导致的配饰导出失败，以及 Blender 中下颌与颈部交界处的异常黑线。更新后重新导出受影响的角色即可，无需清理缓存。已有的 .blend 文件不会自动更新。
 
 ## 需要准备什么
 

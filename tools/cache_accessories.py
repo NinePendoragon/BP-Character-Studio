@@ -9,7 +9,7 @@ from character import export_mesh_package, resource_tools
 from part_presets import extract
 from paths import mesh_file, unique_asset
 from player_parts import ACCESSORY_TABLE, read_part_table, read_part
-from static_mesh import metadata, convert
+from static_mesh import accessory_package, metadata, convert
 
 
 def populate(catalog):
@@ -41,7 +41,7 @@ def populate(catalog):
             if not ref:
                 raise ValueError("Mesh reference mismatch")
             mount(cp, location, {"gender":int("F000" in refs)}, cache, exe, pak)
-            asset = extract([name], folder, exe, pak).get(name)
+            asset = accessory_package(folder, name, exe, pak)
             if not asset:
                 raise FileNotFoundError("Mesh unavailable")
             info = metadata(asset)
