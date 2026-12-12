@@ -19,6 +19,7 @@ from face_shape import apply_poses, pose_asset, read_poses, rotation
 from face_surface import load
 from eyelid_fit import orbital_layers
 from game_motion import curve_samples, continuous, inverse, product, read_psa, sequence_curves, sequence_settings, translation_modes, facial_events
+from game_motion import M01_TRANSITIONS, creation_transition
 from paths import warn
 
 ASSET_ERRORS = (OSError, ValueError, KeyError, IndexError, struct.error, configparser.Error)
@@ -293,6 +294,46 @@ def bake_clap(controls, samples, times, fps, speed, path, skeleton, body, grip_a
     return [(controls.pose.bones[n], prop, v) for n, prop, v in corrected], frames, errors
 
 
+def skeletal_channels(name, tracks, targets, policies, report):
+    missing = sorted(tracks.keys() - targets.keys())
+    if missing:
+        report["unmapped_tracks"].setdefault(name, []).extend(missing)
+    samples = []
+    for bone, (xyz, quat) in tracks.items():
+        if bone not in targets:
+            continue
+        mode, length = policies.get(bone, ("Animation", 0.))
+        if mode == "Skeleton":
+            xyz = None
+        elif mode == "AnimationScaled" and xyz is not None and length > 1e-7:
+            xyz = xyz * (np.linalg.norm(targets[bone][1][:3, 3]) / length)
+        elif mode not in {"Animation", "AnimationScaled"}:
+            report["unmapped_tracks"].setdefault(name, []).append(f"{bone} 位移模式 {mode}")
+            xyz = None
+        samples.extend(local_channels(targets[bone], xyz, quat))
+    return samples
+
+
+def import_creation_transition(name, assets, controls, body, fps, report, skeletons):
+    from kimono_sleeves import bake_equipped
+
+    source, _, path = assets[name]
+    skeleton, duration, speed = sequence_settings(path)
+    if not skeleton or not np.isfinite([duration, speed]).all() or duration <= 0 or not speed:
+        raise ValueError("M01 动作的骨架或时长无效")
+    _, policies = skeletons(skeleton)
+    # translation_modes preserves the reference skeleton's serialized order.
+    count, tracks = creation_transition(path, list(policies))
+    samples = skeletal_channels(name, tracks, body, policies, report)
+    if speed < 0:
+        samples = [(p, prop, values[::-1]) for p, prop, values in samples]
+    times = np.linspace(1, 1 + fps*duration/abs(speed), count)
+    action = write_action(controls, name, source, samples, times, report)
+    bake_equipped(action, controls, bpy.context.scene)
+    report["skipped"].pop(name, None)
+    print(f"从本机动画包读取 {name}（{count} 帧）", flush=True)
+
+
 def import_batch(batch, assets, folder, run, controls, face, body, fps, report, skeletons, facial, grip_axes):
     with tempfile.TemporaryDirectory(dir=folder) as output:
         dest = Path(output)
@@ -307,22 +348,7 @@ def import_batch(batch, assets, folder, run, controls, face, body, fps, report, 
                     skeleton, duration, speed = sequence_settings(path)
                     skeleton_path, policies = skeletons(skeleton) if skeleton else (None, {})
                     targets = face if face_clip else body
-                    missing = sorted(tracks.keys() - targets.keys())
-                    if missing:
-                        report["unmapped_tracks"].setdefault(name, []).extend(missing)
-                    samples = []
-                    for bone, (xyz, quat) in tracks.items():
-                        if bone not in targets:
-                            continue
-                        mode, length = policies.get(bone, ("Animation", 0.))
-                        if mode == "Skeleton":
-                            xyz = None
-                        elif mode == "AnimationScaled" and xyz is not None and length > 1e-7:
-                            xyz = xyz * (np.linalg.norm(targets[bone][1][:3, 3]) / length)
-                        elif mode not in {"Animation", "AnimationScaled"}:
-                            report["unmapped_tracks"].setdefault(name, []).append(f"{bone} 位移模式 {mode}")
-                            xyz = None
-                        samples.extend(local_channels(targets[bone], xyz, quat))
+                    samples = skeletal_channels(name, tracks, targets, policies, report)
                     moving = any(np.max(np.abs(v[:, 1:] if prop == "rotation_quaternion" else v)) > 1e-5
                                  for _, prop, v in samples)
                     if moving or facial.get(name):
@@ -364,7 +390,12 @@ def import_batch(batch, assets, folder, run, controls, face, body, fps, report, 
                 if len(batch) == 1:
                     report["skipped"][batch[0]] = str(exc)
     for name in sorted(pending):
-        if facial.get(name) and len(batch) == 1:
+        if name in M01_TRANSITIONS:
+            try:
+                import_creation_transition(name, assets, controls, body, fps, report, skeletons)
+            except ASSET_ERRORS as exc:
+                report["skipped"][name] = f"本机 M01 过渡动作读取失败：{exc}"
+        elif facial.get(name) and len(batch) == 1:
             samples, times = facial[name]
             write_action(controls, name, assets[name][0], samples, times, report)
             report["unmapped_tracks"].setdefault(name, []).append("UModel 未返回可用的骨骼序列，已保留表情曲线")

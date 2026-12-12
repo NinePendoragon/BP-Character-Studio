@@ -4,6 +4,7 @@
         WindowStartupLocation="CenterScreen" Background="#F3F6FB" FontFamily="Segoe UI, Microsoft YaHei UI, Yu Gothic UI"
         FontSize="14" Foreground="#182840" UseLayoutRounding="True">
   <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="ShowWhenChecked"/>
     <Style TargetType="TextBox">
       <Setter Property="Padding" Value="10,7"/>
       <Setter Property="BorderBrush" Value="#C4CFE2"/>
@@ -168,6 +169,9 @@
               <CheckBox x:Name="ExportVRC" Content="{DynamicResource T.VRC}" ToolTip="{DynamicResource T.VRCHelp}"/>
               <CheckBox x:Name="FixedGaze" Margin="24,0,0,4" IsEnabled="{Binding IsChecked, ElementName=ExportVRC}"
                         Content="{DynamicResource T.FixedGaze}" ToolTip="{DynamicResource T.GazeHelp}"/>
+              <TextBlock Margin="24,0,0,6" FontSize="12" Foreground="#80521A" TextWrapping="Wrap"
+                         Visibility="{Binding IsChecked, ElementName=ExportVRC, Converter={StaticResource ShowWhenChecked}}"
+                         Text="{DynamicResource T.VRCRights}"/>
               <CheckBox x:Name="GameActions" Content="{DynamicResource T.Actions}"/>
               <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#596C88" TextWrapping="Wrap"
                          Text="{DynamicResource T.ActionHelp}"/>

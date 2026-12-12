@@ -10,7 +10,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
 from studio_progress import progress
-from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn
+from paths import (CACHE, PAK_DIR, STUDIO_HOME, asset_index, bind_material, iris_texture_stem,
+                   material_dirs, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn)
 
 
 def resolve(a):
@@ -228,6 +229,7 @@ def export_character(appearance, stem, *, portrait=None):
     style.cache_clear()
     asset_index.cache_clear()
     mesh_refs.clear()
+    material_dirs.clear()
     quality_notes.clear()
     mesh_paths = {}
     missing = []
@@ -339,10 +341,15 @@ def export_character(appearance, stem, *, portrait=None):
             if obj.type != "MESH":
                 continue
             for material in obj.data.materials:
-                if not material or material.get("bp_diffuse"):
+                if not material:
                     continue
-                original = re.sub(r"\.\d{3}$", "", material.name)
+                directory = bind_material(cache, material.name, asset)
+                if material.get("bp_diffuse"):
+                    continue
+                original = re.sub(r"\.\d{3,}$", "", material.name)
                 definitions = asset_index(cache).get(os.path.normcase(original + ".mat"), ())
+                if directory:
+                    definitions = [p for p in definitions if p.parent == directory]
                 diffuse = {line.partition("=")[2].strip()
                            for definition in definitions
                            for line in definition.read_text(errors="replace").splitlines()

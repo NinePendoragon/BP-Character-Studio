@@ -96,15 +96,15 @@ def uniform_curves(labels, payload):
                           for name, static in zip(labels, bits)}
 
 
-def sequence_curves(path):
+def _sequence_header(path):
     """UE4.27 cooked FCompressedAnimSequence following the sequence's tagged properties."""
     from part_presets import fname, names_from_header
-    from player_parts import properties, name_at
+    from player_parts import properties
 
     names = names_from_header(path.read_bytes())
     data = path.with_suffix(".uexp").read_bytes()
     tag = fname(names, "NumFrames") + fname(names, "IntProperty")
-    _, end = properties(names, data, data.index(tag))
+    props, end = properties(names, data, data.index(tag))
     # UObject optional GUID, raw data GUID, editor strip flags, bSerializeCompressedData.
     guid, = struct.unpack_from("<i", data, end)
     if guid not in (0, 1):
@@ -113,7 +113,13 @@ def sequence_curves(path):
     compressed, _, bone_count = struct.unpack_from("<iii", data, pos)
     if compressed != 1 or not 0 <= bone_count <= 65536:
         raise ValueError("未知的动画压缩头")
-    pos += 12 + 4*bone_count
+    return names, data, pos+12, bone_count, props
+
+
+def sequence_curves(path):
+    from player_parts import name_at
+    names, data, pos, bone_count, _ = _sequence_header(path)
+    pos += 4*bone_count
     count, = struct.unpack_from("<i", data, pos)
     if count == 0:
         return None
@@ -136,6 +142,95 @@ def sequence_curves(path):
     if b"UniformlySampled" not in codec or length < 12 or length > len(data)-pos-4:
         raise ValueError("不支持的脸部曲线压缩格式 " + codec.decode(errors="replace"))
     return uniform_curves(labels, data[pos+4:pos+4+length])
+
+
+M01_TRANSITIONS = frozenset(("AS_C000_FFF_EMO_Creation01Start_M", "AS_C000_FFF_EMO_Creation01End_M"))
+
+
+def _per_track(stream, offset, frames, rotation):
+    """UE4 PerTrack Float96NoW / Fixed48NoW, including sparse key times."""
+    if offset == -1:
+        return np.tile([0., 0., 0., 1.] if rotation else [0., 0., 0.], (frames, 1))
+    if offset < 0 or offset % 4 or offset + 4 > len(stream):
+        raise ValueError("M01 轨道偏移无效")
+    header, = struct.unpack_from("<I", stream, offset)
+    codec, mask, count = header >> 28, (header >> 24) & 15, header & 0xffffff
+    axes = [i for i in range(3) if mask & (1 << i)] or [0, 1, 2]
+    if not 1 <= count <= frames or not (codec == 1 or (rotation and codec == 2)):
+        raise ValueError("M01 骨骼轨道格式不支持")
+    raw = np.frombuffer(stream, "<f4" if codec == 1 else "<u2", count*len(axes), offset+4)
+    values = np.zeros((count, 3))
+    values[:, axes] = raw.reshape(count, -1)
+    if codec == 2:
+        values[:, axes] = (values[:, axes] - 32767.) / 32767.
+    if not np.isfinite(values).all():
+        raise ValueError("M01 骨骼轨道含无效数值")
+    if rotation:
+        square = (values**2).sum(axis=1)
+        if np.any(square > 1.001):
+            raise ValueError("M01 旋转轨道无效")
+        values = continuous(np.column_stack((values, np.sqrt(np.maximum(0., 1.-square)))))
+    if mask & 8:
+        start = (offset + 4 + raw.nbytes + 3) & ~3
+        times = np.frombuffer(stream, "u1" if frames <= 255 else "<u2", count, start)
+        if times[-1] >= frames or np.any(times[1:] <= times[:-1]):
+            raise ValueError("M01 轨道帧序列无效")
+        values = np.column_stack([np.interp(np.arange(frames), times, v) for v in values.T])
+    elif count == 1:
+        values = np.repeat(values, frames, axis=0)
+    elif count != frames:
+        raise ValueError("M01 轨道缺少帧序列")
+    if rotation:
+        values /= np.linalg.norm(values, axis=1, keepdims=True)
+    return values
+
+
+def creation_transition(path, bone_names):
+    """Read a local M01 clip when ActorX omitted it. Use the same glTF axes as read_psa."""
+    if path.stem not in M01_TRANSITIONS or not bone_names:
+        raise ValueError("缺少 M01 过渡动作或骨架")
+    _, data, pos, n, props = _sequence_header(path)
+    frames, = struct.unpack("<i", props["NumFrames"][1])
+    indices = np.frombuffer(data, "<i4", n, pos)
+    pos += 4*n
+    curves, = struct.unpack_from("<i", data, pos)
+    if not 0 < n <= 4096 or not 1 < frames <= 1024 or not 0 <= curves <= 4096:
+        raise ValueError("M01 片段长度无效")
+    pos += 4 + 8*curves
+    size, bulk = struct.unpack_from("<ii", data, pos)
+    pos += 8
+    if bulk or size < 12*n or pos+size > len(data):
+        raise ValueError("M01 压缩数据无效")
+    offsets = np.frombuffer(data, "<i4", 2*n, pos).reshape(n, 2)
+    stream = memoryview(data)[pos+12*n:pos+size]
+    pos += size
+    if not data.startswith(b"AnimCompress_PerTrackCompression_", pos+4):
+        raise ValueError("不支持的 M01 动画压缩格式")
+    # Translation and rotation offsets are paired. A separate scale offset
+    # table follows. ActorX and this skeletal path both omit scale tracks.
+    for _ in range(3):  # Bone codec, curve codec and compressed facial curves.
+        length, = struct.unpack_from("<i", data, pos)
+        if length < 0 or pos+4+length > len(data):
+            raise ValueError("M01 压缩信息无效")
+        pos += 4+length
+    info = struct.unpack_from("<i4B4i", data, pos)
+    if info != (frames, 2, 6, 6, 6, len(stream), 2*n, n, 1):
+        raise ValueError("不支持的 M01 轨道布局")
+    tracks = {}
+    for index, (translation, rotation) in zip(indices, offsets):
+        if index >= len(bone_names):  # Virtual bones follow the reference skeleton.
+            continue
+        if index < 0 or bone_names[index] in tracks:
+            raise ValueError("M01 骨骼索引无效")
+        xyz = _per_track(stream, int(translation), frames, False)[:, [0, 2, 1]] * .01
+        quat = _per_track(stream, int(rotation), frames, True)[:, [0, 2, 1, 3]]
+        quat[:, 3] *= -1
+        if index == 0:
+            quat[:, :3] *= -1
+        tracks[bone_names[index]] = xyz, quat
+    if not {"Root_J", "Hip_J", "Head_J"} <= tracks.keys():
+        raise ValueError("M01 过渡动作缺少主骨骼")
+    return frames, tracks
 
 
 def translation_modes(path):

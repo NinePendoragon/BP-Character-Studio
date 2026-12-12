@@ -176,6 +176,22 @@ class StudioExportTests(unittest.TestCase):
         self.assertEqual({t['name'] for t in result['clips']},
                          {c[k] for c in result['commands'] for k in ('start','main','end') if c.get(k)})
 
+    def test_m01_requires_both_local_transitions_and_is_independent_of_f01(self):
+        template = studio.read(studio.HERE / "commands.json")
+        self.assertNotIn("vrc/creation_transitions.json",
+                         (studio.HERE.parent / "release-files.txt").read_text(encoding="utf-8").splitlines())
+        poses = {c["id"]: c for c in template["commands"] if c["id"] in (87, 91)}
+        clips = {c[k] for c in poses.values() for k in ("start", "main", "end")}
+        for gender in (0, 1):
+            catalog, _ = studio.select_commands(template, clips, gender)
+            self.assertEqual([c["id"] for c in catalog["commands"]], [87, 91])
+            for phase in ("start", "end"):
+                catalog, missed = studio.select_commands(template, clips - {poses[87][phase]}, gender)
+                self.assertIn(poses[87]["label"], missed)
+                self.assertEqual([c["id"] for c in catalog["commands"]], [91])
+                self.assertEqual({t["name"] for t in catalog["clips"]},
+                                 {poses[91][k] for k in ("start", "main", "end")})
+
     def test_extra_menu_sequences_keep_original_ids_and_face_phases(self):
         template = studio.read(studio.HERE / "commands.json")
         extras = studio.read(studio.HERE / "extra_commands.json")

@@ -3,14 +3,14 @@ from pathlib import Path
 import re
 
 HERE = Path(__file__).resolve().parent
-from paths import CACHE, unique_asset, warn
+from paths import CACHE, material_asset, unique_asset, warn
 PARAM = re.compile(r"ParameterInfo\s*=\s*\{\s*Name=([^ }]+)\s*\}\s*ParameterValue\s*=\s*Texture2D'(/Game/[^']+)'")
 ROLES = {"BaseColorTexture": "Base Color", "DiffuseMap": "Diffuse fallback", "IdMask": "Dye mask", "HighlightTexture": "Highlight mask", "SpecularMap": "Specular mask"}
 
 
 def textures(name, fetch_missing=None):
     refs = {}
-    props = unique_asset(CACHE, name + ".props.txt")
+    props = material_asset(CACHE, name, ".props.txt")
     if props:
         for key, asset in PARAM.findall(props.read_text(errors="replace")):
             if key in ROLES or (key == "MatCap" and material_switch(name, "EnableMatCap")):
@@ -30,7 +30,7 @@ def textures(name, fetch_missing=None):
         result["Base Color"] = fallback
     if "Base Color" not in result:
         matches = set()
-        mat = unique_asset(CACHE, name + ".mat")
+        mat = material_asset(CACHE, name, ".mat")
         if mat:
             for line in mat.read_text(errors="replace").splitlines():
                 if line.startswith("Diffuse="):
@@ -43,9 +43,8 @@ def textures(name, fetch_missing=None):
 
 
 def material_chain(material):
-    name = re.sub(r"\.\d{3}$", "", material)
     seen = set()
-    path = unique_asset(CACHE, name + ".props.txt")
+    path = material_asset(CACHE, material, ".props.txt")
     while path and path.is_file() and path not in seen:
         seen.add(path)
         props = path.read_text(errors="replace")
@@ -320,7 +319,7 @@ def apply(export_texture=None, *, skin_mask_space=None):
     used = {m for o in bpy.context.scene.objects if o.type == "MESH" and o.get("bp_slot")
             for m in o.data.materials if m}
     for mat in used:
-        name = re.sub(r"\.\d{3}$", "", mat.name)
+        name = mat.name
         if "outline" in name.lower():
             continue
         visible_texture = None

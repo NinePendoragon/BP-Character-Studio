@@ -73,7 +73,7 @@ def apply(appearance):
                  and obj.get("bp_slot") == "face_surface" for m in obj.data.materials
                  if m and "eyelash" in m.name.lower()}
     for mat in materials:
-        path = saved_path or textures(re.sub(r"\.\d{3}$", "", mat.name)).get("Specular mask")
+        path = saved_path or textures(mat.name).get("Specular mask")
         if not path:
             continue
         image = bpy.data.images.load(str(path), check_existing=True)

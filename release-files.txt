@@ -93,7 +93,6 @@ vrc/Editor/BPGarmentPhysics.cs
 vrc/Editor/BPWinterHem.cs
 vrc/Editor/BPHandPoseCheck.cs
 vrc/Editor/BPMouthPlayback.cs
-vrc/creation_transitions.json
 LICENSE
 studio-text.json
 studio_portrait.py

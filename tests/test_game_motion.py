@@ -2,10 +2,11 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
-from game_motion import continuous, inverse, product, read_psa, uniform_curves
+from game_motion import M01_TRANSITIONS, continuous, creation_transition, inverse, product, read_psa, uniform_curves
 
 
 def chunk(name, stride, payload):
@@ -13,6 +14,33 @@ def chunk(name, stride, payload):
 
 
 class GameMotionTests(unittest.TestCase):
+    def test_local_m01_sparse_rotation_and_skeleton_order(self):
+        # Synthetic 3-frame sequence. Head comes before hip in track order,
+        # with a virtual bone after the three reference bones.
+        xyz = struct.pack("<I3f", 0x17000001, 10., 20., 30.)
+        rot = struct.pack("<I2H2B2x", 0x2C000002, 32767, 65534, 0, 2)
+        stream = xyz + rot
+        offsets = struct.pack("<12i", -1, -1, -1, len(xyz), 0, -1, -1, -1, *([-1]*4))
+        codec = b"AnimCompress_PerTrackCompression_0\0"
+        data = (struct.pack("<7i", 0, 2, 1, 3, 0, len(offsets)+len(stream), 0)
+                + offsets + stream + struct.pack("<i", len(codec)) + codec
+                + struct.pack("<ii", 0, 0) + struct.pack("<i4B4i", 3, 2, 6, 6, 6, len(stream), 8, 4, 1))
+        props = {"NumFrames": ("IntProperty", struct.pack("<i", 3))}
+        bones = ["Root_J", "Hip_J", "Head_J"]
+        for name in M01_TRANSITIONS:
+            path = Path(name + ".uasset")
+            with patch("game_motion._sequence_header", return_value=([], data, 0, 4, props)):
+                frames, tracks = creation_transition(path, bones)
+            self.assertEqual(frames, 3)
+            self.assertEqual(set(tracks), set(bones))
+            np.testing.assert_allclose(tracks["Hip_J"][0], [[.1, .3, .2]] * 3)
+            np.testing.assert_allclose(tracks["Head_J"][1][1], [0., 2**-.5, 0., -2**-.5])
+            with patch("game_motion._sequence_header", return_value=([], data[:-32], 0, 4, props)):
+                with self.assertRaises((ValueError, struct.error)):
+                    creation_transition(path, bones)
+        with self.assertRaises(ValueError):
+            creation_transition(Path("AS_C000_FFF_EMO_Creation01Start.uasset"), bones)
+
     def test_grouped_actorx_clips_use_their_own_frames_and_missing_tracks(self):
         bones = b"".join(struct.pack("<64s56x", n) for n in (b"Root_J", b"Hip_J"))
         info = b"".join(struct.pack("<64s64x4i3f3i", name, 2, 0, 0, 0, 0., 1., 60., 0, index, 1)

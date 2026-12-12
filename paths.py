@@ -32,6 +32,7 @@ CACHE = version_cache(Path(os.environ.get("BP_ASSET_CACHE", STUDIO_HOME / "chara
 
 # Blender exports a roster sequentially. Reset these at each character boundary.
 mesh_refs = {}
+material_dirs = {}
 quality_notes = set()
 
 
@@ -59,6 +60,27 @@ def unique_asset(root, filename, *, companion=None):
         names = ", ".join(sorted(p.relative_to(root).as_posix() for p in matches))
         raise ValueError(f"游戏资源重名，无法确定 {filename} 对应的路径：{names}")
     return matches[0] if matches else None
+
+
+def bind_material(root, material, mesh):
+    """Keep Blender's .001 suffix as the instance key, not as part of the UE name."""
+    if mesh.parent.name.lower() != "model":
+        return
+    directory = mesh.parent.parent / "Material"
+    name = re.sub(r"\.\d{3,}$", "", material)
+    if any((directory / (name + ext)).is_file() for ext in (".props.txt", ".mat")):
+        material_dirs[root, material] = directory
+        return directory
+
+
+def material_asset(root, material, extension):
+    filename = re.sub(r"\.\d{3,}$", "", material) + extension
+    directory = material_dirs.get((root, material))
+    if directory is None:
+        return unique_asset(root, filename)
+    # Never borrow a missing companion file from a different outfit.
+    path = directory / filename
+    return path if path.is_file() else None
 
 
 def mesh_file(name, *, required=True):

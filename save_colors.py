@@ -3,7 +3,7 @@ import colorsys
 import json
 import re
 import struct
-from paths import iris_texture_stem, ROOT, CACHE, selected_texture, unique_asset, warn
+from paths import iris_texture_stem, ROOT, CACHE, selected_texture, material_asset, warn
 from materials import textures
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
@@ -63,7 +63,7 @@ def skin_rgb(part):
 
 
 def authored_colors(name):
-    props = unique_asset(CACHE, name + ".props.txt")
+    props = material_asset(CACHE, name, ".props.txt")
     if props is None:
         return {}
     return {key:tuple(map(float,rgb)) for key,*rgb in VECTOR.findall(props.read_text(errors="replace"))}
@@ -104,8 +104,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
         for mat in obj.data.materials:
             if not mat or mat.get("bp_saved_tint"):
                 continue
-            name = re.sub(r"\.\d{3}$", "", mat.name)
-            lower = name.lower()
+            name = mat.name
+            lower = re.sub(r"\.\d{3}$", "", name).lower()
             if "outline" in lower:
                 continue
             maps = textures(name)
@@ -188,7 +188,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
                 offset = 0.0
                 if gradient:
-                    props = unique_asset(CACHE, name + ".props.txt")
+                    props = material_asset(CACHE, name, ".props.txt")
                     if props:
                         setting = re.search(r"Name=BundleHairGradationHeightOffset\s*\}\s*ParameterValue\s*=\s*([-\d.]+)", props.read_text(errors="replace"))
                         if setting:

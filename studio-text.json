@@ -21,6 +21,7 @@
   "AccessoryHelp": ["按存档中的穿戴和位置导出配饰", "セーブ時の装着位置でアクセサリーを出力します", "Use accessory placements from the save"],
   "VRC": ["同时生成 VRChat PC 试穿包", "VRChat PC 用の試着パッケージも生成", "Also create a VRChat PC test package"],
   "VRCHelp": ["保留 Blender 模型，并生成可在 Unity 中导入的 .unitypackage", "Blender モデルに加え、Unity 用の .unitypackage を出力します", "Keep the Blender model and create a .unitypackage for Unity"],
+  "VRCRights": ["温馨提示　用 Build & Test 本地试穿不会上传模型。即使设为私人（Private），上传前也请确认你有权使用并上传模型、贴图和动作。未经授权上传可能导致内容下架或账号受限。", "ご注意　Build & Test ではアバターをアップロードせずに試着できます。非公開（Private）でも、アップロード前にモデル・テクスチャ・モーションの使用とアップロードが許可されているかご確認ください。無断でアップロードすると、コンテンツの削除やアカウントの利用制限を受ける場合があります。", "Build & Test lets you try the avatar locally without uploading it. Even for Private avatars, make sure you have the rights to use and upload the model, textures and animations. Unauthorized uploads may lead to content removal or account restrictions."],
   "FixedGaze": ["固定视线，保留眨眼", "視線を固定し、まばたきを維持", "Lock gaze and keep blinking"],
   "GazeHelp": ["关闭 VRChat 自动眼动，保留眨眼和表情。", "VRChat の自動視線移動を無効にします。まばたきと表情は維持します。", "Disable VRChat automatic eye movement while keeping blinks and expressions."],
   "Actions": ["包含游戏动作包", "ゲームのモーションを含める", "Include the game animation pack"],

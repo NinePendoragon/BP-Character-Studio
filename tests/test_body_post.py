@@ -44,7 +44,7 @@ class BodyOutlineTests(unittest.TestCase):
              patch("body_post.bind_material", return_value=True) as bind:
             self.assertEqual(mark_body_surfaces(scene), [stocking.name])
             bind.assert_called_once_with(stocking, "original_DI")
-            tex.assert_called_once_with("M_stocking")
+            tex.assert_called_once_with(stocking.name)  # Preserve the owning mesh until lookup.
         head.data.attributes.new.assert_not_called()
         for obj, expected in ((shoe, [.75, .8, 0.]), (leg, [1., .6, 0.])):
             obj.data.attributes.new.assert_called_once_with(WEIGHTS, "FLOAT_VECTOR", "CORNER")

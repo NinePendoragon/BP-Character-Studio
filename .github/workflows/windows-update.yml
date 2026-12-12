@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.7'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.8'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,27 +27,28 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.7
+          test "$tag" = v0.1.1-beta.8
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.7.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.8.zip，完整解压后运行 BP-Character-Studio.exe。
 
-          - 启动器支持简体中文、日本語和 English。右上角可切换语言，保留当前角色选择，并记住语言偏好。运行日志和部分资源提示保留原文。
-          - 新版角色卡片优先显示存档内嵌头像，也支持与存档同目录的图片，如 personal.1.png。没有图片时，点击「生成头像」即可在本机用 Blender 渲染所选角色，无需导出模型和动作包。
-          - 更新靴子、长手套和配饰的装配，调整部分裙摆和冬装的布料处理。VRChat PC 试穿新增默认勾选的「固定视线，保留眨眼」。
+          - 修复上装和下装材质同名时 Blender 提示「游戏资源重名」并退出的问题。按网格所属目录读取材质、染色参数和贴图，保留共享资源的重名检查。
+          - 已在 Blender 4.4.1 用 mdn_001_03 套装复现并回读验证。更新后只需重新导出失败的角色，无需删除缓存。
+          - 创角姿势 M01 的开始和结束片段改从本机游戏资源读取。缺少这两段时跳过 M01，F01 仍可独立导出。
+          - 勾选 VRChat 试穿包时显示素材授权提示。
           - 本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，详见随包提供的 LICENSE 和 NOTICE.txt。游戏资源和第三方软件另行授权。
 
-          日本語 · 右上で日本語を選択できます。画像がない場合は「プレビューを生成」を押してください。
+          日本語 · 衣装のマテリアル名が重複すると書き出しが停止する問題を修正しました。キャッシュは削除せずに、対象のキャラクターを再度書き出してください。
 
-          English · Choose English in the top right. Select a character and click Generate previews to render a missing portrait locally.
+          English · Fixed export failures caused by duplicate clothing material names. Re-export the affected character without clearing the cache.
 
-          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.7/README.md)。
+          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.8/README.md)。
 
-          仅切换语言或查看头像无需重新导出。要应用服装或视线调整，请重新导出对应角色。尚未逐套验证所有服装和 VRChat 实机效果。
+          本次验证覆盖 Blender 导出和贴图回读，未逐套验证所有服装和 VRChat 实机效果。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 三语界面与角色头像" \
+            --title "BP Character Studio $tag · 修复服装同名材质导出错误" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"

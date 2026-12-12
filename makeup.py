@@ -1,5 +1,5 @@
 """Build character-specific makeup layers using the cooked EyeColorTable rows."""
-from paths import unique_asset, warn
+from paths import material_asset, unique_asset, warn
 import colorsys
 import re
 import struct
@@ -128,7 +128,7 @@ def apply(appearance, cache, export, exe, pak):
         bind_coordinates(faces, pivot)
     mats = {m for obj in faces for m in obj.data.materials if m and m.name.startswith("M_CH_skin_")}
     for mat in mats:
-        props = unique_asset(cache, re.sub(r"\.\d{3}$","",mat.name)+".props.txt")
+        props = material_asset(cache, mat.name, ".props.txt")
         if not props:
             continue
         definitions = props.read_text(errors="replace")

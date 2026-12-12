@@ -185,34 +185,15 @@ def export_commands(body, rig, stage):
     appearance = json.loads(original["bp_appearance"])
     available = {a.name: a for a in bpy.data.actions if a.layers and a.name.startswith("AS_")}
     fps = original.render.fps / original.render.fps_base
-    # Two common creation transitions have no usable UModel PSA on older
-    # installations. Their cooked rotations were decoded against this rest rig.
-    # Prefer a freshly extracted action whenever it exists.
-    import numpy as np
-    extra = read(HERE / "creation_transitions.json")
     controls = bpy.data.objects[body["bp_pose_controls"]]
-    fallback = {}
-    if abs(extra["fps"] - fps) < 1e-5:
-        for name, matrix in extra["rest"].items():
-            bone = controls.data.bones.get(name)
-            if not bone:
-                break
-            local = bone.parent.matrix_local.inverted() @ bone.matrix_local if bone.parent else bone.matrix_local
-            if not np.allclose(matrix, local, atol=1e-5, rtol=0):
-                break
-        else:
-            fallback = {n: clip for n, clip in extra["clips"].items() if n not in available}
-    catalog, skipped = select_commands(read(HERE / "commands.json"), available.keys() | fallback.keys(),
+    catalog, skipped = select_commands(read(HERE / "commands.json"), available.keys(),
                                        appearance.get("gender"), read(HERE / "extra_commands.json"))
     extras = sum(c["group"] == "未实装" for c in catalog["commands"])
     print(f"VRChat 动作包共 {len(catalog['commands'])} 项，其中未实装分类 {extras} 项。", flush=True)
     for take in catalog["clips"]:
         name = take["name"]
-        if name in available:
-            action = available[name]
-            duration = (action.frame_end - action.frame_start) / fps
-        else:
-            duration = (fallback[name]["end"] - fallback[name]["start"]) / fps
+        action = available[name]
+        duration = (action.frame_end - action.frame_start) / fps
         if duration > 0 and not take["events"]:
             take["seconds"] = duration
     folder = stage / "Editor"
@@ -238,9 +219,8 @@ def export_commands(body, rig, stage):
         for first in range(0, len(catalog["clips"]), 8):
             takes = catalog["clips"][first:first+8]
             expected = {t["name"] for t in takes}
-            batch = {n: available[n] for n in sorted(expected) if n in available}
+            batch = {n: available[n] for n in sorted(expected)}
             recipe = read_library(controls, rename, batch, arrays=True)
-            recipe["clips"].update({n: fallback[n] for n in sorted(expected) if n in fallback})
             if set(recipe["clips"]) != expected:
                 raise ValueError(f"缺少可重定向的人形轨道：{expected - recipe['clips'].keys()}")
             label = f"VRChat 动作 {first+1}–{first+len(takes)} / {len(catalog['clips'])}"

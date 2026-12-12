@@ -139,7 +139,6 @@
 !/vrc/Editor/BPHandPoseCheck.cs
 !/vrc/Editor/BPMouthPlayback.cs
 !/vrc/tests/test_studio_export.py
-!/vrc/creation_transitions.json
 !/vrc/tests/test_cloth_export.py
 
 !/tools/wardrobe.py

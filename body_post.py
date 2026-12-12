@@ -45,7 +45,7 @@ def mark_body_surfaces(scene):
             if mat not in bound:
                 bound[mat] = False
                 if any(PARENT.search(props) for props in material_chain(mat.name)):
-                    detail = textures(re.sub(r"\.\d{3}$", "", mat.name)).get("Packed detail")
+                    detail = textures(mat.name).get("Packed detail")
                     if detail and mat.use_nodes and mat.surface_render_method != "BLENDED":
                         bound[mat] = bind_material(mat, detail)
                     else:

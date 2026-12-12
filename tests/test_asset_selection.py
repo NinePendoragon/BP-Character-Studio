@@ -21,6 +21,7 @@ class AssetSelectionTests(unittest.TestCase):
         self.root = Path(folder.name)
         paths.asset_index.cache_clear()
         paths.mesh_refs.clear()
+        paths.material_dirs.clear()
         paths.quality_notes.clear()
 
     def write(self, relative, data=b'test'):
@@ -270,6 +271,42 @@ class AssetSelectionTests(unittest.TestCase):
             self.assertIsNone(paths.mesh_file('Mesh', required=False))
         self.write('Game/Other/Makeup.tga')
         self.assertIsNone(mask_path(self.root, '/Game/Expected/Makeup'))
+
+    def test_same_material_name_is_scoped_to_each_imported_mesh(self):
+        from materials import material_chain
+        from save_colors import authored_colors
+
+        name = "M_CH_F000_bdl_mdn_001_03_out"
+        parts = ("Upper/F000_bdu_mdn_001_02", "Lower/F000_bdl_mdn_001_03")
+        for index, part in enumerate(parts):
+            folder = f"Game/Character/Creation/F000/{part}"
+            mesh = self.write(f"{folder}/Model/part.gltf")
+            self.write(f"{folder}/Material/{name}.props.txt", (
+                f"ParameterInfo = {{ Name=BaseColorTexture }} ParameterValue = Texture2D'/Game/D{index}.D{index}'\n"
+                f"Name=BaseColor_Black }} ParameterValue = {{ R={index}, G=0, B=0, A=1 }}").encode())
+            self.write(f"Game/D{index}.tga")
+            self.write(f"{folder}/Material/{name}.mat", f"Diffuse=D{index}".encode())
+            paths.bind_material(self.root, name if not index else name + ".001", mesh)
+        with patch("materials.CACHE", self.root), patch("save_colors.CACHE", self.root):
+            for index, instance in enumerate((name, name + ".001")):
+                self.assertEqual(textures(instance)["Base Color"], self.root / f"Game/D{index}.tga")
+                self.assertIn(f"/Game/D{index}.", next(material_chain(instance)))
+                self.assertEqual(authored_colors(instance)["Black"], (index, 0, 0))
+                self.assertEqual(paths.material_asset(self.root, instance, ".mat").read_text(), f"Diffuse=D{index}")
+            paths.material_dirs.clear()
+            with self.assertRaisesRegex(ValueError, "游戏资源重名"):
+                textures(name)
+
+    def test_missing_local_material_metadata_does_not_mix_outfits(self):
+        mesh = self.write("Game/Lower/Model/part.gltf")
+        self.write("Game/Lower/Material/Fabric.mat", b"Diffuse=Lower")
+        image = self.write("Game/Lower/Texture/Lower.tga")
+        self.write("Game/Upper/Material/Fabric.props.txt",
+                   b"ParameterInfo = { Name=BaseColorTexture } ParameterValue = Texture2D'/Game/Upper/D.D'")
+        self.write("Game/Upper/D.tga")
+        paths.bind_material(self.root, "Fabric", mesh)
+        with patch("materials.CACHE", self.root):
+            self.assertEqual(textures("Fabric"), {"Base Color": image})
 
     def test_material_fetch_uses_game_reference_despite_duplicate_texture(self):
         self.write('Game/Material/Coat.props.txt',
