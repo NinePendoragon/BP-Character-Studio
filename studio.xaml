@@ -96,6 +96,7 @@
             <StackPanel>
               <TextBlock Style="{StaticResource Heading}" Text="导出选项" Margin="0,0,0,4"/>
               <CheckBox x:Name="Outlines" Content="使用游戏原版描边"/>
+              <CheckBox x:Name="Accessories" Content="导出配饰" ToolTip="跟随存档穿戴。动态配饰在 Blender 动作中烘焙，VRChat 试穿包使用实时物理。"/>
               <CheckBox x:Name="ExportVRC" Content="同时生成 VRChat PC 试穿包（.unitypackage）"/>
               <CheckBox x:Name="GameActions" Content="包含游戏动作包"/>
               <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#536763" TextWrapping="Wrap"

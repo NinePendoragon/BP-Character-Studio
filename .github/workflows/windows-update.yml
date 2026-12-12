@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.5'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.6'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,22 +27,29 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.5
+          test "$tag" = v0.1.1-beta.6
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.5.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.6.zip，完整解压后运行 BP-Character-Studio.exe。
 
-          - 启动器新增导出进度和动作批次计数。可独立选择 VRChat PC 试穿包和游戏动作包，默认关闭。
-          - 支持将角色、材质、人形绑定和表情导入 Unity。勾选动作包后会生成对应角色的动作菜单。重复导出或换装时可复用匹配的动作缓存。
-          - 改进远距离面部贴图、表情法线和口腔描边同步。为支持的衣装补充防内陷和自碰撞约束。
+          - 新增「导出配饰」，默认关闭。按存档穿戴、体型和挂点装配头饰、耳饰、尾巴、戒指等，保留材质分段、染色和骨骼权重。
+          - Blender 勾选「包含游戏动作包」后，匹配的配饰摆动会烘焙到身体动作。VRChat PC 使用 PhysBone，无需勾选动作包即可生成动态配饰。
+          - 更新面部表情与描边、冬装布料和坐姿校准。动作菜单增加「未实装」分类，跳过只适合椅子的上半身片段。
 
-          VRChat PC 功能仍在测试。将生成的 .unitypackage 导入 VCC 的 Windows PC Avatars 项目，在 Unity 选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，再执行 Build & Test。镜中远景和冬装跑动效果仍待客户端验证。
+          导出需准备 Blender 4.4、兼容的 UModel、本机游戏资源及角色 JSON。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖和操作说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.6/README.md)。
+
+          旧模型请重新导出。配饰摆动、碰撞和换装后的穿模仍需实机验证。此版本保留在测试渠道。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · VRChat PC 试穿与动作包" \
+            --title "BP Character Studio $tag · 配饰导出与尾巴物理" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"
           sha256sum "$RUNNER_TEMP/$asset"
-          gh release view "$tag" --json url,isDraft,isPrerelease,assets
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
+          jq '{html_url,tag_name,draft,prerelease,assets:[.assets[] | {name,size,digest,browser_download_url}]}' "$RUNNER_TEMP/release.json"
+          jq -e --arg name "$asset" --arg commit "$GITHUB_SHA" --arg digest "sha256:$(sha256sum "../$asset" | cut -d' ' -f1)" '
+            .draft == false and .prerelease == true and .target_commitish == $commit and
+            any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)
+          ' "$RUNNER_TEMP/release.json"

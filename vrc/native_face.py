@@ -251,6 +251,71 @@ def set_fbx_shape_normals(tree, positions, mapping, surface, poses):
         raise ValueError("FBX 缺少原始面部形态键：" + ", ".join(sorted(set(poses) - finished)))
 
 
+def write_face_normals(tree, fbx, target, *, brow_uv=None, brow_material=None):
+    """Keep native FBX shape normal deltas independent of Unity's FBX conversion.
+
+    Unity splits a control point at UV seams and may reorder the vertices. Match
+    all copies by position and first UV, in the local space of the Unity mesh.
+    """
+    import hashlib
+
+    def child(node, tag):
+        return next(e for e in node.elems if e.id == tag)
+
+    objects = child(tree, b"Objects").elems
+    parents = {c.props[1]: c.props[2] for c in child(tree, b"Connections").elems if c.props[0] == b"OO"}
+    shapes = [o for o in objects if o.id == b"Geometry" and o.props[2] == b"Shape"]
+    owners = {parents[parents[parents[s.props[0]]]] for s in shapes}
+    if len(owners) != 1:
+        raise ValueError("原生表情必须属于同一个角色网格")
+    mesh = next(o for o in objects if o.id == b"Geometry" and o.props[0] in owners)
+    positions = np.asarray(child(mesh, b"Vertices").props[0]).reshape(-1, 3)
+    corners = np.asarray(child(mesh, b"PolygonVertexIndex").props[0])
+    corners = np.where(corners < 0, ~corners, corners)
+    layer = child(mesh, b"LayerElementUV")
+    uv = np.asarray(child(layer, b"UV").props[0], dtype=np.float32).reshape(-1, 2)
+    texcoords = uv[np.asarray(child(layer, b"UVIndex").props[0])]
+    if len(corners) != len(texcoords):
+        raise ValueError("角色网格 UV 与面角数量不一致")
+
+    def unity_vector(v):
+        return {"x": -float(v[0]), "y": float(v[1]), "z": float(v[2])}
+
+    point_ids, frames = {}, []
+    for shape in shapes:
+        name = shape.props[1].split(b"\0")[0].decode()
+        ids = np.asarray(child(shape, b"Indexes").props[0])
+        delta = np.asarray(child(shape, b"Normals").props[0]).reshape(-1, 3)
+        if len(ids) != len(delta) or not np.isfinite(delta).all():
+            raise ValueError("表情法线数据无效 " + name)
+        changed = np.linalg.norm(delta, axis=1) > 1e-6
+        frames.append({"name": name,
+                       "indices": [point_ids.setdefault(int(i), len(point_ids)) for i in ids[changed]],
+                       "normals": [unity_vector(d) for d in delta[changed]]})
+
+    if brow_uv and brow_material:
+        for vertex in brow_uv:
+            point_ids.setdefault(vertex, len(point_ids))
+    charts = [set() for _ in point_ids]
+    for corner, tex in zip(corners, texcoords):
+        if corner in point_ids:
+            charts[point_ids[corner]].add(tuple(tex))
+    if any(not chart for chart in charts):
+        raise ValueError("表情控制点缺少 UV")
+    points = [{"position": unity_vector(positions[i]),
+               "uv": [{"x": float(x), "y": float(y)} for x, y in sorted(charts[j])]}
+              for i, j in point_ids.items()]
+    with fbx.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if brow_uv and brow_material:
+        # Use FBX positions and atlas seams for correspondence, never Unity vertex indices.
+        brow = [dict(points[point_ids[j]], native={"x": u, "y": v}) for j, (u, v) in brow_uv.items()]
+        target.with_name("BrowInk.json").write_text(json.dumps(
+            dict(brow_material, sha256=digest, points=brow), allow_nan=False, separators=(",", ":")), encoding="utf-8")
+    target.write_text(json.dumps({"version": 1, "sha256": digest, "points": points, "frames": frames},
+                                 allow_nan=False, separators=(",", ":")), encoding="utf-8")
+
+
 def write_fbx_tree(path, tree, version, encoder):
     methods = dict(zip("BCZYILDFRSilfdbc", (
         "bool", "char", "int8", "int16", "int32", "int64", "float64", "float32",

@@ -17,7 +17,7 @@ def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
-def select_commands(template, available, gender):
+def select_commands(template, available, gender, extras=None):
     """Resolve complete command sequences against this character's actual action names."""
     names = {n.casefold(): n for n in available}
     resolved = {}
@@ -28,6 +28,11 @@ def select_commands(template, available, gender):
             resolved[source] = names[candidate.casefold()]
     commands, used, skipped = [], set(), []
     for command in template["commands"]:
+        # Chair overlays assume a seated lower body supplied by the game.
+        # Match the terminal suffix only, never SitAgura, SitSide, etc.
+        if (command["group"] == "坐姿" and command["source"].casefold().endswith("_sit")
+                and command["main"].casefold().endswith("_sit")):
+            continue
         phases = {k: command[k] for k in ("start", "main", "end") if command.get(k)}
         if any(n not in resolved for n in phases.values()):
             skipped.append(command["label"])
@@ -41,6 +46,22 @@ def select_commands(template, available, gender):
         name = resolved[t["name"]]
         # The female notify table only describes these exact source sequences.
         clips.append(t | {"name": name, "events": t["events"] if name.lower() == t["name"].lower() else []})
+    if extras:
+        # Keep the original command IDs and facial phase order. Resolve each
+        # extra as a whole so a missing exit never mixes two body variants.
+        takes = {t["name"]: t for t in extras["clips"]}
+        for row in extras["commands"]:
+            command = row.copy()
+            female = command.pop("female", None)
+            common = {k: command[k] for k in ("start", "main", "end") if k in command}
+            variants = (female, common) if female and gender == 1 else (common,)
+            phases = next((v for v in variants if all(n.casefold() in names for n in v.values())), None)
+            if not phases:
+                skipped.append("未实装·" + command["label"])
+                continue
+            commands.append(command | {k: names[n.casefold()] for k, n in phases.items()})
+            for n in phases.values():
+                clips.append(takes[n] | {"name": names[n.casefold()]})
     if not commands:
         raise ValueError("所选角色的 Blender 动作与游戏指令清单没有可播放的组合。")
     return {"commands": commands, "clips": clips}, skipped
@@ -180,7 +201,10 @@ def export_commands(body, rig, stage):
                 break
         else:
             fallback = {n: clip for n, clip in extra["clips"].items() if n not in available}
-    catalog, skipped = select_commands(read(HERE / "commands.json"), available.keys() | fallback.keys(), appearance.get("gender"))
+    catalog, skipped = select_commands(read(HERE / "commands.json"), available.keys() | fallback.keys(),
+                                       appearance.get("gender"), read(HERE / "extra_commands.json"))
+    extras = sum(c["group"] == "未实装" for c in catalog["commands"])
+    print(f"VRChat 动作包共 {len(catalog['commands'])} 项，其中未实装分类 {extras} 项。", flush=True)
     for take in catalog["clips"]:
         name = take["name"]
         if name in available:
@@ -270,10 +294,39 @@ def pack_scene(stage, target, model_name, digest):
     assets.update({ROOT + "/" + p.name: p for p in HERE.glob("*.shader")})
     label = "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
     mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
-    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-{mode}-surface2"
+    # Unity reopens an existing TryOn scene without rebuilding its mesh or Cloth.
+    surface = "surface3"
+    if mode == "actions":
+        surface = "surface9"
+    elif (stage / "BrowInk.json").is_file():
+        surface = "surface7"
+    elif (stage / "FaceNormals.json").is_file():
+        surface = "surface6"
+    elif (stage / "Garments.json").is_file():
+        garments = read(stage / "Garments.json")["garments"]
+        winter = any(g.get("asset") == "SK_CH_F000_bdu_wnt_001_02_Clothing_0" for g in garments)
+        surface = "surface5" if winter else "surface4"
+    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-{mode}-{surface}"
     write(stage / "StudioExport.json", {"name": model_name})
     assets.update({folder + "/" + p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()})
     write_assets(assets, target)
+
+
+def package_accessories(stage, mounts):
+    """Check actual exported chains, including the driver of each collision plane."""
+    report = read(stage / "GarmentChains.json")
+    notes = []
+    for slot, mount in mounts.items():
+        chains = [row for row in report["chains"] if row["slot"] == slot]
+        roots = sorted(row["bones"][0] for row in chains)
+        expected = sorted(f"{slot}_{root}" for root in mount.get("chains", []))
+        if roots != expected:
+            notes.append(f"{slot} 配饰物理骨链不完整，预期 {expected}，实际 {roots}")
+        planes = sum(1 for row in chains for hull in row["colliders"] if hull.get("plane"))
+        if planes != mount.get("planes", 0):
+            notes.append(f"{slot} 配饰碰撞平面数量不符，请检查 GarmentChains.json")
+    write(stage / "Accessories.json", mounts)
+    return notes
 
 
 def export_package(model, actions):
@@ -304,6 +357,8 @@ def export_package(model, actions):
         if not (stage / "FaceShapes.json").exists():
             raise RuntimeError("当前角色缺少可导出的面部形态键。")
         notes = prepare_mouth(stage, appearance, parts, catalog, digest)
+        if scene.get("bp_accessories"):
+            notes.extend(package_accessories(stage, json.loads(scene["bp_accessories"])))
         if (stage / "SkippedCommands.json").exists():
             notes.append("当前骨架未导出的动作指令：" + "、".join(read(stage / "SkippedCommands.json")))
         progress("封装 Unity 试穿包")

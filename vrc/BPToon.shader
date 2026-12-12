@@ -18,6 +18,8 @@ Shader "BP Character Studio/PC Toon" {
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
+        [HideInInspector] _BrowDI ("Face line control (alpha)", 2D) = "white" {}
+        [HideInInspector] _BrowInk ("Face line color", Vector) = (0,0,0,1)
         _EarInkDI ("Ear line control (alpha)", 2D) = "white" {}
         _EarDistances ("Ear near, middle and far (m)", Vector) = (0.005,3,60,0)
         _EarWidths ("Ear widths", Vector) = (1,0.4,0.2,0)
@@ -81,6 +83,8 @@ Shader "BP Character Studio/PC Toon" {
             #include "AutoLight.cginc"
 
             sampler2D _MainTex, _ShadowTex;
+            sampler2D _BrowDI;
+            float4 _BrowInk;
             float4 _MainTex_TexelSize;
             sampler2D _LashCoverage, _IrisDiffuse, _IrisSpec;
             float4 _IrisEmission;
@@ -167,17 +171,24 @@ Shader "BP Character Studio/PC Toon" {
             }
             half4 frag(Varyings i) : SV_Target {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-                half4 texel = tex2D(_MainTex, i.uv);
                 #if defined(BP_NATIVE_IRIS)
-                texel.rgb = tex2D(_IrisDiffuse, i.nativeUV.xy).rgb;
-                #elif defined(BP_NATIVE_LASH)
+                // The iris silhouette is geometry. Atlas mipmaps contain unrelated
+                // cutouts next to these small islands and can expose the sclera.
+                half4 texel = half4(tex2D(_IrisDiffuse, i.nativeUV.xy).rgb, 1);
+                #else
+                half4 texel = tex2D(_MainTex, i.uv);
+                #if defined(BP_NATIVE_LASH)
                 texel.a = tex2D(_LashCoverage, i.nativeUV.xy).r;
+                #endif
                 #endif
                 half4 shadowTexel = tex2D(_ShadowTex,i.uv);
                 #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK)
                 float2 px = i.uv * _MainTex_TexelSize.zw;
                 float footprint = max(length(ddx(px)), length(ddy(px)));
-                if (i.faceShade.z < -3) {
+                bool brow = i.faceShade.z < -7.5;
+                if (brow) {
+                    texel.a = 1;
+                } else if (i.faceShade.z < -3) {
                     float3 lit = i.faceLit, shade = float3(i.faceShade.xy, -4-i.faceShade.z);
                     #if defined(UNITY_COLORSPACE_GAMMA)
                     lit = LinearToGammaSpace(lit);
@@ -189,9 +200,13 @@ Shader "BP Character Studio/PC Toon" {
                     texel.a = 1;
                 }
                 #endif
+                #if defined(BP_NATIVE_IRIS)
+                half coverage = 1;
+                #else
                 half edge = max(fwidth(texel.a), 0.001);
                 half coverage = saturate((texel.a - _Cutoff) / edge + 0.5);
                 clip(texel.a - _Cutoff);
+                #endif
                 half3 n = normalize(i.normal);
                 UNITY_LIGHT_ATTENUATION(atten, i, i.worldPos);
                 half band;
@@ -267,6 +282,18 @@ Shader "BP Character Studio/PC Toon" {
                 ink = LinearToGammaSpace(ink);
                 #endif
                 color.rgb = lerp(color.rgb, ink, saturate(amount));
+                #endif
+                #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK)
+                // AvatarFace uses MipBias -1 and DI.a > .5 as the keep bit.
+                // Composite ink after lighting without clipping or fading the geometry.
+                if (brow) {
+                    float alpha = tex2Dbias(_BrowDI, float4(i.faceLit.xy, 0, -1)).a;
+                    float3 pigment = _BrowInk.rgb;
+                    #if defined(UNITY_COLORSPACE_GAMMA)
+                    pigment = LinearToGammaSpace(pigment);
+                    #endif
+                    color.rgb = alpha > .5 ? color.rgb : pigment;
+                }
                 #endif
                 UNITY_APPLY_FOG(i.fogCoord,color);
                 return color;
@@ -373,7 +400,7 @@ Shader "BP Character Studio/PC Toon" {
             #pragma fragment shadowFrag
             #pragma multi_compile_shadowcaster
             #pragma multi_compile_instancing
-            #pragma shader_feature_local _ BP_NATIVE_LASH
+            #pragma shader_feature_local _ BP_NATIVE_IRIS BP_NATIVE_LASH
             #include "UnityCG.cginc"
             struct ShadowVaryings {
                 V2F_SHADOW_CASTER;
@@ -401,7 +428,7 @@ Shader "BP Character Studio/PC Toon" {
             float4 shadowFrag(ShadowVaryings i) : SV_Target {
                 #if defined(BP_NATIVE_LASH)
                 clip(tex2D(_LashCoverage,i.uv).r - _Cutoff);
-                #else
+                #elif !defined(BP_NATIVE_IRIS)
                 if (i.paletteTag >= -3) clip(tex2D(_MainTex,i.uv).a - _Cutoff);
                 #endif
                 SHADOW_CASTER_FRAGMENT(i)

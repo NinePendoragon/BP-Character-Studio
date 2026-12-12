@@ -1,5 +1,8 @@
 import json
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -9,6 +12,33 @@ from vrc import studio_export as studio
 
 
 class StudioExportTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cpp"), "shader variant checks need cpp")
+    def test_native_iris_coverage_is_independent_of_atlas_in_both_passes(self):
+        shader = (studio.HERE / "BPToon.shader").read_text(encoding="utf-8")
+        source = re.sub(r"^ *#include.*$", "", shader, flags=re.M)
+        for variant in ("BP_NATIVE_IRIS", "BP_NATIVE_LASH", "BP_NATIVE_HAIR", "BP_SURFACE_INK", "DEFAULT"):
+            with self.subTest(variant=variant):
+                code = subprocess.check_output(["cpp", "-P", "-D" + variant], input=source, text=True)
+                forward = code.split("half4 frag(")[1].split("ENDCG")[0]
+                shadow = code.split("float4 shadowFrag(")[1].split("ENDCG")[0]
+                if variant == "DEFAULT":
+                    self.assertIn("tex2Dbias(_BrowDI", forward)
+                    self.assertIn("alpha > .5 ? color.rgb : pigment", forward)
+                    self.assertNotIn("_BrowDI", shadow)
+                else:
+                    self.assertNotIn("tex2Dbias(_BrowDI", forward)
+                if variant == "BP_NATIVE_IRIS":
+                    self.assertIn("tex2D(_IrisDiffuse", forward)
+                    self.assertIn("tex2D(_IrisSpec", forward)
+                    for body in (forward, shadow):
+                        self.assertNotIn("clip(", body)
+                        self.assertNotIn("tex2D(_MainTex", body)
+                else:
+                    for body in (forward, shadow):
+                        self.assertIn("clip(", body)
+                        if variant == "BP_NATIVE_LASH":
+                            self.assertIn("tex2D(_LashCoverage", body)
+
     def test_launcher_choices_independent(self):
         root = studio.HERE.parent
         layout = ET.parse(root / 'studio.xaml')
@@ -23,7 +53,20 @@ class StudioExportTests(unittest.TestCase):
         template = studio.read(studio.HERE / 'commands.json')
         names = [t['name'] for t in template['clips']]
         result, skipped = studio.select_commands(template, names, 1)
-        self.assertEqual(result, template)
+        seated = [c for c in result['commands'] if c['group'] == '坐姿']
+        self.assertEqual([c['id'] for c in seated],
+                         [42,54,55,56,57,58,74,105,106,107,108,158,163,164,182,185])
+        self.assertEqual(len(result['commands']), 136)
+        self.assertEqual(len(result['clips']), 288)
+        self.assertFalse(any(t['name'].lower().endswith('_sit') for t in result['clips']))
+        standing = {c['source'].lower() for c in result['commands'] if c['group'] == '站姿'}
+        for c in template['commands']:
+            if c not in result['commands']:
+                self.assertEqual(c['group'], '坐姿')
+                self.assertIn(c['source'][:-4].lower(), standing)
+        male, missing = studio.select_commands(template, [n.replace('AS_F000_', 'AS_M000_') for n in names], 0)
+        self.assertFalse(missing)
+        self.assertEqual([c['id'] for c in male['commands']], [c['id'] for c in result['commands']])
         self.assertEqual(skipped, [])
         cut = next(c['end'] for c in result['commands'] if c.get('end'))
         result, skipped = studio.select_commands(template, set(names) - {cut}, 1)
@@ -31,6 +74,96 @@ class StudioExportTests(unittest.TestCase):
         self.assertFalse(any(cut in c.values() for c in result['commands']))
         self.assertEqual({t['name'] for t in result['clips']},
                          {c[k] for c in result['commands'] for k in ('start','main','end') if c.get(k)})
+
+    def test_extra_menu_sequences_keep_original_ids_and_face_phases(self):
+        template = studio.read(studio.HERE / "commands.json")
+        extras = studio.read(studio.HERE / "extra_commands.json")
+        for gender in (0, 1):
+            names = {t["name"] for t in template["clips"] + extras["clips"]}
+            if gender == 0:
+                names = {n.replace("AS_F000_", "AS_M000_") for n in names}
+            old, _ = studio.select_commands(template, names, gender)
+            result, missed = studio.select_commands(template, names, gender, extras)
+            self.assertFalse(missed)
+            for key in ("commands", "clips"):
+                self.assertEqual(old[key], result[key][:len(old[key])])
+            ids = [row["id"] for row in result["commands"]]
+            self.assertEqual(len(set(ids)), 179)
+            self.assertTrue(all(0 < n <= 255 for n in ids))
+            commands = result["commands"][len(old["commands"]):]
+            self.assertEqual(len(commands), 43)
+            self.assertTrue(all(c["group"] == "未实装" for c in commands))
+            self.assertEqual([sum(c["section"] == key for c in commands)
+                              for key in ("独立动作", "结算待机", "任务动作")], [7, 3, 33])
+            takes = result["clips"][len(old["clips"]):]
+            used = [c[k] for c in commands for k in ("start", "main", "end") if k in c]
+            self.assertEqual(len(set(used)), 58)
+            self.assertEqual([t["name"] for t in takes], used)
+            self.assertFalse(any(n.lower().endswith("_sit") for n in used))
+            self.assertTrue(all(t["seconds"] > 0 for t in takes))
+            events = [(t, e) for t in takes for e in t["events"]]
+            self.assertEqual(len(events), 36)
+            self.assertTrue(all(0 <= e["start"] < e["end"] <= t["seconds"] + .001 for t, e in events))
+            self.assertTrue(all(c.get("ground") for c in commands if c["label"] in ("蹲下", "伏地致歉")))
+            self.assertIn("AS_F000_QST_EMO_Talk000" if gender else "AS_C000_QST_EMO_Talk00", used)
+            self.assertTrue(all(c["loop"] for c in commands if c.get("start")))
+            self.assertTrue(all("female" not in c for c in commands))
+
+    def test_extra_selection_falls_back_as_a_unit_and_skips_missing_exit(self):
+        extras = studio.read(studio.HERE / "extra_commands.json")
+        names = {t["name"] for t in extras["clips"]}
+        names.remove("AS_F000_QST_EMO_ApplauseEnd")
+        names.remove("AS_C000_FFF_EMO_Dance01End")
+        result, missed = studio.select_commands({"commands": [], "clips": []}, names, 1, extras)
+        self.assertEqual(missed, ["未实装·舞蹈 01"])
+        used = {t["name"] for t in result["clips"]}
+        self.assertFalse(any("Dance01" in n or n.startswith("AS_F000_QST_EMO_Applause") for n in used))
+        self.assertTrue(all("AS_C000_QST_EMO_Applause" + suffix in used for suffix in ("Start", "", "End")))
+
+    def test_accessory_manifest_and_plane_survive_model_only_package(self):
+        mounts = {"accessory1":{"anchor":"Head_J"}, "accessory8":{"chains":["tip"], "planes":1}}
+        chain = {"slot":"accessory8", "bones":["accessory8_tip"],
+                 "colliders":[{"plane":True, "bone":"accessory8_Root_J"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            stage.mkdir()
+            studio.write(stage / "GarmentChains.json", {"chains":[chain]})
+            self.assertEqual(studio.package_accessories(stage, mounts), [])
+            target = Path(tmp) / "tail.unitypackage"
+            studio.pack_scene(stage, target, "test", "abcd")
+            with tarfile.open(target) as archive:
+                files = {Path(archive.extractfile(n).read().decode()).name: n.split("/")[0] + "/asset"
+                         for n in archive.getnames() if n.endswith("/pathname")}
+                self.assertEqual(json.load(archive.extractfile(files["Accessories.json"])), mounts)
+                self.assertEqual(json.load(archive.extractfile(files["GarmentChains.json"]))["chains"], [chain])
+                self.assertIn("BPGarmentChains.cs", files)
+            chain.update(bones=["accessory1_tip"], colliders=[])
+            studio.write(stage / "GarmentChains.json", {"chains":[chain]})
+            self.assertEqual(len(studio.package_accessories(stage, mounts)), 2)
+
+    def test_cloth_update_uses_fresh_scene_with_shared_editor_scripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            stage.mkdir()
+            (stage / "Avatar.fbx").write_bytes(b"model")
+            target = Path(tmp) / "coat.unitypackage"
+            studio.write(stage / "Garments.json", {"garments": [{"coefficientVersion": 3, "linearDrag": .4}]})
+            studio.pack_scene(stage, target, "冬装", "abcd")
+            with tarfile.open(target) as archive:
+                paths = {archive.extractfile(n).read().decode(): n.split("/")[0]
+                         for n in archive.getnames() if n.endswith("/pathname")}
+                directory = "Assets/BPCharacterStudio/Exports/冬装-abcd-model-surface4/"
+                self.assertIn(directory + "Avatar.fbx", paths)
+                payload = archive.extractfile(paths[directory + "Garments.json"] + "/asset")
+                self.assertEqual(json.load(payload)["garments"][0]["linearDrag"], .4)
+                self.assertTrue(any(p.endswith("/Editor/BPGarmentPhysics.cs") for p in paths))
+
+            studio.write(stage / "Garments.json", {"garments": [{"asset": "SK_CH_F000_bdu_wnt_001_02_Clothing_0"}]})
+            studio.pack_scene(stage, target, "冬装", "abcd")
+            with tarfile.open(target) as archive:
+                paths = [archive.extractfile(n).read().decode() for n in archive.getnames() if n.endswith("/pathname")]
+                self.assertIn(directory.replace("surface4", "surface5") + "Avatar.fbx", paths)
+                self.assertTrue(any(p.endswith("/Editor/BPWinterHem.cs") for p in paths))
 
     def test_model_and_action_assets_are_isolated(self):
         reference = studio.read(studio.HERE / 'legacy_role1/MouthPlayback.json')
@@ -42,12 +175,17 @@ class StudioExportTests(unittest.TestCase):
             stage.mkdir()
             studio.write(stage / 'FaceShapes.json', {'shapes': [{'name': s} for s in shapes]})
             (stage / 'Avatar.fbx').write_bytes(b'model')
+            studio.write(stage / 'FaceNormals.json', {'version': 1})
+            studio.write(stage / "BrowInk.json", {"points": []})
             common = None
             for actions in (False, True):
-                catalog = studio.read(studio.HERE / 'commands.json') if actions else None
+                template = studio.read(studio.HERE / 'commands.json')
+                extras = studio.read(studio.HERE / 'extra_commands.json')
+                names = [t['name'] for t in template['clips'] + extras['clips']]
+                catalog = studio.select_commands(template, names, 1, extras)[0] if actions else None
                 studio.prepare_mouth(stage, {'gender': 1, 'voice_id': 3}, {'mouth': 'SK_CH_F100_mou_01_101'}, catalog, 'abcd')
                 data = studio.read(stage / 'Editor/MouthPlayback.json')
-                self.assertEqual(len(data['takes']), 297 if actions else 0)
+                self.assertEqual(len(data['takes']), 229 if actions else 0)
                 if actions:
                     studio.write(stage / 'Editor/Commands.json', catalog)
                     (stage / 'Editor/Motion01.bytes').write_bytes(b'take')
@@ -59,8 +197,12 @@ class StudioExportTests(unittest.TestCase):
                 self.assertEqual(any(p.endswith('/Commands.json') for p in paths), actions)
                 self.assertEqual(any(p.endswith('/Motion01.bytes') for p in paths), actions)
                 folder = next(p for p in paths if p.endswith('/Avatar.fbx'))
-                self.assertIn('-actions-surface2/' if actions else '-model-surface2/', folder)
+                self.assertIn('-actions-surface9/' if actions else '-model-surface7/', folder)
                 scripts = {p: guid for p, guid in paths.items() if p.endswith(('.shader', '.cs'))}
+                self.assertTrue(any(p.endswith('/Editor/BPGroundMotion.cs') for p in scripts))
+                self.assertIn(folder.replace('/Avatar.fbx', '/FaceNormals.json'), paths)
+                self.assertIn(folder.replace('/Avatar.fbx', '/BrowInk.json'), paths)
+                self.assertTrue(any(p.endswith('/Editor/BPFaceNormals.cs') for p in scripts))
                 if common:
                     self.assertEqual(common, scripts)
                 common = scripts

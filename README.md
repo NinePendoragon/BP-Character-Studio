@@ -1,76 +1,111 @@
 # BP Character Studio
 
-在 Windows 上将《蓝色协议》的角色存档 JSON 导出为可编辑的 Blender 模型。工具根据存档中的部件、体型和配色选择，从玩家本机的游戏包读取网格、贴图和材质参数。一个存档包含多个角色时，每个角色单独生成一个 `.blend` 文件。
+把《蓝色协议》的角色存档 JSON 导出为可编辑的 Blender 模型。每个角色生成一个 `.blend`，内含网格、骨架、材质和打包贴图。可以按存档穿戴配饰、加入游戏动作，也可以同时生成 VRChat PC 试穿包。
 
-本工具在我的监督下由 GPT 完成。
+**本工具在我的监督下由 GPT 完成。**
 
-## 快速开始
+[下载 Windows x64 测试版 v0.1.1-beta.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.6/BP-Character-Studio-v0.1.1-beta.6.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.6) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
 
-1. 从本仓库的 **Releases** 下载对应版本的 Windows 压缩包，完整解压到有写入权限的目录。
-2. 准备 Blender 4.4.1、能够读取对应版本游戏包的 UModel，以及游戏安装目录中的 `BLUEPROTOCOL\Content\Paks`。
-3. 双击 `BP-Character-Studio.exe`，选择角色存档 JSON。展开「依赖与路径」，补全界面中缺少的路径。游戏包需要解密时可在这里填写 AES 密钥。FModel 为可选项，已有匹配配置时工具可以从中读取密钥。
-4. 读取存档后，在「导出角色」中选择全部角色，或按编号和名字选一个角色。按需勾选「使用游戏原版描边」，点击「开始导出」。完成后双击「导出结果」中的文件名。生成的文件位于工具目录下的 `output`。
+> 需要配饰或 VRChat 试穿时，请下载 **beta.6** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
 
-选中导出结果中的角色可以查看缺失资源和近似配色提示。Blender 的场景自定义属性 `bp_export_report` 记录该角色使用的缓存版本、网格路径、各染色材质的颜色来源和贴图路径。首次使用新版或更换游戏包后会重新提取所需资源，后续导出复用对应版本的缓存。
+## 需要准备什么
 
-## 同时导出 VRChat PC 角色
+### 导出 Blender 模型和 Unity 试穿包
 
-v0.1.1-beta.5 测试版提供两个独立选项，默认关闭。每次导出都保存包含角色和骨架的 `.blend`。
+| 依赖 | 准备方法 |
+| --- | --- |
+| Windows x64 | 启动器使用 Windows PowerShell 和 WPF。解压到可以写入文件的文件夹，给模型、贴图和缓存留出空间。 |
+| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐项目使用过的 **4.4.1**。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
+| [UModel / UE Viewer](https://www.gildor.org/en/projects/umodel) | 使用能读取本机游戏包的 Windows 版本，保留配套 DLL。在「UModel」一栏选择实际的 EXE，例如 `umodel_64.exe`。不同构建对材质和游戏包的支持可能不同。 |
+| 本机游戏资源 | 在「游戏包目录」选择含 `.pak` 的 `BLUEPROTOCOL\Content\Paks` 文件夹。存档只记录外观选择，模型和贴图需要从本机游戏资源读取。 |
+| 角色存档 JSON | 支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
+| 加密游戏包所需配置 | 仅在本机资源需要时使用自己有权使用的 AES 密钥。可在「依赖与路径」中填写，手动输入只用于本次导出。已有匹配配置时也可使用本机环境变量或 FModel，FModel 为可选项。 |
 
-| 同时生成 VRChat PC 试穿包 | 包含游戏动作包 | 输出 |
+发布包不含游戏资源、玩家存档、密钥或上述第三方软件。**生成 `.unitypackage` 也由 Blender 完成**，到导入和试穿时才需要 Unity。
+
+### 仅在 VRChat PC 试穿时追加
+
+- 通过 [VRChat Creator Companion（VCC）](https://vcc.docs.vrchat.com/) 创建 **Avatars** 项目，使用 Windows PC 构建目标，并安装 VRChat SDK - Avatars。
+- 本项目使用 **Unity 2022.3.22f1**，参考工程的 Avatars SDK 和 Base SDK 均为 **3.10.6**。Unity 版本请核对 [VRChat 官方版本说明](https://creators.vrchat.com/sdk/upgrade/current-unity-version/)。SDK 版本号供排查兼容问题参考。
+- 本地试穿需要 VRChat PC 客户端。支持桌面模式，无需 VR 头显。当前试穿包面向 PC，未验证 Quest 或 Android。
+- 工具生成的包已带 PC Toon 着色器和 Unity 编辑器脚本。导入时保留这些文件。
+
+## 第一次导出
+
+1. 双击 `BP-Character-Studio.exe`，点「选择 JSON…」，在「导出角色」中选一个角色或全部角色。也可以把 JSON 拖到 EXE 上。
+2. 展开「依赖与路径」，核对 Blender、UModel 和游戏包目录。第一次建议先选一个角色，保留默认选项。
+3. 按下表勾选需要的功能，点击「开始导出」。可在进度条查看当前阶段，展开「运行日志与反馈」查看详情。
+4. 完成后点「打开输出目录」。文件保存在工具目录的 `output` 下，文件名带角色编号和时间戳。再次导出会生成新文件。
+
+| 导出选项 | 首次默认 | 勾选后的效果 |
 | --- | --- | --- |
-| 关 | 关 | Blender 模型 |
-| 关 | 开 | Blender 模型内包含游戏动作和脸部姿势 |
-| 开 | 关 | Blender 模型，以及包含模型、材质、绑定和基础面部控制的 Unity 包 |
-| 开 | 开 | Blender 模型和带动作菜单的 Unity 包，含当前角色能匹配的站姿、坐姿和舞蹈等游戏指令 |
+| 使用游戏原版描边 | 开 | 使用能解析的游戏描边面、颜色和顶点权重。可在 Blender 的「角色描边」修改器中切换。 |
+| 导出配饰 | 关 | 按所选角色的实际穿戴装配头饰、耳饰、背饰、尾巴、戒指等。 |
+| 同时生成 VRChat PC 试穿包 | 关 | 在 `.blend` 旁生成带人形绑定、材质和基础面部控制的 `.unitypackage`。 |
+| 包含游戏动作包 | 关 | 将匹配的身体动作和脸部姿势写入 `.blend`。同时导出 VRChat 时，还会加入角色动作菜单。 |
 
-1. 在启动器选择存档、角色并勾选需要的选项。导出完成后点击「打开输出目录」。模型和同名的 `.unitypackage` 存在一起。
-2. 打开 VCC 的 Windows PC Avatars 项目，将 `.unitypackage` 拖入 Unity 的 Project 面板并点击 Import。
-3. 编译完成后选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果项目内有多次导出，在 Project 的 `Assets/BPCharacterStudio/Exports` 中选中对应文件夹，再点此菜单。
-4. 在 VRChat SDK 的 Builder 里点击 **Build & Test**。保存的 `TryOn.unity` 可以重复打开。不同导出的资源和试穿场景各自保存在对应角色目录。
+描边和配饰会记住上次的选择。**只想在 VRChat 里看尾巴摆动**，勾选「导出配饰」和「同时生成 VRChat PC 试穿包」即可。想在 Blender 播放带尾巴摆动的游戏动作，再勾选「包含游戏动作包」。旧模型和旧试穿包需要重新导出才能加入配饰。
 
-VRC 模型在 Blender 导出时完成转换。动作选项会额外烘焙所选角色的人形动作，耗时比只导模型长。输出列表和日志会提示缺失的动作或嘴型。角色 1 的语音开合曲线适用于已经校准的嘴型和音色。命令行支持 `BP_EXPORT_VRC=1` 和 `BP_GAME_ACTIONS=1`。
+## 在 Blender 使用模型
 
-同时勾选 VRChat 和动作包时，首次导出会在本地资源缓存的 `vrc-command-cache` 中按批保存动作。后续导出若身体曲线和整套骨架一致，会直接复用动作文件。更换带辅助骨骼的衣服时，可复用匹配的身体曲线，再按新骨架生成动作文件。贴图、表情和衣物物理仍按当前角色导出。日志会分别显示复用文件、复用曲线和新转换的批次数。
+- **移动和摆姿**　移动 `Character root` 可整体移动角色。`Character` 是合并后的角色网格。选中 `Character Pose` 进入姿态模式即可摆姿势，骨骼集合里可显示脸部、发型与辅助骨。
+- **查看外观**　建议使用材质预览。工具按存档选择体型、五官、发型、妆容和染色，处理服装占用、内搭遮挡、手套与手臂接缝，并按可用材质数据重建头发暗纹、高光和描边。
+- **播放动作**　勾选动作包后，有连续预览动作时按空格播放或暂停。切换时选中 `Character Pose`，打开「摄影表 → 动作编辑器」，搜索 `EMO` 或 `Dance`。动作被截短时选择「设置场景帧范围到动作」。
+- **切换表情**　搜索 `Face ·` 选择单帧姿势。在 Blender 文本编辑器打开「游戏表情动作清单」，可查动作来源、未导出项和未绑定轨道。部分游戏事件仅保存为时间标记。
+- **查看诊断**　场景自定义属性 `bp_export_report` 记录网格、颜色来源、贴图、警告及配饰挂点和骨链。`.blend` 中也保留角色外观数据，分享文件前请检查内容。
 
-## 在 Blender 中使用游戏表情与动作
+## 配饰与衣物物理
 
-导出时勾选「包含游戏动作包」。该选项默认关闭。开启后会从本机游戏包提取当前角色可用的脸部姿势和动作序列，导出耗时和文件体积会增加。命令行可设置环境变量 `BP_GAME_ACTIONS=1`。
+配饰跟随角色体型和游戏挂点偏移装配。静态配饰随对应骨骼移动，动态配饰保留原始蒙皮和独立骨链。工具按可用的游戏物理数据转换阻尼、刚度、重力、分段限角和碰撞限制。空槽保持为空，配饰表没有可用资源的款式会提示并跳过。
 
-如果检测到能驱动网格的连续动作，打开新生成的 `.blend` 后，将鼠标放在 3D 视图中按空格即可播放，再按一次暂停。导出器会选中 **Character Pose** 并按预览动作的长度设置时间轴。要切换动作，先在大纲中选中 **Character Pose**。把一个编辑区切换到「摄影表」，在左上角选择「动作编辑器」，从动作下拉框选择。搜索 `Face ·` 可以找到按当前眼型、眉型和嘴型提取的单帧姿势。搜索 `EMO` 或 `Dance` 可以找到角色动作，按空格播放。对于超过时间轴范围的动作，在动作编辑器中使用「设置场景帧范围到动作」。开始、循环、结束和坐姿片段各自保留游戏资源名。
+| 场景 | 配饰、发型与衣物的表现 |
+| --- | --- |
+| Blender 手动摆姿 | 可编辑配饰骨骼。手动摆姿或新加动作时，尾巴等配饰不会自动实时模拟。 |
+| Blender 游戏动作 | 匹配到的配饰和发型骨链会随身体动作烘焙。支持布料的装备会为预览动作烘焙衣物轨迹，切换动作后使用实时布料。 |
+| VRChat PC | 对匹配的动态骨链生成 PhysBone，衣物按可用数据转换为 Unity 布料或骨链。实际摆动和碰撞可能与游戏不同。 |
 
-在 Blender 文本编辑器打开「游戏表情动作清单」可查看动作名、来源、未导出项和未绑定轨道。游戏运行时触发的 `SetFacial` 状态会写成时间标记。联动对象、粒子效果、语音和游戏指令状态机需要对应的游戏运行环境。
+本版用本地资源检查了 146 件静态配饰、31 件带骨骼配饰及 38 条物理骨链。这些数字是资源解析结果。还需要在 Blender、Unity 和 VRChat 中实际检查不同体型、换装和动作下的摆动与穿模。光照、部分高光、特殊服装材质和染色也可能与游戏画面有差异。
 
-## 在软件里更新
+## 导入 VRChat PC 试穿
 
-打开窗口右上角的「检查更新」。发现新版本时会显示当前版本和目标版本，点击「更新并重启」即可完成安装。测试版可以接收更新的测试版和正式版，正式版跟随正式版。检查公开发行版无需登录 GitHub。
+1. 用 VCC 打开 Windows PC Avatars 项目，将本次导出的 `.unitypackage` 拖进 Unity 的 Project 面板，点击 **Import**，等待脚本编译完成。
+2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果导入过多个角色，在 Project 的 `Assets/BPCharacterStudio/Exports` 下选中本次导出的角色文件夹，再点此菜单。
+3. 首次打开会创建试穿场景。打开 **VRChat SDK → Show Control Panel → Builder**，选择本次角色并执行 **Build & Test**。这是本地试穿，不会自动上传角色。
+4. 以后可直接打开该角色目录里的 `TryOn.unity`。换装或修改导出选项后，请选择新包对应的目录，避免打开旧场景。
 
-程序校验下载包的 SHA-256、内部版本号和文件清单，把新版安装到工具目录的 `.bp-updates`。校验通过后才切换启动入口。继续用原来的 EXE 启动即可；输出目录、资源缓存和已保存的依赖路径继续共用。安装位置需要可写，Beta 1 和 Beta 2 用户首次升级到含更新功能的版本时需要手动解压一次。
+### 动作菜单与坐姿
 
-## 为用户发布更新
+同时勾选试穿包和动作包后，可使用眼睛、嘴巴、站姿、坐姿、跳舞和「未实装」菜单。菜单仅收录当前角色能配齐所需片段的动作。跳舞按可用的开始、循环和结束片段组合。
 
-1. 在 `VERSION` 写入新的版本标签，例如 `v0.1.0-beta.5` 或 `v0.1.0`。有新增或删除的运行文件时，同步修改 `release-files.txt`。
-2. 在源码目录运行 `python3 tools/package_release.py`（Windows 也可以用 `py -3 tools/package_release.py`）。Windows 压缩包会生成在项目目录的上一级。在 Windows PowerShell 运行 `.\tests\test-update.ps1` 可验证本地更新流程。
-3. 在本仓库创建与 `VERSION` 同名的 GitHub Release，把打好的 `BP-Character-Studio-<版本标签>.zip` 作为附件上传并发布。测试版勾选 **Set as a pre-release**。应用从已发布的 Release 读取附件及其校验值。
+「未实装」指本地资源中未作为常规玩家表情指令提供的片段，包含独立动作、结算待机和任务动作。只导出角色动画及可用的表情事件，道具、粒子、语音和互动对象不会自动生成。
 
-## 当前版本
+工具跳过依赖椅子坐姿的上半身片段，保留独立全身坐姿。Unity 首次创建场景时，按当前角色蒙皮校准坐地、跪蹲和躺卧动作。地面以脚下水平面为准，坡面和台阶可能出现偏差。旧场景可导入新版脚本后，打开 `TryOn.unity`，选择 **Tools → BP Character Studio → 修复当前角色坐姿** 并保存。
 
-Windows x64 正式版 v0.1.0 提供 Blender 导出。本集成测试版在此基础上加入 VRChat PC 试穿。可将脸部表情、角色动作和姿态骨架与模型保存到同一个 Blender 文件。支持布料的装备会读取原始物理网格、固定点、运动范围和碰撞体。勾选「包含游戏动作包」后，有可播放的预览动作时会烘焙该动作的衣物轨迹，改善跨步时长裙翻起、循环时裙摆跳动的问题。切换动作后使用实时布料。
+有配饰的试穿包可查看 `Accessories.json`。Unity 创建角色后可查看 `GarmentChainCheck.json` 和适用时生成的 `GroundPoseCheck.json`。语音嘴型依赖已校准的嘴型与音色，缺少数据时请查看导出提示。
 
-此前版本已修正 F200 眼型的上眼睑白边，按发束位置采样图案渐变，并改善连体服装及长靴对下装和袜面的遮挡。脸型与嘴型的共享骨骼出现绑定差异时，导出器从所选脸部资源读取参考骨架，以保留原有的嘴边接缝。眼眶按存档选中的眼型、眉型加载游戏的普通表情，保留原始上眼睑与眉心蒙皮，可直接在面部骨架上编辑姿势。新增对眼部原始多骨骼权重的读取。对于有独立上眼睑且下方有连续皮肤的眼型，导出器沿用周围皮肤的法线。在使用白色占位底图的脸部材质上，折线按游戏遮罩、面部线条色和存档肤色近似着色。
+## 常见问题
 
-AvatarOuter、AvatarArmor 和 AvatarArmorOuter 系列上衣按游戏着色器的通道顺序合成染色，保留原始底纹。导出器检查手掌与前臂闭合边的蒙皮绑定，自动对齐已匹配的细小接缝。头发暗纹与高光采用边缘覆盖率过滤，并提高了 EEVEE 的阴影采样。
+| 遇到的情况 | 建议检查 |
+| --- | --- |
+| 提示「退出码 1」 | 展开「运行日志与反馈」，查看最后一个具体异常和部件名。退出码只说明这次导出失败，不能据此判断是中文路径问题。 |
+| 找不到头发、衣服或配饰 | 核对游戏版本、游戏包目录和 UModel 构建，检查日志里的槽位与资源名。不同电脑使用同一份 JSON 也需要匹配的本机资源。 |
+| 导出很慢 | 首次导出和动作烘焙耗时较长。先关闭动作包检查外观。重复导出可复用本机资源缓存，换装时会按骨架匹配情况复用动作文件或身体曲线。 |
+| Blender 时间轴走了但人物不动 | 确认已勾选动作包、选中 `Character Pose`，并选择连续身体动作。`Face ·` 是单帧姿势。 |
+| Unity 导入后没有出现角色 | 导入完成后还要使用上面的 Tools 菜单创建场景。菜单未出现时，先检查 Console 中最早的红色编译错误。 |
+| PC Toon 不可用或 Build & Test 失败 | 核对 PC 构建目标、Avatars SDK、Unity 版本和着色器是否完整导入。检查 SDK Builder 与 Console 的第一条具体报错。 |
 
-导出时用存档款式查询本机的角色部件表和内衣表，优先采用对应体型的部件定义，再读取其中的网格路径。支持胡须随脸型选择网格、帽子和上衣指定发型变体、镜像发型以及服装指定的内搭变体。多角色存档中某个角色缺少资源时，工具会继续处理后续角色，并在日志里注明缺失项。
+需要反馈时，在「运行日志与反馈」点「保存反馈包…」，可以选择是否附上存档。公开反馈前请检查日志中的本机路径，勿公开密钥或私人存档。
 
-头发现在读取游戏 DI 红通道的发束暗纹及材质中的高光参数。图形界面首次使用默认开启描边，之后记住导出时的选择。发型染色烘焙保留游戏 DI 和 ID 的原始尺寸。普通玩家发型的描边读取游戏网格中的发束权重，并随观察距离调整线宽与遮挡。修正了女性胸围滑杆的骨骼绑定，胸部及其衣料会围绕游戏指定的蒙皮关节变形。身体、服装、脸和头发合并到角色网格中，配饰默认跳过。游戏光照、部分头发高光和服装材质为近似还原，当前验证集中在 Blender 4.4.1 和已有角色样本上。
+## 更新、缓存与命令行
 
-## 源码入口
+- 在窗口右上角点击「检查更新」，有新版时选择「更新并重启」。测试版可接收更新的测试版和正式版。更新器核对下载包的 SHA-256、版本和文件清单，保留输出和缓存。
+- 路径、描边和配饰偏好保存在 `%LOCALAPPDATA%\BP Character Studio\paths.json`。游戏资源缓存在 `character-cache\pak-versions`，动作缓存位于对应版本的 `vrc-command-cache`。
+- 命令行可用 `export-character.cmd "D:\Saves\personal.json"`。`BP_BLENDER`、`BP_UMODEL`、`BP_PAK_DIR`、`BP_ASSET_CACHE` 分别指定 Blender、UModel、游戏包和缓存位置。`BP_OUTLINE`、`BP_ACCESSORIES`、`BP_EXPORT_VRC`、`BP_GAME_ACTIONS` 以 `1` 开启、`0` 关闭对应选项。
 
-- `src/launcher.c` 是 Windows 启动器源码，文件开头附有 x64 MSVC 编译命令。
-- `studio.xaml`、`studio-ui.ps1` 与 `export-character.ps1` 提供界面、依赖查找和 Blender 调用。
-- `character.py` 在 Blender 中执行角色组装与导出。
+更多配置和材质处理说明见 [README.txt](README.txt)。
 
-命令行入口、环境变量和各项还原细节见[完整使用说明](README.txt)。
+## 源码与构建
 
-使用 BP-Character-Studio.exe 选择存档并导出后，每个角色的 .blend 同时包含 Character 网格、Character Pose 姿态控制骨架、原始部件绑定、材质和已打包的贴图。在大纲中选择 Character Pose，切到姿态模式即可摆姿势；在骨架数据属性的骨骼集合中可以显示脸部、发型与辅助骨。
+`src/launcher.c` 是 Windows 启动器源码。`studio.xaml`、`studio-ui.ps1` 与 `export-character.ps1` 负责界面和导出调度。`character.py` 负责 Blender 组装，`vrc/` 包含试穿包转换、着色器和 Unity 编辑器脚本。
+
+在源码目录运行 `python3 tools/package_release.py`，按 `VERSION` 和 `release-files.txt` 生成上一级目录中的 Windows ZIP。运行 `python3 -m unittest discover -s tests` 和 `python3 -m unittest discover -s vrc/tests` 检查导出逻辑。打包后可在 Windows PowerShell 中运行 `.\tests\test-update.ps1` 检查更新流程。

@@ -1,6 +1,5 @@
-"""Place static accessories in the source skeleton's joint frame."""
+"""Place rigid and skinned accessories in the source skeleton's joint frame."""
 import struct
-from pathlib import Path
 import numpy as np
 from part_presets import extract, fname, names_from_header
 
@@ -38,33 +37,76 @@ def read_offset(asset, variant):
     return U @ result @ U
 
 
-def accessory_offset(name,variant,cache,exe,pak):
-    folder=cache/"part-presets"
-    folder.mkdir(exist_ok=True)
-    part="CP_"+name.split("_",1)[1]
-    cp=extract([part],folder,exe,pak).get(part)
-    if cp:
-        refs=[Path(n).name for n in names_from_header(cp.read_bytes()) if "/OffsetList/OF_" in n]
-        if len(refs)==1:
-            asset=extract(refs,folder,exe,pak).get(refs[0])
-            if asset:
-                return read_offset(asset,variant)
-    return np.eye(4)
+ANCHORS = {
+    "AccessoryHeadTop": "Head_J", "AccessoryHeadMid": "Head_J",
+    "AccessoryHeadLow": "Head_J", "AccessoryHeadEar": "Head_J",
+    "AccessoryBodyBack": "Spine2_J", "AccessoryHipBack": "Hip_J",
+    "AccessoryFinger": "R_Ring1_J",
+}
 
 
-def bind_accessory(objects,owner,source,anchor,offset):
+def mount(package, location, appearance, cache, exe, pak):
+    from player_parts import body_variant, properties, name_at
+    from body_shape import import_name
+    folder = cache/"part-presets"
+    cp = extract([package], folder, exe, pak)[package]
+    header = cp.read_bytes()
+    names = names_from_header(header)
+    fields = properties(names, cp.with_suffix(".uexp").read_bytes())[0]
+    anchor = ANCHORS.get(location)
+    if "AccessoryLocation" in fields:
+        socket = name_at(names, fields["AccessoryLocation"][1], 0).split("::")[-1]
+        anchor = {"R_IndexFinger2":"R_Index2_J", "HandR":"R_Wrist_J", "HandL":"L_Wrist_J",
+                  "Head":"Head_J", "BodyBack":"Spine2_J", "HipBack":"Hip_J"}.get(socket, anchor)
+    if not anchor:
+        raise ValueError(f"{package} 未知配饰挂点 {location}")
+    variant = body_variant(appearance)
+    offset = np.eye(4)
+    name = None
+    if "OffsetListAsset" in fields:
+        ref, = struct.unpack("<i",fields["OffsetListAsset"][1])
+        if ref:
+            name = import_name(header, names, ref)
+            asset = extract([name],folder,exe,pak).get(name)
+            if not asset:
+                raise ValueError(f"{package} 缺少配饰偏移表 {name}")
+            # UE omits an identity transform from these tagged properties.
+            offset = read_offset(asset,variant)
+    return anchor, offset, {"anchor":anchor, "variant":variant, "offset":name}
+
+
+def bind_accessory(objects, rig, owner, source, anchor, offset):
+    """Place in bind space before body scaling. All geometry goes through Character skin."""
     import bpy
     from mathutils import Matrix
     from face_surface import frames, load
-    names,matrices=frames(*load(source))
-    joint=matrices[names.index(anchor)]
-    target=Matrix((B @ joint @ offset @ B.T).tolist())
-    roots=[(obj,obj.matrix_world.copy()) for obj in objects if obj.parent not in objects]
-    for obj,local in roots:
-        obj.parent=owner
-        obj.parent_type="BONE"
-        obj.parent_bone=anchor
-        bpy.context.view_layer.update()
-        obj.matrix_world=target @ local
-        obj["bp_joint_frame"]=anchor
+    names, matrices = frames(*load(source))
+    joint = matrices[names.index(anchor)]
+    target = Matrix((B @ joint @ offset @ B.T).tolist())
+    meshes = [o for o in objects if o.type=="MESH" and len(o.data.vertices)
+              and not any(c.name.startswith("glTF_not_exported") for c in o.users_collection)]
+    if not meshes:
+        raise ValueError(f"{anchor} 没有可绑定的配饰网格")
+    for obj in objects:
+        if obj.parent not in objects:
+            obj.matrix_world = target @ obj.matrix_world
     bpy.context.view_layer.update()
+    if rig is None:
+        for mesh in meshes:
+            group = mesh.vertex_groups.new(name=anchor)
+            group.add(list(range(len(mesh.data.vertices))), 1., "REPLACE")
+            mesh.modifiers.new("Accessory skin","ARMATURE").object = owner
+    else:
+        # Keep the glTF's local inverse bind matrices. Its Root_J is NOT the player root.
+        follow = rig.constraints.new("CHILD_OF")
+        follow.target, follow.subtarget = owner, anchor
+        follow.inverse_matrix = (owner.matrix_world @ owner.data.bones[anchor].matrix_local).inverted()
+        rig["bp_mount_rotation"] = list(target.to_quaternion())
+    bpy.context.view_layer.update()
+    for mesh in meshes:
+        arm = rig if rig is not None else owner
+        valid = {group.index for group in mesh.vertex_groups if group.name in arm.data.bones}
+        if mesh.find_armature() != arm or any(
+                not any(g.group in valid and g.weight > 0 for g in v.groups) for v in mesh.data.vertices):
+            raise ValueError(f"{mesh.name} 配饰存在未绑定顶点或缺少蒙皮骨架")
+    return sum(len(o.data.vertices) for o in meshes)

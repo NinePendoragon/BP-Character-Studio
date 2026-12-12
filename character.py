@@ -51,7 +51,11 @@ def static_accessory(cache, name, export):
 def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0.):
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
-    if asset.suffix.lower() != ".gltf" or slot.startswith("accessory") or replaced:
+    if slot.startswith("accessory") and asset.name.endswith("-sections.glb"):
+        from static_mesh import import_static
+        import_static(asset)
+        return
+    if asset.suffix.lower() != ".gltf" or replaced:
         bpy.ops.import_scene.gltf(filepath=str(asset))
         return
     import tempfile
@@ -193,11 +197,17 @@ def export_character(appearance, stem):
     key = pak_key(pak.resolve())
     if key:
         os.environ["BP_CHARACTER_KEY"] = key
-    from player_parts import COSTUME, resolve_parts
+    from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts
     try:
-        parts, packages = resolve_parts(appearance, cache, exe, pak)
+        accessories = os.environ.get("BP_ACCESSORIES") == "1"
+        locations, mounts = {}, {}
+        parts, packages = resolve_parts(appearance, cache, exe, pak,
+                                        accessory_locations=locations if accessories else None)
     except (OSError, ValueError) as exc:
         raise CharacterResourceError(f"{stem}：{exc}") from exc
+    if accessories:
+        missing = [s for s in ACCESSORY_SLOTS if s not in parts and
+                   (appearance.get(s) or {}).get("parts_name") not in (None, "", "None")]
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import underwear_coverage
     from clothing_fit import claims_underwear
@@ -237,18 +247,16 @@ def export_character(appearance, stem):
             asset_index.cache_clear()
             return code
 
-        if slot.startswith("accessory") and name.startswith("SM_"):
+        asset = None
+        if slot in locations:
             from static_mesh import recover
-            asset = static_accessory(cache, name, lambda: 1)
-            if asset is None:
-                asset = recover(cache,name,exe,pak)
-            if asset is None:
+            # Read the cooked object type. A few static headpieces have SK_ names.
+            asset = recover(cache, name, exe, pak, export_texture)
+            if asset is None and name.startswith("SM_"):
                 asset = static_accessory(cache, name, export_mesh)
-            if asset is None:
-                missing.append(slot)
-                print(f"Static mesh unavailable: {slot} ({name}); continuing", flush=True)
-                continue
-        else:
+                if asset is None:
+                    raise CharacterResourceError(f"{stem}：{slot} 缺少配饰网格 {name}")
+        if asset is None:
             asset = mesh_file(name, required=False)
             if asset is None:
                 export_mesh()
@@ -265,19 +273,19 @@ def export_character(appearance, stem):
                     glove_upper=parts.get("upper") if slot == "gloves" else None)
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
-        if rig is None:
-            if not slot.startswith("accessory"):
-                raise ValueError(f"No skin for {name}")
-            from accessory_fit import accessory_offset, bind_accessory
-            anchor = "R_Ring1_J" if "_fng_" in name else "Head_J"
-            owner = next((r for r in rigs if anchor in r.data.bones), None)
-            if owner:
-                source = parts[owner["bp_slot"]]
-                variant = source.split("_")[2]
-                offset = accessory_offset(name,variant,cache,exe,pak)
-                bind_accessory(objects,owner,source,anchor,offset)
-            else:
-                print(f"No attachment bone {anchor} for {name}", flush=True)
+        if slot in locations:
+            from accessory_fit import bind_accessory, mount
+            anchor, offset, info = mount(packages[slot], locations[slot], appearance, cache, exe, pak)
+            owner = next((r for r in rigs if not r["bp_slot"].startswith("accessory")
+                          and anchor in r.data.bones), None)
+            if owner is None:
+                raise CharacterResourceError(f"{stem}：{slot} / {name} 缺少配饰挂点 {anchor}")
+            count = bind_accessory(objects, rig, owner, parts[owner["bp_slot"]], anchor, offset)
+            info.update(mesh=name, vertices=count, skinned=rig is not None)
+            mounts[slot] = info
+            print(f"{slot} {name} → {anchor} ({count} 顶点)", flush=True)
+        elif rig is None:
+            raise ValueError(f"No skin for {name}")
         elif master is None:
             master = rig
         else:
@@ -376,7 +384,8 @@ def export_character(appearance, stem):
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH" and obj.get("bp_slot") == "hair":
             bind_coordinates(obj)
-    presets = load_part_presets(parts, cache, exe, pak, costume_packages)
+    presets = load_part_presets(parts, cache, exe, pak, costume_packages |
+                                {s: packages[s] for s in mounts})
     from hair_palette import load_hair_tables
     hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
     from save_colors import load_game_palette
@@ -418,12 +427,33 @@ def export_character(appearance, stem):
     from body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
     controls = add_pose_controls(body)
+    if mounts:
+        from garment_bones import linked_profile
+        for slot, info in mounts.items():
+            if not info["skinned"]:
+                continue
+            blueprint, profiles, _ = linked_profile(packages[slot], parts[slot])
+            info.update(blueprint=blueprint, chains=sorted(profiles))
+            if profiles:
+                info["planes"] = sum(len(p.get("planes", [])) for p in profiles.values())
+                print(f"{slot} {blueprint} 配饰物理骨链：{', '.join(profiles)}", flush=True)
+            elif any("Acce" in b.name and "OPT" in b.name for r in rigs if r["bp_slot"] == slot
+                     for b in r.data.bones):
+                warn(f"{slot} {parts[slot]} 未能匹配配饰物理骨链")
     actions = None
     if want_actions:
         from character_actions import export_library
         progress("读取游戏动作库")
         actions = export_library(controls, parts, packages, appearance, expression_nodes,
                                  adjustments, neutral, cache, exe, pak)
+        for slot, info in mounts.items():
+            if info.get("chains"):
+                count = sum(1 for a in bpy.data.actions if a.get("bp_clothing_bones_"+slot))
+                info["baked_actions"] = count
+                if not count:
+                    warn(f"{slot} 没有烘焙出配饰物理动作，请检查动作库和骨链")
+    if mounts:
+        bpy.context.scene["bp_accessories"] = json.dumps(mounts)
     # Keep the authored face normals at higher precision in EEVEE close-ups.
     bpy.context.scene.render.use_high_quality_normals = True
     eevee = bpy.context.scene.eevee
@@ -493,6 +523,8 @@ def export_character(appearance, stem):
                            "body_post_materials": body_ink_materials},
               "selected_textures": selected,
               "warnings": sorted(quality_notes)}
+    if accessories:
+        report["accessories"] = mounts
     if actions is not None:
         from character_actions import activate_preview
         activate_preview(controls, actions)

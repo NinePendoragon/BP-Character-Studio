@@ -106,7 +106,7 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
         for row in garment_recipe["chains"]:
             part = next((s for s in sources if s.get("bp_slot") == row["slot"] and row["bones"][0] in s.pose.bones), None)
             if part:
-                names = row["bones"] + [hull[0] for hull in row["colliders"]]
+                names = row["bones"] + [hull[0] for hull in row["colliders"] + row.get("planes", [])]
                 for name in set(names).intersection(part.pose.bones.keys()):
                     try:
                         keep.add(driver(part, name))
@@ -201,6 +201,16 @@ def verify_skin(obj, rig):
                 raise ValueError(f"Invalid VRChat bone chain: {parent} -> {child}")
     check = ["Head", "LeftHand", "RightHand", "LeftLowerLeg", "RightLowerLeg"]
     check.extend(segment for chain in chains if chain[0] in ("LeftHand", "RightHand") for segment in chain[1:])
+    humanoid = human_names()
+    for slot, info in json.loads(bpy.context.scene.get("bp_accessories", "{}")).items():
+        anchor = humanoid.get(info["anchor"], info["anchor"])
+        if anchor not in bones:
+            raise ValueError(f"{slot} 缺少导出的配饰挂点 {anchor}")
+        for root in info.get("chains", []):
+            name = f"{slot}_{root}"
+            if name not in bones or bones[anchor] not in bones[name].parent_recursive:
+                raise ValueError(f"{slot} 物理骨链 {root} 未连接到 {anchor}")
+            check.append(name)
     weights = [[(g.group, g.weight) for g in v.groups if g.weight > 0] for v in obj.data.vertices]
     for name in check:
         joint = rig.pose.bones[name]
@@ -505,6 +515,12 @@ def bake(obj, dest):
     opaque_face = set()
     from surface_ink import ink_material
     ink, ink_maps = {}, {}
+    face_skin = set()
+    if face_points is not None:
+        material_ids = np.array([tri.material_index for tri in mesh.loop_triangles])
+        face_skin = {obj.material_slots[i].material for i in np.unique(material_ids[face_mask])}
+    brow_image = None
+    brow_color = None
     for mat in sorted(mats, key=lambda m: m.name):
         mat.use_nodes = True
         tree = mat.node_tree
@@ -545,6 +561,15 @@ def bake(obj, dest):
         if alpha is None and opacity >= 1 and ("_skin_" in mat.name.lower()
                 or "_brw_" in mat.name.lower() or mat.name.split(".")[0].lower().endswith("_mouth")):
             opaque_face.add(mat)
+            if mat in face_skin and "_skin_" in mat.name.lower():
+                # Follow the very same packed texture as the facial tint node.
+                tint = next((n for n in tree.nodes if n.label == "Face DI blue - tint coverage"), None)
+                fold = next((n for n in tree.nodes if n.label == "Upper lid · facial ink / skin"), None)
+                if tint and fold and tint.inputs[0].is_linked:
+                    split = tint.inputs[0].links[0].from_node
+                    if split.inputs[0].is_linked and split.inputs[0].links[0].from_node.type == "TEX_IMAGE":
+                        brow_image = split.inputs[0].links[0].from_node.image
+                        brow_color = list(fold.inputs[1].default_value[:3])
         if mat in used:
             eye = native_eye_material(tree, shader, dest, len(eyes))
             if eye:
@@ -640,7 +665,6 @@ def bake(obj, dest):
     face_palette = None
     if face_points is not None:
         groups = []
-        material_ids = np.array([tri.material_index for tri in mesh.loop_triangles])
         for slot_index, slot in enumerate(obj.material_slots):
             mat = slot.material
             if mat in opaque_face:
@@ -681,6 +705,10 @@ def bake(obj, dest):
             layer.uv.foreach_set("vector", uv.ravel())
         mesh.uv_layers.active = mesh.uv_layers[atlas_name]
         mesh.uv_layers[atlas_name].active_render = True
+
+    if brow_image is not None:
+        path = ink_maps.get(brow_image) or write_native_map(brow_image, dest, "BP_Brow_DI")
+        return {"di": path, "color": brow_color}
 
 
 def matching_face_recipe(recipe_path):
@@ -850,7 +878,8 @@ def main(destination=None, command_pack=False):
             bpy.ops.wm.save_as_mainfile(filepath=str(stage / "Rig.blend"), copy=True)
         else:
             shell = separate_outline(obj, stage)
-            bake(obj, stage)
+            brow_material = bake(obj, stage)
+            brow_uv = {}
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from cloth_export import move_cloth_sections
             garments = move_cloth_sections(body, obj, rig, stage, select, human_names())
@@ -861,8 +890,9 @@ def main(destination=None, command_pack=False):
                 import zlib
                 from native_face import FaceSurface, face_mapping
                 from face_poses import prepare
-                surface = FaceSurface(zlib.decompress(base64.b85decode(
-                    bpy.data.texts[scene["bp_native_face_skin"]].as_string())))
+                from gltf_arrays import brow_ink_uvs
+                glb = zlib.decompress(base64.b85decode(bpy.data.texts[scene["bp_native_face_skin"]].as_string()))
+                surface = FaceSurface(glb)
                 if shell is not None:
                     # The game's mouth hull surrounds the moving teeth. A separate
                     # renderer misses SDK-driven blink/viseme weights as well as FX.
@@ -880,6 +910,8 @@ def main(destination=None, command_pack=False):
                 positions = np.empty((len(ids), 3), dtype=np.float32)
                 obj.data.vertices.foreach_get("co", positions.ravel())
                 mapping = face_mapping(ids, positions, surface.neutral, surface.outlines)
+                original_uv = brow_ink_uvs(glb)
+                brow_uv = {int(i): original_uv[j] for i, j in zip(*mapping[:2]) if j in original_uv}
                 recipe_file = Path(__file__).with_name("NativeFacePoses.json")
                 recipe = matching_face_recipe(recipe_file) if recipe_file.is_file() else prepare(scene)
                 poses = recipe["poses"]
@@ -916,21 +948,25 @@ def main(destination=None, command_pack=False):
             raise RuntimeError("FBX export failed")
         if normal_bake:
             import importlib
-            from native_face import set_fbx_shape_normals, write_fbx_tree
+            from native_face import set_fbx_shape_normals, write_face_normals, write_fbx_tree
             addon = next(name.rsplit(".",1)[0] for name in sys.modules if name.endswith("io_scene_fbx.export_fbx_bin"))
             path = stage / "Avatar.fbx"
             tree, version = importlib.import_module(addon + ".parse_fbx").parse(str(path))
             set_fbx_shape_normals(tree, *normal_bake)
             write_fbx_tree(path, tree, version, importlib.import_module(addon + ".encode_bin"))
+            write_face_normals(tree, path, stage / "FaceNormals.json",
+                               brow_uv=brow_uv, brow_material=brow_material)
         if destination is None and not rig_only and "--unity-import" not in sys.argv:
             from shutil import copy2
             scripts = Path(__file__).parent
             (stage / "Editor").mkdir()
             copy2(scripts / "Editor" / "BPAvatarBuilder.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPFaceNormals.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPHandPoseCheck.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGarmentPhysics.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGarmentChains.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGameEmotes.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPGroundMotion.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPFaceMenu.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPCommandLibrary.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPMouthPlayback.cs", stage / "Editor")

@@ -40,7 +40,7 @@ def mark_surfaces(scene):
     prepared = set()
     for obj in scene.objects:
         slot = obj.get("bp_slot")
-        if obj.type != "MESH" or not slot or slot.startswith("accessory"):
+        if obj.type != "MESH" or not slot:
             continue
         mesh = obj.data
         native = {i for i, mat in enumerate(mesh.materials) if mat and mat.name.startswith(PREFIX)}

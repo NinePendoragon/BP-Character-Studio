@@ -4,7 +4,7 @@ import math
 
 
 
-def solve_tip(parent, rest, predicted, colliders, radius, angle):
+def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=()):
     """Project onto the outer collision limits, the bending cone and the bone length."""
     from mathutils import Quaternion
     for a, b, r in colliders:
@@ -14,13 +14,23 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle):
         outward = predicted-center
         if outward.length < radius+r:
             predicted = center + (outward.normalized() if outward.length else rest.normalized())*(radius+r)
+    for point, normal in planes:
+        predicted += normal*max(0., radius-(predicted-point).dot(normal))
     direction = predicted-parent
     if direction.length < 1e-8:
         return parent+rest
     turn = rest.rotation_difference(direction)
     if turn.angle > angle:
         direction = Quaternion(turn.axis, angle) @ rest
-    return parent+direction.normalized()*rest.length
+    result = parent+direction.normalized()*rest.length
+    # Shortening an overextended segment after contact can put it back across the plane.
+    for point, normal in planes:
+        if (result-point).dot(normal) < radius:
+            required = min(rest.length, max(-rest.length, radius-(parent-point).dot(normal)))
+            tangent = direction-normal*direction.dot(normal)
+            if tangent.length > 1e-8:
+                result = parent+normal*required+tangent.normalized()*math.sqrt(max(0.,rest.length_squared-required**2))
+    return result
 
 
 def bake(action, rig, source, fps):
@@ -40,6 +50,7 @@ def bake(action, rig, source, fps):
     if not profile:
         return False
     curves = action.layers[0].strips[0].channelbags[0].fcurves
+    mount = Quaternion(source.get("bp_mount_rotation", (1.,0.,0.,0.)))
     branches = {}
     needed = set()
     def control(name):
@@ -89,14 +100,24 @@ def bake(action, rig, source, fps):
             if driver is None:
                 continue
             bind = (source.matrix_world @ source.data.bones[name].matrix_local).to_quaternion().inverted()
+            bind = bind @ mount
             colliders.append((driver.name, bind @ Vector(start)*scale, bind @ Vector(end)*scale, radius*scale))
+            needed.add(driver.name)
+        planes = []
+        for name, center, normal in settings.get("planes", ()):
+            driver = control(name)
+            if driver is None:
+                warn(f"{blueprint}/{root} 缺少碰撞平面的驱动骨 {name}")
+                continue
+            local = (source.matrix_world @ source.data.bones[name].matrix_local).to_quaternion().inverted() @ mount
+            planes.append((driver.name, local @ Vector(center)*scale, local @ Vector(normal)))
             needed.add(driver.name)
         needed.add(bones[0].name)
         tip = chain[-1].name
         bind_rotation = (source.matrix_world @ source.data.bones[tip].matrix_local).to_quaternion()
-        direction = bind_rotation.inverted() @ Vector(settings["dummy_direction"][tip])
+        direction = bind_rotation.inverted() @ mount @ Vector(settings["dummy_direction"][tip])
         per_joint = chain_settings(settings, [b.name for b in chain], positions)
-        branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized(), per_joint)
+        branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized(), per_joint, planes)
     if not branches:
         return False
     for name in list(needed):
@@ -114,7 +135,7 @@ def bake(action, rig, source, fps):
     rate = max(v[1]["target_fps"] for v in branches.values())
     ticks = max(1, math.ceil((end-start)*rate/fps))
     dt = (end-start)/ticks/fps
-    state, keys = {}, {}
+    state, keys, last_root = {}, {}, {}
     for tick in range(ticks+1):
         frame = start+(end-start)*tick/ticks
         world = {}
@@ -126,8 +147,11 @@ def bake(action, rig, source, fps):
                                        Vector(channel("scale", (1,1,1))))
             local = rest[p.name] @ basis
             world[p.name] = world[p.parent.name] @ local if p.parent else local
-        for root, (bones, settings, scale, limits, direction, per_joint) in branches.items():
+        for root, (bones, settings, scale, limits, direction, per_joint, planes) in branches.items():
             matrix = world[root]
+            contacts = [(world[n] @ a, world[n].to_quaternion() @ normal) for n,a,normal in planes]
+            before = last_root.get(root, matrix)
+            last_root[root] = matrix.copy()
             spheres = [(world[n] @ a, world[n] @ b, r) for n,a,b,r in limits]
             for j, p in enumerate(bones):
                 child = bones[j+1] if j+1 < len(bones) else None
@@ -143,11 +167,19 @@ def bake(action, rig, source, fps):
                     break
                 params = settings | per_joint[j]
                 old, previous = state.get(p.name, (target, target))
+                if slot.startswith("accessory"):
+                    # Carry both history samples through the damped socket motion.
+                    # A translated history must not generate spurious launch velocity.
+                    delta = world[root].to_quaternion() @ before.to_quaternion().inverted()
+                    rotation = Quaternion().slerp(delta, params["WorldDampingRotation"])
+                    center = before.translation.lerp(world[root].translation, params["WorldDampingLocation"])
+                    old = center + rotation @ (old-before.translation)
+                    previous = center + rotation @ (previous-before.translation)
                 predicted = old+(old-previous)*(1-params["Damping"])**(dt*rate)
                 predicted += Vector(params["gravity"])*dt**2
                 predicted = predicted.lerp(target,1-(1-params["Stiffness"])**(dt*rate))
                 pos = solve_tip(origin, span, predicted, spheres, params["Radius"]*.01*scale,
-                                math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi)
+                                math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi, contacts)
                 state[p.name] = pos, old
                 rotation = vector.rotation_difference(matrix.to_3x3().inverted() @ (pos-origin))
                 rows = keys.setdefault(p.name, [])

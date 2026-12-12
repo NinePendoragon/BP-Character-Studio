@@ -157,7 +157,7 @@ public static class BPAvatarBuilder
         public float exponent, fraction, power, scale, intensity;
     }
 
-    static Texture2D ImportNativeMap(string dir, string file, bool srgb, bool alphaOnly = false)
+    internal static Texture2D ImportNativeMap(string dir, string file, bool srgb, bool alphaOnly = false)
     {
         var path = dir + "/" + file;
         var importer = AssetImporter.GetAtPath(path) as TextureImporter;
@@ -669,16 +669,20 @@ public static class BPAvatarBuilder
             var surfaces = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s == skin || BPGarmentPhysics.IsGarment(s)).ToArray();
             AssignMaterials(surfaces, mat, dir);
             RestoreStandingSkeleton(skin, obj.transform, false);
-            BPGarmentPhysics.Install(obj, dir);
+            bool denseCoat = BPGarmentPhysics.Install(obj, dir);
             BPGarmentChains.Install(obj, dir);
+            if (denseCoat) BPGarmentChains.DampTrim(obj, dir, false);
             var descriptor = obj.AddComponent<VRCAvatarDescriptor>();
             if (!obj.GetComponent<VRC.Core.PipelineManager>()) obj.AddComponent<VRC.Core.PipelineManager>();
             var head = animator.GetBoneTransform(HumanBodyBones.Head);
             ConfigureGaze(descriptor, skin, head);
-            ConfigureFaceShapes(descriptor, skin, dir);
-            BPGameEmotes.Install(descriptor, model, skin.sharedMesh, path, dir);
-            BPMouthPlayback.Install(descriptor, dir);
+            // Hand and action checks find the renderer on a fresh FBX instance by mesh identity.
+            var importedMesh = skin.sharedMesh;
             BPHandPoseCheck.Run(model, skin, dir + "/HandPoseCheck.json");
+            BPFaceNormals.Apply(skin, dir);
+            ConfigureFaceShapes(descriptor, skin, dir);
+            BPGameEmotes.Install(descriptor, model, importedMesh, path, dir);
+            BPMouthPlayback.Install(descriptor, dir);
             descriptor.ViewPosition = BindViewpoint(obj.transform, skin, out _);
             var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Character 1.prefab");
             if (!PrefabUtility.SaveAsPrefabAssetAndConnect(obj, prefabPath, InteractionMode.AutomatedAction))

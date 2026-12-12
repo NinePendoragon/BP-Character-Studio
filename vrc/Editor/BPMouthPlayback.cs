@@ -89,6 +89,12 @@ internal static class BPMouthPlayback
         if (!File.Exists(file)) return false;
         var recipe = JsonUtility.FromJson<Recipe>(File.ReadAllText(file));
         if (recipe.modelDigest != File.ReadAllText(dir + "/SourceDigest.txt").Trim()) return false;
+        var library = BPCommandLibrary.Load(dir);
+        if (library != null)
+        {
+            var names = library.clips.Select(t => t.name).ToHashSet();
+            recipe.takes = recipe.takes.Where(t => names.Contains(t.name)).ToArray();
+        }
         var layer = descriptor.baseAnimationLayers.Single(l => l.type == LayerType.FX);
         var original = layer.animatorController as AnimatorController;
         if (!original) return false;

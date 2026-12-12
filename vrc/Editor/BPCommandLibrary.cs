@@ -17,7 +17,7 @@ internal sealed class BPCommandLibrary
     internal const string Selection = "BPCommand";
     internal const string Phase = "BPFacialPhase";
     internal const string Bank = "BPFacialBank";
-    [Serializable] public class Command { public int id; public string group, label, source, start, main, end; public bool loop; }
+    [Serializable] public class Command { public int id; public string group, section, label, source, start, main, end; public bool loop, ground; }
     [Serializable] public class Weight { public string shape; public float value; }
     [Serializable] public class Facial { public string kind, face; public float start, end; public Weight[] weights; }
     [Serializable] public class Take { public string name; public float seconds; public Facial[] events; }
@@ -27,7 +27,11 @@ internal sealed class BPCommandLibrary
 
     internal static string Source(string dir) => File.Exists(dir + "/StudioExport.json")
         ? dir + "/Editor" : Path.GetDirectoryName(dir).Replace('\\','/') + "/Editor";
-    internal static BPCommandLibrary Load(string dir)
+    internal static bool IsChair(Command c) => c.group == "坐姿" &&
+        c.source?.EndsWith("_sit", StringComparison.OrdinalIgnoreCase) == true &&
+        c.main?.EndsWith("_sit", StringComparison.OrdinalIgnoreCase) == true;
+
+    internal static BPCommandLibrary Load(string dir, bool includeChairs = false)
     {
         string file = Source(dir) + "/Commands.json";
         if (!File.Exists(file)) return null;
@@ -36,14 +40,31 @@ internal sealed class BPCommandLibrary
             library.commands.Select(c => c.id).Distinct().Count() != library.commands.Length ||
             library.modelDigest != File.ReadAllText(dir + "/SourceDigest.txt").Trim())
             throw new InvalidDataException("动作指令清单与当前角色不匹配。");
+        if (!includeChairs && library.commands.Any(IsChair))
+        {
+            library.commands = library.commands.Where(c => !IsChair(c)).ToArray();
+            var used = library.commands.SelectMany(c => new[] { c.start, c.main, c.end }).ToHashSet();
+            library.clips = library.clips.Where(t => used.Contains(t.name)).ToArray();
+        }
         return library;
     }
 
     internal void AddMenus(VRCExpressionsMenu root, string dir)
     {
+        void Options(VRCExpressionsMenu parent, string title, IEnumerable<Command> items) =>
+            BPFaceMenu.Options(BPFaceMenu.Menu(dir, title, parent), dir, Selection,
+                items.Select(c => new KeyValuePair<string,int>(c.label, c.id)));
+
         foreach (var category in new[] {"站姿", "坐姿", "跳舞"})
-            BPFaceMenu.Options(BPFaceMenu.Menu(dir, category, root), dir, Selection,
-                commands.Where(c => c.group == category).Select(c => new KeyValuePair<string,int>(c.label,c.id)));
+        {
+            var items = commands.Where(c => c.group == category).ToArray();
+            if (items.Length > 0) Options(root, category, items);
+        }
+        var extras = commands.Where(c => c.group == "未实装").ToArray();
+        if (extras.Length == 0) return;
+        var menu = BPFaceMenu.Menu(dir, "未实装", root);
+        foreach (var section in extras.GroupBy(c => c.section))
+            Options(menu, section.Key, section);
     }
 
     internal void FaceStates(AnimatorController fx, AnimatorStateMachine machine, string path,
@@ -209,6 +230,7 @@ internal sealed class BPCommandLibrary
     internal void InstallActions(AnimatorController controller, GameObject model, string dir)
     {
         var imported = ImportClips(model, dir);
+        BPGroundMotion.Fit(model, dir, commands, imported);
         var index = clips.Select((c,i) => (c.name, phase: c.events.Length > 0 ? i+1 : 0, c.seconds)).ToDictionary(x => x.name);
         var machine = controller.layers[0].stateMachine;
         AnimatorState S(string name) => machine.states.Single(s => s.state.name == name).state;

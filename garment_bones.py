@@ -80,7 +80,34 @@ def chain_settings(cfg, bones, positions):
             for distance in np.cumsum(lengths)] if total else [{} for _ in bones]
 
 
-def node_profiles(asset, doc, binary, *, hair=False):
+def limit_axis(rotation):
+    pitch,yaw,roll = np.deg2rad(np.frombuffer(rotation, "<f4"))
+    cp,cy,cr = np.cos([pitch,yaw,roll])
+    sp,sy,sr = np.sin([pitch,yaw,roll])
+    return np.array([-cr*sp*cy-sr*sy, -cr*sp*sy+sr*cy, cr*cp])
+
+
+def plane_limits(names, data, bind, root):
+    """Keep the rest chain on its native side of the moving limit plane."""
+    planes = []
+    pos = 53
+    for _ in range(struct.unpack_from("<i",data)[0]):
+        shape,pos = properties(names,data,pos)
+        driver = bone_name(names,shape["DrivingBone"][1])
+        if driver not in bind:
+            warn(f"{root} 配饰平面没有匹配的驱动骨 {driver}")
+            continue
+        matrix = bind[driver]
+        center = matrix[:3,:3] @ (np.frombuffer(shape["OffsetLocation"][1],"<f4")*.01)
+        axis = matrix[:3,:3] @ limit_axis(shape["OffsetRotation"][1])
+        axis /= np.linalg.norm(axis)
+        if np.dot(bind[root][:3,3]-matrix[:3,3]-center,axis) < 0:
+            axis = -axis
+        planes.append((driver,center.tolist(),axis.tolist()))
+    return planes
+
+
+def node_profiles(asset, doc, binary, *, hair=False, accessory=False):
     header = asset.read_bytes()
     names = names_from_header(header)
     exports = package_exports(header,names,asset.with_suffix(".uexp").read_bytes())
@@ -102,7 +129,9 @@ def node_profiles(asset, doc, binary, *, hair=False):
             if not scalar("bAlphaBoolEnabled","?") or not scalar("Alpha","f"):
                 continue
             config = settings(names,properties(names,row["PhysicsSettings"][1])[0])
-            if hair:
+            if accessory:
+                config["planes"] = plane_limits(names,row["PlanarLimits"][1],bind,root)
+            if hair or accessory:
                 config["curves"] = {}
                 for field in ("Damping","WorldDampingLocation","WorldDampingRotation","Stiffness","Radius","LimitAngle"):
                     entry = row.get(field+"CurveData")
@@ -128,10 +157,7 @@ def node_profiles(asset, doc, binary, *, hair=False):
                         continue
                     transform = bind[bone][:3,:3]
                     center = transform @ (np.frombuffer(shape["OffsetLocation"][1],"<f4")*.01)
-                    pitch,yaw,roll = np.deg2rad(np.frombuffer(shape["OffsetRotation"][1],"<f4"))
-                    cp,cy,cr = np.cos([pitch,yaw,roll])
-                    sp,sy,sr = np.sin([pitch,yaw,roll])
-                    axis = np.array([-cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp])
+                    axis = limit_axis(shape["OffsetRotation"][1])
                     half = transform @ axis * struct.unpack("<f",shape.get("Length",(None,bytes(4)))[1])[0]*.005
                     radius = struct.unpack("<f",shape["Radius"][1])[0]*.01
                     limits.append((bone,(center-half).tolist(),(center+half).tolist(),radius))
@@ -156,13 +182,25 @@ def node_profiles(asset, doc, binary, *, hair=False):
 def linked_profile(part_name,mesh_name):
     try:
         part = extract([part_name],CACHE/"part-presets",umodel(),PAK_DIR).get(part_name)
+        accessory = "_acc_" in part_name.casefold()
         blueprint = animation_class(part) if part else None
+        if accessory and part and not blueprint:
+            blueprint = "AB_AccessoryAnimBlueprint"
         if blueprint:
             folder = CACHE/"garment-physics"
             folder.mkdir(parents=True,exist_ok=True)
             asset = extract([blueprint],folder,umodel(),PAK_DIR).get(blueprint)
             if asset:
-                return blueprint,*node_profiles(asset,*load(mesh_name), hair="_har_" in mesh_name)
+                profiles, positions = node_profiles(asset,*load(mesh_name), hair="_har_" in mesh_name,
+                                                    accessory=accessory)
+                if accessory:
+                    fields = properties(names_from_header(part.read_bytes()), part.with_suffix(".uexp").read_bytes())[0]
+                    for cfg in profiles.values():
+                        for field in ("Damping", "Stiffness"):
+                            if field+"Scale" in fields:
+                                cfg[field] *= struct.unpack("<f",fields[field+"Scale"][1])[0]
+                            cfg[field] = min(1.,max(0.,cfg[field]))
+                return blueprint, profiles, positions
     except (OSError,ValueError,IndexError,KeyError,struct.error) as exc:
-        warn(f"{mesh_name}：服装骨骼物理读取失败：{exc}")
+        warn(f"{mesh_name}：骨骼物理读取失败：{exc}")
     return None,{},{}

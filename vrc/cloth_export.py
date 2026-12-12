@@ -225,7 +225,8 @@ def move_cloth_sections(body, obj, rig, stage, select, rename):
         colliders, skipped = _colliders(sim, body, rig, rename)
         records.append(dict(renderer=cloth.name, asset=sim["bp_clothing_asset"], nativeParticles=len(limits),
                             nativePinned=int(sum(limits==0)), faces=len(selected), maxDistance=float(max(distances)),
-                            coefficientVersion=2, useBackstop=backstop is not None,
+                            coefficientVersion=3, useBackstop=backstop is not None,
+                            linearDrag=float(np.mean(config.get("LinearDrag",(0.,0.,0.)))),
                             selfDistance=config.get("SelfCollisionRadius", 0.) * .01 * scale,
                             selfStiffness=config.get("SelfCollisionStiffness", 0.),
                             gravity=config.get("GravityScale",1.), frequency=config.get("SolverFrequency",120.),

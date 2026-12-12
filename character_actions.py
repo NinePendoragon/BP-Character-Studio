@@ -508,7 +508,8 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
             with tempfile.TemporaryDirectory(prefix="bp-motion-") as temp:
                 folder = Path(temp)
                 assets = game_packages(folder, family, face_id[1] if face_id else "", run, report)
-                names = sorted(assets)
+                # Skip chair overlays before baking. Ground poses use Sit* prefixes.
+                names = sorted(n for n in assets if not re.search(r"_EMO_.*_sit$", n, re.I))
                 if not any(not face_clip for _, face_clip, _ in assets.values()):
                     report["skipped"]["EMO"] = "游戏包中没有找到可导出的角色表情指令动画"
                 if not any(face_clip for _, face_clip, _ in assets.values()):

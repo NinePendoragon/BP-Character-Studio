@@ -148,7 +148,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         source = "game hair LUT and channel adjustments"
             elif slot in {"upper","lower","gloves","shoes","underwear","hat"} or slot.startswith("accessory"):
                 part_name = part.get("parts_name","").lower()
-                primary = bool(part_name) and lower.endswith("_" + part_name)
+                primary = bool(part_name) and (lower.endswith("_" + part_name) or
+                    (slot.startswith("accessory") and ("_" + part_name + "_") in lower))
                 color_id = part.get("parts_color_id")
                 label = "Default" if color_id == 0 else f"Color{color_id}"
                 preset = presets.get(slot,{}).get(label)
@@ -193,8 +194,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         if setting:
                             offset = float(setting[1])
                 from materials import has_upper_shader
-                game_upper = (slot in {"upper", "lower", "gloves", "shoes"} and "skin" not in lower
-                              and {"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
+                outfit = (slot in {"upper", "lower", "gloves", "shoes"} or slot.startswith("accessory")) and "skin" not in lower
+                game_upper = outfit and {"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name)
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      tint_from_mask=hair_mask, gradient=gradient, hair_mesh=hair_mesh, hair_offset=offset,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
@@ -204,12 +205,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                      switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      game_upper=game_upper,
                      vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
-                     outfit=slot in {"upper","lower","gloves","shoes"} and "skin" not in lower)
+                     outfit=outfit)
                 if not baked:
                     warn(f"{name}：未能烘焙染色贴图")
                 elif game_upper:
                     mat["bp_albedo_method"] = "Game D × lerp(white, ID dye, DI blue)"
-                elif slot in {"upper","lower","gloves","shoes"} and "skin" not in lower and {"Dye mask", "Packed detail"} <= maps.keys():
+                elif outfit and {"Dye mask", "Packed detail"} <= maps.keys():
                     warn(f"{name}：服装细节使用近似混合强度 37%")
             else:
                 mat.use_nodes = True

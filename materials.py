@@ -258,6 +258,7 @@ def apply_face_detail(mat, maps, *, ear=None):
     mix.label = "Face DI blue - tint coverage"
     tree.links.new(channels.outputs["Blue"], mix.inputs[0])
     base = sample(maps["Base Color"]).outputs["Color"]
+    ink = None
     if maps["Base Color"].stem.casefold() == "default_white_d":
         from face_outline import outline_material
         ink = outline_material("M_CH_Outline_nose_C000", material_chain("M_CH_Outline_nose_C000"))
@@ -279,8 +280,27 @@ def apply_face_detail(mat, maps, *, ear=None):
             base = local.outputs[0]
     tree.links.new(base, mix.inputs[1])
     tree.links.new(dyed, mix.inputs[2])
-    tree.links.new(mix.outputs[0], target)
-
+    result = mix.outputs[0]
+    if ink is not None:
+        # AvatarFace writes DI.a > .5 to the post-outline keep channel.
+        # Composite the crease locally in Blender without altering coverage.
+        brow = tree.nodes.new("ShaderNodeAttribute")
+        brow.attribute_name = "bp_inner_brow"
+        keep = tree.nodes.new("ShaderNodeMath")
+        keep.operation = "GREATER_THAN"
+        tree.links.new(packed.outputs["Alpha"], keep.inputs[0])
+        keep.inputs[1].default_value = .5
+        line = tree.nodes.new("ShaderNodeMixRGB")
+        line.label = "Inner brow · DI keep"
+        line.inputs[1].default_value = fold.inputs[1].default_value
+        tree.links.new(keep.outputs[0], line.inputs[0])
+        tree.links.new(result, line.inputs[2])
+        local = tree.nodes.new("ShaderNodeMixRGB")
+        tree.links.new(brow.outputs["Fac"], local.inputs[0])
+        tree.links.new(result, local.inputs[1])
+        tree.links.new(line.outputs[0], local.inputs[2])
+        result = local.outputs[0]
+    tree.links.new(result, target)
 
 
 def apply(export_texture=None, *, skin_mask_space=None):
@@ -294,7 +314,8 @@ def apply(export_texture=None, *, skin_mask_space=None):
                 export_texture(expected.stem)
 
     costumes = {m for o in bpy.context.scene.objects if o.type == "MESH"
-                and o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","hat"}
+                and (o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","hat"}
+                     or o.get("bp_slot","").startswith("accessory"))
                 for m in o.data.materials if m and "_skin_" not in m.name.lower()}
     used = {m for o in bpy.context.scene.objects if o.type == "MESH" and o.get("bp_slot")
             for m in o.data.materials if m}

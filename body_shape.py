@@ -191,7 +191,7 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
     # is already attached to Head_J and must inherit the head transform only once.
     for rig in bpy.context.scene.objects:
         slot = rig.get("bp_slot")
-        if rig.type != "ARMATURE" or slot not in parts:
+        if rig.type != "ARMATURE" or slot not in parts or slot.startswith("accessory"):
             continue
         bones = [p for p in rig.pose.bones if p.name in scales]
         if not bones:

@@ -6,7 +6,9 @@ from part_presets import extract, names_from_header, numbered_name
 from paths import mesh_refs, warn
 
 COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"}
-SECONDARY_BONE_SLOTS = COSTUME | {"hair"}
+ACCESSORY_TABLE = "DT_CharaPartsAccessoryDB"
+ACCESSORY_SLOTS = tuple(f"accessory{i}" for i in range(1, 10))
+SECONDARY_BONE_SLOTS = COSTUME | {"hair", *ACCESSORY_SLOTS}
 # Upper must be imported first because the face is assembled in its bind space.
 LOCATIONS = {
     "upper": "Upper", "lower": "Lower", "gloves": "Gloves", "shoes": "Shoes",
@@ -73,11 +75,15 @@ def read_part_table(table):
     return rows
 
 
-def saved_packages(rows, appearance, slots):
+def body_variant(appearance):
     sex = ("M", "F")[appearance["gender"]]
     body = appearance.get("body_type")
-    base = sex + "000"
-    variant = f"{sex}{(body - 1) % 6}00" if isinstance(body, int) and 1 <= body <= 12 else base
+    return f"{sex}{(body - 1) % 6}00" if isinstance(body, int) and 1 <= body <= 12 else sex + "000"
+
+
+def saved_packages(rows, appearance, slots, *, locations=LOCATIONS):
+    variant = body_variant(appearance)
+    base = variant[0] + "000"
     packages = {}
     for slot in slots:
         key = (appearance.get(slot) or {}).get("parts_name")
@@ -88,7 +94,8 @@ def saved_packages(rows, appearance, slots):
         if slot == "underwear" and key.startswith("udw_") and key not in rows:
             key = "udp_" + key[4:]
         location, refs = rows.get(key, (None, {}))
-        if location != LOCATIONS[slot] and not (slot == "underwear" and location == "UnderwearUpper"):
+        expected = locations[slot]
+        if location != expected and not (slot == "underwear" and location == "UnderwearUpper"):
             raise ValueError(f"{slot}={key} 在游戏部件表中没有对应槽位")
         package = refs.get(variant) or refs.get(base)
         if not package:
@@ -97,7 +104,21 @@ def saved_packages(rows, appearance, slots):
     return packages
 
 
-def mesh_list(names, data):
+def accessory_packages(rows, appearance, slots):
+    """The DB, not a CP or mesh filename, determines the socket family."""
+    locations = {}
+    for slot in slots:
+        key = appearance[slot]["parts_name"]
+        location, refs = rows.get(key, ("", {}))
+        if not location.startswith("Accessory") or not refs:
+            warn(f"{slot}={key} 在配饰表中没有可用资源，已跳过")
+            continue
+        locations[slot] = location
+    packages = saved_packages(rows, appearance, locations, locations=locations)
+    return packages, locations
+
+
+def mesh_list(names, data, *, accessory=False):
     count, = struct.unpack_from("<i", data)
     pos = 4
     if not 0 <= count <= (len(data) - pos) // 12:
@@ -113,7 +134,7 @@ def mesh_list(names, data):
             refs.append(None)
             continue
         package, sep, obj = path.partition(".")
-        if not package.startswith("/Game/") or not sep or not obj.startswith("SK_"):
+        if not package.startswith("/Game/") or not sep or not obj.startswith(("SK_", "SM_") if accessory else "SK_"):
             raise ValueError(f"Invalid mesh reference {path}")
         refs.append(package if obj == package.rsplit("/", 1)[-1] else path)
     if pos != len(data):
@@ -131,14 +152,14 @@ class Part:
     coordinates: list
 
 
-def read_part(asset):
+def read_part(asset, *, accessory=False):
     header = asset.read_bytes()
     names = names_from_header(header)
     fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
     def integer(field, default):
         return struct.unpack("<i", fields[field][1])[0] if field in fields else default
     def meshes(field):
-        return mesh_list(names, fields[field][1]) if field in fields else ()
+        return mesh_list(names, fields[field][1], accessory=accessory) if field in fields else ()
     coords = []
     if "CoordinateList" in fields:
         data = fields["CoordinateList"][1]
@@ -182,7 +203,7 @@ def outfit_mesh(slot, part, equipped, locations, mirrored):
     return options[index]
 
 
-def resolve_parts(appearance, cache, exe, pak):
+def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None):
     tables_folder = cache / "body-shape"
     presets_folder = cache / "part-presets"
     for folder in (tables_folder, presets_folder):
@@ -190,6 +211,10 @@ def resolve_parts(appearance, cache, exe, pak):
     needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
                       for s in ("underwear", "underwear_upper"))
     required = [MAIN_TABLE, INNER_TABLE] if needs_inner else [MAIN_TABLE]
+    selected = [slot for slot in ACCESSORY_SLOTS if accessory_locations is not None
+                and (appearance.get(slot) or {}).get("parts_name") not in (None, "", "None")]
+    if selected:
+        required.append(ACCESSORY_TABLE)
     tables = extract(required, tables_folder, exe, pak)
     if absent := set(required) - tables.keys():
         raise ValueError("缺少角色部件表 " + ", ".join(sorted(absent)))
@@ -197,11 +222,17 @@ def resolve_parts(appearance, cache, exe, pak):
     if needs_inner:
         rows.update(read_part_table(tables[INNER_TABLE]))
     packages = saved_packages(rows, appearance, LOCATIONS)
+    slot_locations = dict(LOCATIONS)
+    if selected:
+        accessories, sockets = accessory_packages(read_part_table(tables[ACCESSORY_TABLE]), appearance, selected)
+        packages.update(accessories)
+        slot_locations.update(sockets)
+        accessory_locations.update(sockets)
     assets = extract(packages.values(), presets_folder, exe, pak)
     if absent := set(packages.values()) - assets.keys():
         raise ValueError("缺少存档引用的游戏部件 " + ", ".join(sorted(absent)))
-    equipped = {slot: read_part(assets[name]) for slot, name in packages.items()}
-    locations = {LOCATIONS[slot]: name for slot, name in packages.items()}
+    equipped = {slot: read_part(assets[name], accessory=slot in ACCESSORY_SLOTS) for slot, name in packages.items()}
+    locations = {slot_locations[slot]: name for slot, name in packages.items()}
     parts = {}
     for slot, cp in packages.items():
         part = equipped[slot]

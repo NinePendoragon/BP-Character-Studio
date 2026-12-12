@@ -19,7 +19,7 @@ internal static class BPGarmentChains
         public Hull[] colliders;
     }
     [Serializable] class Joint { public float pull, damping, radiusFactor, angle, worldDampingLocation, worldDampingRotation; }
-    [Serializable] class Hull { public string bone; public float[] a, b; public float radius; }
+    [Serializable] class Hull { public bool plane; public string bone; public float[] a, b; public float radius; }
     [Serializable] class Report
     {
         public List<string> roots = new List<string>();
@@ -29,7 +29,7 @@ internal static class BPGarmentChains
 
     static Vector3 Point(float[] p) => new Vector3(p[0], p[1], p[2]);
 
-    static void Choice(UnityEngine.Object component, string field, string value)
+    internal static void Choice(UnityEngine.Object component, string field, string value)
     {
         var serialized = new SerializedObject(component);
         var property = serialized.FindProperty(field);
@@ -45,6 +45,16 @@ internal static class BPGarmentChains
         helper.SetParent(bone, false);
         var a = avatar.TransformPoint(Point(hull.a));
         var b = avatar.TransformPoint(Point(hull.b));
+        if (hull.plane)
+        {
+            if ((b-a).sqrMagnitude < 1e-10f)
+                throw new InvalidDataException("配饰碰撞平面方向无效 " + hull.bone);
+            helper.position = a;
+            helper.rotation = Quaternion.FromToRotation(Vector3.up, (b-a).normalized);
+            var plane = helper.gameObject.AddComponent<VRCPhysBoneCollider>();
+            Choice(plane, "shapeType", "Plane");
+            return plane;
+        }
         helper.position = (a + b) * 0.5f;
         bool capsule = Vector3.Distance(a, b) > 0.00001f;
         if (capsule) helper.rotation = Quaternion.FromToRotation(Vector3.up, (b-a).normalized);
@@ -54,6 +64,32 @@ internal static class BPGarmentChains
         c.radius = hull.radius / scale;
         c.height = Vector3.Distance(a,b) / scale + 2f*c.radius;
         return c;
+    }
+
+    internal static int DampTrim(GameObject avatar, string dir, bool editing)
+    {
+        string path = dir + "/GarmentChains.json";
+        if (!File.Exists(path)) return 0;
+        var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(path));
+        var bones = avatar.GetComponentsInChildren<VRCPhysBone>(true)
+            .Where(pb => pb.rootTransform && pb.rootTransform == pb.transform)
+            .ToLookup(pb => pb.rootTransform.name);
+        int count = 0;
+        foreach (var c in manifest.chains)
+        {
+            // Only simple clothing attachments. Do not change the hair profiles.
+            if (c.slot != "upper" || c.bones.Length != 1 || c.dummy <= 0 ||
+                (c.perJoint != null && c.perJoint.Length != 0)) continue;
+            var matches = bones[c.bones[0]].ToArray();
+            if (matches.Length != 1) continue;
+            var pb = matches[0];
+            if (editing) Undo.RegisterCompleteObjectUndo(pb, "BP 减少衣装回弹");
+            pb.spring = Mathf.Clamp(1f - c.damping, 0f, .35f);
+            pb.pull = Mathf.Clamp(c.pull, .14f, 1f);
+            if (editing) PrefabUtility.RecordPrefabInstancePropertyModifications(pb);
+            count++;
+        }
+        return count;
     }
 
     public static void Install(GameObject avatar, string dir)
@@ -96,7 +132,7 @@ internal static class BPGarmentChains
             if (chain.perJoint != null && chain.perJoint.Length > 0)
             {
                 if (chain.perJoint.Length != bones.Length)
-                    throw new InvalidDataException("发链参数数量不符 " + chain.bones[0]);
+                    throw new InvalidDataException("物理骨链参数数量不符 " + chain.bones[0]);
                 AnimationCurve Profile(Func<Joint, float> value)
                 {
                     var curve = new AnimationCurve();

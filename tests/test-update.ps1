@@ -43,6 +43,7 @@ try {
     $reader = [Xml.XmlNodeReader]::new($layout)
     try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Dispose() }
     Assert ($null -ne $window.FindName('CheckUpdate')) 'WPF update button'
+    Assert ($null -ne $window.FindName('Accessories')) 'WPF accessory checkbox'
     function Test-Package($tag) {
         [IO.File]::WriteAllText((Join-Path $tree 'VERSION'), $tag)
         $fixtureZip = Join-Path $temp "$tag.zip"

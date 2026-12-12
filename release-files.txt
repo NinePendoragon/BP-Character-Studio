@@ -79,13 +79,17 @@ vrc/cloth_export.py
 vrc/BPToon.shader
 vrc/BPNativeOutline.shader
 vrc/commands.json
+vrc/extra_commands.json
 vrc/legacy_role1/MouthPlayback.json
 vrc/Editor/BPAvatarBuilder.cs
 vrc/Editor/BPCommandLibrary.cs
 vrc/Editor/BPFaceMenu.cs
+vrc/Editor/BPFaceNormals.cs
 vrc/Editor/BPGameEmotes.cs
+vrc/Editor/BPGroundMotion.cs
 vrc/Editor/BPGarmentChains.cs
 vrc/Editor/BPGarmentPhysics.cs
+vrc/Editor/BPWinterHem.cs
 vrc/Editor/BPHandPoseCheck.cs
 vrc/Editor/BPMouthPlayback.cs
 vrc/creation_transitions.json

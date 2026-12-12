@@ -18,6 +18,9 @@ $ui.PaksPath.Text = [string]$Paths.paks
 $ui.Settings.IsExpanded = !($Paths.blender -and $Paths.umodel -and $Paths.paks)
 $ui.ExportVRC.IsChecked = $env:BP_EXPORT_VRC -eq '1'
 $ui.GameActions.IsChecked = $env:BP_GAME_ACTIONS -eq '1'
+$ui.Accessories.IsChecked = if ($env:BP_ACCESSORIES -in '0','1') {
+    $env:BP_ACCESSORIES -eq '1'
+} else { $saved.accessories -eq $true }
 $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $env:BP_OUTLINE -eq '1'
 } elseif ($saved.outlines -is [bool]) {
@@ -281,7 +284,7 @@ function Start-Export {
     if (!$paks) { throw '请选择包含 .pak 文件的蓝色协议游戏包目录。' }
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw 'AES 密钥应为 64 位十六进制，可带 0x 前缀。' }
-    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked)
+    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked)
     $scriptFile = Join-Path $studioScripts 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
@@ -302,6 +305,7 @@ function Start-Export {
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
     $info.EnvironmentVariables['BP_EXPORT_VRC'] = if ($ui.ExportVRC.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($ui.GameActions.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
     $info.EnvironmentVariables['BP_DEPENDENCY_PROMPT'] = '0'

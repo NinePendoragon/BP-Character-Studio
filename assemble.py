@@ -5,18 +5,12 @@ from mathutils import Vector
 
 def join_character():
     scene = bpy.context.scene
-    accessories = bpy.data.collections.new("Accessories")
-    scene.collection.children.link(accessories)
     meshes = []
     for obj in list(scene.objects):
         slot = obj.get("bp_slot")
         if not slot or any(c.name.startswith("glTF_not_exported") for c in obj.users_collection):
             continue
-        if slot.startswith("accessory"):
-            for collection in list(obj.users_collection):
-                collection.objects.unlink(obj)
-            accessories.objects.link(obj)
-        elif obj.type == "MESH" and len(obj.data.vertices):
+        if obj.type == "MESH" and len(obj.data.vertices):
             meshes.append(obj)
     if not meshes:
         raise ValueError("No character geometry")
@@ -96,7 +90,7 @@ def add_pose_controls(body):
     root = proxy.parent
     parts = sorted({c.target for p in proxy.pose.bones for c in p.constraints
                     if c.type == "CHILD_OF" and c.target},
-                   key=lambda r: (r.get("bp_slot") != "upper", r.name))
+                   key=lambda r: (r.get("bp_slot", "").startswith("accessory"), r.get("bp_slot") != "upper", r.name))
 
     def vertices():
         evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -130,7 +124,10 @@ def add_pose_controls(body):
             key = (part.name if follow else "", parent, pose.name)
             name = shared.get(key)
             if name is None:
-                edit = data.edit_bones.new(pose.name)
+                # Separate accessory rigs often share Root_J and OPT names.
+                slot = part.get("bp_slot", "")
+                label = f"{slot}_{pose.name}" if slot.startswith("accessory") else pose.name
+                edit = data.edit_bones.new(label)
                 space = basis @ part.matrix_world
                 edit.head = space @ pose.head
                 edit.tail = space @ pose.tail

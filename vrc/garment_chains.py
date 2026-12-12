@@ -11,9 +11,12 @@ def prepare(scene):
 
     meshes = json.loads(scene.get("bp_part_meshes", "{}"))
     packages = json.loads(scene.get("bp_part_packages", "{}"))
+    mounts = json.loads(scene.get("bp_accessories", "{}"))
     rows, skipped = [], []
     for slot, mesh in meshes.items():
         if slot not in SECONDARY_BONE_SLOTS or slot not in packages:
+            continue
+        if slot.startswith("accessory") and not mounts.get(slot, {}).get("skinned"):
             continue
         blueprint, profiles, positions = linked_profile(packages[slot], mesh)
         if not profiles:
@@ -42,7 +45,7 @@ def prepare(scene):
                                           worldDampingRotation=params["WorldDampingRotation"]))
             rows.append(dict(perJoint=per_joint, slot=slot, mesh=mesh, blueprint=blueprint, bones=bones, length=length,
                              dummy=cfg["dummy"], direction=cfg["dummy_direction"][bones[-1]],
-                             colliders=cfg["colliders"], radius=cfg["Radius"]*.01, angle=cfg["LimitAngle"],
+                             colliders=cfg["colliders"], planes=cfg.get("planes", []), radius=cfg["Radius"]*.01, angle=cfg["LimitAngle"],
                              gravity=cfg["gravity"], stiffness=cfg["Stiffness"], damping=cfg["Damping"],
                              fps=cfg["target_fps"], worldDampingLocation=cfg["WorldDampingLocation"],
                              worldDampingRotation=cfg["WorldDampingRotation"]))
@@ -67,7 +70,7 @@ def recipe_for(scene):
 
 def write_bindings(recipe, body, rig, rename, stage):
     import bpy
-    from mathutils import Vector
+    from mathutils import Quaternion, Vector
     meshes = json.loads(bpy.context.scene.get("bp_part_meshes", "{}"))
     controls = bpy.data.objects[body["bp_pose_controls"]]
     proxy = next(m.object for m in body.modifiers if m.type == "ARMATURE")
@@ -105,10 +108,11 @@ def write_bindings(recipe, body, rig, rename, stage):
         if row["length"] > 1e-6:
             scale = (rig.matrix_world.to_3x3() @ (bones[1].head_local-bones[0].head_local)).length/row["length"]
 
+        mount = Quaternion(arm.get("bp_mount_rotation", (1.,0.,0.,0.)))
         def point(name, offset):
             src = (arm.matrix_world @ arm.data.bones[name].matrix_local).to_quaternion()
             dest = rig.matrix_world @ target(name).matrix_local
-            v = dest.translation + dest.to_quaternion() @ (src.inverted() @ Vector(offset) * scale)
+            v = dest.translation + dest.to_quaternion() @ (src.inverted() @ mount @ Vector(offset) * scale)
             return [-v.x, v.z, -v.y]
 
         hulls = []
@@ -118,6 +122,13 @@ def write_bindings(recipe, body, rig, rename, stage):
                 result["skipped"].append(row["blueprint"] + ": absent collider driver " + name)
                 continue
             hulls.append(dict(bone=driver.name, a=point(name,a), b=point(name,b), radius=r*scale))
+        for name, center, normal in row.get("planes", []):
+            driver = target(name)
+            if driver is None:
+                result["skipped"].append(row["blueprint"] + ": absent plane driver " + name)
+                continue
+            hulls.append(dict(bone=driver.name, plane=True, a=point(name,center),
+                              b=point(name,Vector(center)+Vector(normal)),radius=0.))
         tip = Vector(row["direction"]).normalized() * row["dummy"]
         result["chains"].append(dict(slot=slot, perJoint=row.get("perJoint", []), blueprint=row["blueprint"], bones=[b.name for b in bones],
             tip=point(row["bones"][-1],tip), dummy=row["dummy"]*scale, colliders=hulls,

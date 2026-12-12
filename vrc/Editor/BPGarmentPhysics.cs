@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 
 internal static class BPGarmentPhysics
 {
@@ -13,13 +16,15 @@ internal static class BPGarmentPhysics
         public string asset, status;
         public int sourceParticles, particles, fixedParticles, collisionShapes, selfContactParticles, backstopParticles;
         public float maximumDistanceMeters, selfDistanceMeters;
+        public int limitedParticles;
+        public bool denseCoat;
     }
     [Serializable] class Garment
     {
         public string renderer, asset;
         public int nativeParticles, nativePinned, faces, coefficientVersion;
         public bool useBackstop;
-        public float selfDistance, selfStiffness;
+        public float selfDistance, selfStiffness, linearDrag;
         public float maxDistance, gravity, frequency, stiffnessFrequency, friction, bending, stretching, damping, inertia;
         public bool tethers;
         public Hull[] colliders;
@@ -106,10 +111,156 @@ internal static class BPGarmentPhysics
         return pairs.ToArray();
     }
 
-    public static void Install(GameObject avatar, string dir)
+    // Large gravity multipliers and low inertia identify heavy, closely fitted
+    // outerwear. Only adapt when Unity solves the much denser render surface.
+    static bool DenseCoat(Garment g, int count) =>
+        g.coefficientVersion >= 2 && g.useBackstop && g.nativeParticles > 0 &&
+        count >= 4 * g.nativeParticles && g.gravity >= 1.5f && g.inertia <= .25f &&
+        g.selfDistance > 0 && g.asset != null && g.asset.Contains("_bdu_");
+
+    static float RadiusScale(Hull h, bool first)
+    {
+        // A capsule that follows the thigh sweeps through the hip-bound lining.
+        // Preserve its lower support while leaving room around the joint.
+        if (h.bone.Contains("UpLeg"))
+            return first == (h.a[1] >= h.b[1]) ? .64f : .80f;
+        return h.bone.StartsWith("Spine1_", StringComparison.Ordinal) ? .90f : 1f;
+    }
+
+    static void FitSphere(SphereCollider sphere, float radius, bool editing)
+    {
+        if (editing) Undo.RegisterCompleteObjectUndo(sphere, "BP 调整厚外套碰撞");
+        var scale = sphere.transform.lossyScale;
+        sphere.radius = radius / Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+        if (editing) PrefabUtility.RecordPrefabInstancePropertyModifications(sphere);
+    }
+
+    static int Stabilize(Cloth cloth, Garment g, bool editing)
+    {
+        var coefficients = cloth.coefficients;
+        var pairs = cloth.sphereColliders;
+        if (pairs.Length != g.colliders.Length)
+            throw new InvalidDataException("外套碰撞体数量已改变，无法安全匹配 " + g.asset);
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            var h = g.colliders[i];
+            bool single = h.a.Zip(h.b, (x,y) => Mathf.Abs(x-y)).All(v => v < .00001f);
+            bool Matches(SphereCollider s) => s && s.name == "BP Cloth Sphere" &&
+                s.transform.parent && s.transform.parent.name == h.bone;
+            if (!Matches(pairs[i].first) || (single ? pairs[i].second != null : !Matches(pairs[i].second)))
+                throw new InvalidDataException("请使用原始 BP 外套碰撞体 " + h.bone);
+        }
+
+        // Use the painted backstop clearance as a local measure of looseness.
+        // Never expand a limit, unpin a seam, or scale an already scaled radius.
+        int limited = 0;
+        for (int i = 0; i < coefficients.Length; i++)
+        {
+            float depth = coefficients[i].collisionSphereDistance;
+            if (depth < 0 || depth >= g.maxDistance) continue;
+            float cap = .9f * g.selfDistance + 1.55f * depth;
+            if (cap >= coefficients[i].maxDistance) continue;
+            coefficients[i].maxDistance = cap;
+            limited++;
+        }
+        if (editing) Undo.RegisterCompleteObjectUndo(cloth, "BP 稳定厚外套");
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            var h = g.colliders[i];
+            FitSphere(pairs[i].first, h.ra * RadiusScale(h, true), editing);
+            if (pairs[i].second) FitSphere(pairs[i].second, h.rb * RadiusScale(h, false), editing);
+        }
+        cloth.sphereColliders = pairs;
+        cloth.coefficients = coefficients;
+        cloth.bendingStiffness = Mathf.Clamp01(Mathf.Max(g.bending, .82f));
+        cloth.damping = Mathf.Clamp01(Mathf.Max(g.damping, .9f));
+        float drag = g.coefficientVersion >= 3 ? Mathf.Clamp01(g.linearDrag) : .4f;
+        cloth.worldVelocityScale = g.inertia * (1f - drag);
+        cloth.worldAccelerationScale = g.inertia;
+        // Leave clearance between the sparse contacts and soften hard rebounds.
+        if (cloth.selfCollisionDistance > 0)
+        {
+            cloth.selfCollisionDistance = Mathf.Min(cloth.selfCollisionDistance, .32f * g.selfDistance);
+            cloth.selfCollisionStiffness = Mathf.Min(g.selfStiffness, .55f);
+        }
+        if (editing) PrefabUtility.RecordPrefabInstancePropertyModifications(cloth);
+        return limited;
+    }
+
+    static bool Winter(Garment g) => BPWinterHem.Supports(g.asset, g.nativeParticles, g.faces);
+
+    [MenuItem("Tools/BP Character Studio/修复冬装后摆 R2")]
+    static void RepairWinter() => UpdateScene(true);
+
+    [MenuItem("Tools/BP Character Studio/稳定当前角色的厚外套")]
+    static void StabilizeScene() => UpdateScene(false);
+
+    static void UpdateScene(bool winterOnly)
+    {
+        try
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("请先退出播放模式。");
+            var scene = SceneManager.GetActiveScene();
+            var candidates = new List<(Cloth cloth, Garment garment, string dir, GameObject avatar)>();
+            foreach (var skin in scene.GetRootGameObjects().SelectMany(o => o.GetComponentsInChildren<SkinnedMeshRenderer>(true)))
+            {
+                if (!IsGarment(skin)) continue;
+                var cloth = skin.GetComponent<Cloth>();
+                var animator = skin.GetComponentInParent<Animator>();
+                var path = AssetDatabase.GetAssetPath(skin.sharedMesh);
+                if (!cloth || !animator || !path.EndsWith("/Avatar.fbx", StringComparison.Ordinal)) continue;
+                var dir = Path.GetDirectoryName(path).Replace('\\', '/');
+                if (!File.Exists(dir + "/Garments.json")) continue;
+                var data = JsonUtility.FromJson<Manifest>(File.ReadAllText(dir + "/Garments.json"));
+                var g = data.garments.SingleOrDefault(row => row.renderer == skin.sharedMesh.name);
+                if (g != null && (winterOnly ? Winter(g) : DenseCoat(g, cloth.coefficients.Length)))
+                    candidates.Add((cloth, g, dir, animator.gameObject));
+            }
+            if (candidates.Count != 1)
+                throw new InvalidOperationException(winterOnly
+                    ? "请打开原始或 R1 版角色 1 冬装 TryOn 场景。已安装 R2 的角色无需重复操作。"
+                    : "请打开只包含一个 BP 厚外套布料组件的 TryOn 场景。");
+            var item = candidates[0];
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            string message;
+            try
+            {
+                int trims = BPGarmentChains.DampTrim(item.avatar, item.dir, true);
+                if (Winter(item.garment))
+                {
+                    var renderer = item.cloth.GetComponent<SkinnedMeshRenderer>();
+                    BPWinterHem.Apply(renderer, item.avatar.transform, item.dir, true);
+                    message = $"已安装冬装后摆 R2，更新衣装骨链 {trims} 条。";
+                }
+                else
+                {
+                    int limited = Stabilize(item.cloth, item.garment, true);
+                    float cm = item.cloth.coefficients.Max(c => c.maxDistance) * 100f;
+                    message = $"已更新外套。新增限幅 {limited} 点，最大活动距离 {cm:F1} 厘米，衣装骨链 {trims} 条。";
+                }
+                Undo.CollapseUndoOperations(group);
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(group);
+                throw;
+            }
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorUtility.DisplayDialog("BP Character Studio", message + "请保存场景，再运行 Build & Test。", "确定");
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            EditorUtility.DisplayDialog("BP Character Studio", e.Message, "确定");
+        }
+    }
+
+    public static bool Install(GameObject avatar, string dir)
     {
         var path = dir + "/Garments.json";
-        if (!File.Exists(path)) return;
+        if (!File.Exists(path)) return false;
         var source = JsonUtility.FromJson<Manifest>(File.ReadAllText(path));
         var skins = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true);
         var check = new Check();
@@ -122,6 +273,14 @@ internal static class BPGarmentPhysics
             var limits = mesh.uv2;
             if (Enumerable.Range(0, mesh.subMeshCount).Sum(i => (long)mesh.GetIndexCount(i)) != garment.faces * 3L || limits.Length != mesh.vertexCount)
                 throw new InvalidDataException("服装表面或顶点约束丢失：" + garment.asset);
+            if (Winter(garment))
+            {
+                BPWinterHem.Apply(skin, avatar.transform, dir, false);
+                result.status = "winter hem R2 (skinning + PhysBone)";
+                result.denseCoat = true;
+                result.collisionShapes = 2;
+                continue;
+            }
             var baked = new Mesh();
             Vector3[] neutral;
             try { skin.BakeMesh(baked, false); neutral = baked.vertices; }
@@ -185,6 +344,13 @@ internal static class BPGarmentPhysics
             }
             cloth.enableContinuousCollision = true;
             cloth.sphereColliders = Colliders(avatar, garment);
+            result.denseCoat = DenseCoat(garment, particles.Length);
+            if (result.denseCoat)
+            {
+                result.limitedParticles = Stabilize(cloth, garment, false);
+                coefficients = cloth.coefficients;
+                result.selfDistanceMeters = cloth.selfCollisionDistance;
+            }
             result.particles = particles.Length;
             result.fixedParticles = coefficients.Count(c => c.maxDistance == 0);
             result.maximumDistanceMeters = coefficients.Max(c => c.maxDistance);
@@ -196,5 +362,6 @@ internal static class BPGarmentPhysics
                       $"固定 {coefficients.Count(c => c.maxDistance == 0)} 个，碰撞形状 {cloth.sphereColliders.Length} 个。");
         }
         File.WriteAllText(dir + "/GarmentCheck.json", JsonUtility.ToJson(check, true));
+        return check.garments.Any(g => g.denseCoat);
     }
 }

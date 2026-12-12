@@ -6,6 +6,37 @@ from vrc.native_face import face_mapping, recover_opaque_uvs
 
 
 class NativeFaceTest(unittest.TestCase):
+    def test_inner_brow_requires_detached_skin_width_and_matching_bones(self):
+        import json
+        import struct
+        from gltf_arrays import brow_ink_uvs
+
+        data = bytearray()
+        doc = {"accessors": [], "bufferViews": [], "skins": [{"joints": [0, 1, 2]}],
+               "nodes": [{"name": n} for n in ("Head_J", "R_eyeblow_inner", "R_eyelid_up1")],
+               "materials": [{"name": "M_CH_skin_F100_fac_01"}, {"name": "M_CH_brw_000"}]}
+
+        def add(rows, kind):
+            values = np.array(rows, dtype="<f4" if kind != "SCALAR" else "<u2")
+            idx = len(doc["accessors"])
+            doc["accessors"].append({"bufferView": idx, "count": len(values), "type": kind,
+                                     "componentType": 5126 if kind != "SCALAR" else 5123})
+            doc["bufferViews"].append({"byteOffset": len(data)})
+            data.extend(values.tobytes())
+            return idx
+
+        points = np.arange(12 * 3).reshape(-1, 3)
+        points[9] = points[6]  # seam to a mixed eye triangle
+        joints = [[1, 0, 0, 0]] * 11 + [[2, 0, 0, 0]]
+        attrs = {"POSITION": add(points, "VEC3"), "TEXCOORD_0": add([[.25,.875]]*12, "VEC2"),
+                 "TEXCOORD_1": add([[1,0]]*3 + [[0,0]]*3 + [[1,0]]*6, "VEC2"),
+                 "JOINTS_0": add(joints, "VEC4"), "WEIGHTS_0": add([[.9,.1,0,0]]*12, "VEC4")}
+        doc["meshes"] = [{"primitives": [{"indices": add(range(12), "SCALAR"), "material": m,
+                                           "attributes": attrs} for m in (1, 0)]}]
+        meta = json.dumps(doc).encode()
+        glb = bytes(12) + struct.pack("<I", len(meta)) + b"JSON" + meta + bytes(8) + bytes(data)
+        self.assertEqual(brow_ink_uvs(glb), {j: (.25,.125) for j in (12,13,14)})
+
     def test_ids_survive_a_material_split_and_skip_the_body(self):
         neutral = np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1]], dtype=float)
         axes = np.array([[.8,0,0],[0,0,.8],[0,-.8,0]])
@@ -58,6 +89,54 @@ class NativeFaceTest(unittest.TestCase):
         np.testing.assert_allclose(face_corner_palette(triangles, pixels), expected)
         np.testing.assert_allclose(face_corner_palette(triangles, pixels, byte_srgb=True),
                                    np.tile([.03310477,.07323896,.13286832], (1,3,1)), atol=1e-7)
+
+    def test_unity_shape_normals_preserve_uv_splits_and_static_frames(self):
+        from hashlib import sha256
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from vrc.native_face import write_face_normals
+
+        def node(tag, *props, children=()):
+            return SimpleNamespace(id=tag, props=props, elems=children)
+
+        mesh = node(b"Geometry", 1, b"Body", b"Mesh", children=[
+            node(b"Vertices", [1., 2., 3., 0., 0., 0., 0., 1., 0.]),
+            node(b"PolygonVertexIndex", [0, 1, -3, 1, 2, -1]),
+            node(b"LayerElementUV", children=[
+                node(b"UV", [0., 0., 1., 0., 1., 1., .5, .25]),
+                node(b"UVIndex", [0, 1, 2, 1, 2, 3])])])
+        opening = node(b"Geometry", 4, b"M_open_03\0\1Geometry", b"Shape", children=[
+            node(b"Indexes", [0, 1]), node(b"Normals", [0.] * 6)])
+        blinking = node(b"Geometry", 5, b"E_close_01", b"Shape", children=[
+            node(b"Indexes", [0]), node(b"Normals", [.25, -.5, .125])])
+        tree = node(b"", children=[
+            node(b"Objects", children=[mesh, opening, blinking]),
+            node(b"Connections", children=[node(b"C", b"OO", i, j)
+                 for i, j in ((4, 3), (5, 6), (6, 2), (3, 2), (2, 1))])])
+        with TemporaryDirectory() as tmp:
+            fbx = Path(tmp) / "Avatar.fbx"
+            fbx.write_bytes(b"trial")
+            target = Path(tmp) / "FaceNormals.json"
+            write_face_normals(tree, fbx, target)
+            bake = json.loads(target.read_text())
+            self.assertEqual(bake["sha256"], sha256(b"trial").hexdigest())
+            self.assertEqual(bake["points"], [{"position": {"x": -1., "y": 2., "z": 3.},
+                                               "uv": [{"x": 0., "y": 0.}, {"x": .5, "y": .25}]}])
+            self.assertEqual(bake["frames"][0], {"name": "M_open_03", "indices": [], "normals": []})
+            self.assertEqual(bake["frames"][1], {"name": "E_close_01", "indices": [0],
+                                                  "normals": [{"x": -.25, "y": -.5, "z": .125}]})
+            write_face_normals(tree, fbx, target, brow_uv={0: (.2,.4), 2: (.1,.7)},
+                               brow_material={"di": "face.tga", "color": [.1,.2,.3]})
+            ink = json.loads((target.parent / "BrowInk.json").read_text())
+            self.assertEqual(ink["sha256"], bake["sha256"])
+            self.assertEqual(ink["points"][0]["uv"], bake["points"][0]["uv"])
+            self.assertEqual(ink["points"][1]["native"], {"x": .1, "y": .7})
+            self.assertEqual(bake["frames"], json.loads(target.read_text())["frames"])
+            blinking.elems[1].props[0][0] = float('nan')
+            with self.assertRaisesRegex(ValueError, "E_close_01"):
+                write_face_normals(tree, fbx, target)
 
     def test_rotation_updates_normals_even_at_a_stationary_control_point(self):
         from vrc.native_face import FaceSurface

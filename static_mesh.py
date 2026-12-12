@@ -34,23 +34,64 @@ def lod(data, offset):
     uv=take(8 if precise_uv else 4,n*channels,"<f4" if precise_uv else "<f2",2).reshape(n,channels,2)
     stride,colors=struct.unpack_from("<II",data,offset+2)
     offset+=10
+    rgba = None
     if colors:
         if colors!=n or stride!=4:
             raise ValueError("Invalid color buffer")
-        take(4,n,"u1",4)
+        rgba=take(4,n,"u1",4)[:,[2,1,0,3]]
     wide,unit,size=struct.unpack_from("<III",data,offset)
     if wide>1 or unit!=1 or not size or size%(12 if wide else 6) or offset+12+size>len(data):
         raise ValueError("Invalid index buffer")
     indices=np.frombuffer(data[offset+12:offset+12+size],"<u4" if wide else "<u2").reshape(-1,3)
     if indices.max()>=n or not np.isfinite(uv).all():
         raise ValueError("Invalid mesh attributes")
-    return positions,tangents[:,4:7],uv[:,0],indices
+    return positions,tangents[:,4:7],uv,indices,rgba
 
 
-def convert(asset, output):
-    header=names_from_header(asset.read_bytes())
-    materials=[p.rsplit("/",1)[-1] for p in header if "/Material/M_CH_" in p and "outline" not in p.lower()]
-    mesh_data=asset.with_suffix(".uexp").read_bytes()
+def metadata(asset):
+    """Resolve UE material *slots* in serialized order, including duplicate and outline slots."""
+    from garment_asset import package_exports, override_reference
+    from player_parts import properties
+    header = asset.read_bytes()
+    names = names_from_header(header)
+    exports = package_exports(header, names, asset.with_suffix(".uexp").read_bytes())
+    for kind, name, data in exports.values():
+        if kind != "StaticMesh":
+            continue
+        fields, end = properties(names, data)
+        slots = fields["StaticMaterials"][1]
+        refs = []
+        pos = 53
+        for _ in range(struct.unpack_from("<i", slots)[0]):
+            row, pos = properties(names, slots, pos)
+            ref, = struct.unpack("<i", row["MaterialInterface"][1])
+            refs.append(override_reference(header, names, ref))
+        return refs, data[end:]
+    return None
+
+
+def sections(data, indices, count):
+    # UE4.27 cooked static LOD0, FStaticMeshSection is 38 bytes in these packages.
+    size, = struct.unpack_from("<I", data, 44)
+    if not 1 <= size <= (len(data)-48)//38:
+        raise ValueError("无效的配饰材质分段数")
+    start = 0
+    result = []
+    for i in range(size):
+        slot, first, n, lo, hi = struct.unpack_from("<5I", data, 48+i*38)
+        faces = indices[start:start+n]
+        if (slot >= count or first != start*3 or not n or len(faces) != n
+                or faces.min() != lo or faces.max() != hi):
+            raise ValueError("配饰材质范围和 LOD0 不符")
+        result.append((slot, faces))
+        start += n
+    if start != len(indices):
+        raise ValueError("配饰 LOD0 存在未绑定的三角面")
+    return result
+
+
+def convert(asset, output, info=None):
+    refs, data0 = info or metadata(asset)
     for path in (asset.with_suffix(".ubulk"),asset.with_suffix(".uexp")):
         if not path.exists():
             continue
@@ -61,7 +102,7 @@ def convert(asset, output):
             if offset<0:
                 break
             try:
-                pos,norm,uv,idx=lod(data,offset)
+                pos,norm,uv,idx,rgba=lod(data,offset)
                 break
             except (ValueError,struct.error):
                 offset+=1
@@ -69,37 +110,38 @@ def convert(asset, output):
             break
     else:
         return False
-    # Strip a separate outline section only when both index spans and vertex
-    # ranges match the serialized section descriptors for this LOD.
-    if any("Outline" in p for p in header) and len(materials)==1:
-        start=mesh_data.find(struct.pack("<II",0,0))
-        while 0<=start<=len(mesh_data)-58:
-            mat,first,num,lo,hi=struct.unpack_from("<5I",mesh_data,start)
-            second,next_index,rest,lo2,hi2=struct.unpack_from("<5I",mesh_data,start+38)
-            if (0<num<len(idx) and second==1 and next_index==3*num and rest==len(idx)-num
-                    and (idx[:num].min(),idx[:num].max())==(lo,hi)
-                    and (idx[num:].min(),idx[num:].max())==(lo2,hi2)):
-                idx=idx[:num]
-                break
-            start=mesh_data.find(bytes(8),start+1)
     pos=pos[:,[0,2,1]].astype("<f4")*.01
     norm=norm[:,[0,2,1]].astype("<f4")
     norm/=np.maximum(np.linalg.norm(norm,axis=1,keepdims=True),1e-8)
-    idx=idx.copy()
-    tri=pos[idx]
-    if np.sum(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])*norm[idx].mean(axis=1))<0:
-        idx=idx[:,::-1]
-    blob=bytearray()
-    views=[];access=[]
-    for arr,kind,component in ((pos,"VEC3",5126),(norm,"VEC3",5126),(uv.astype("<f4"),"VEC2",5126),(idx.astype("<u4").reshape(-1),"SCALAR",5125)):
+    blob = bytearray()
+    views, access, primitives = [], [], []
+    def append(arr, kind, component):
         blob.extend(bytes(-len(blob)%4))
         views.append(dict(buffer=0,byteOffset=len(blob),byteLength=arr.nbytes))
         access.append(dict(bufferView=len(views)-1,componentType=component,count=len(arr),type=kind))
         blob.extend(arr.tobytes())
-    access[0].update(min=pos.min(0).tolist(),max=pos.max(0).tolist())
+        return len(access)-1
+
+    for slot, faces in sections(data0, idx, len(refs)):
+        # Do not import unrelated vertices for every material or leave loose hull vertices.
+        ids, local = np.unique(faces.ravel(), return_inverse=True)
+        points = pos[ids]
+        attrs = dict(POSITION=append(points,"VEC3",5126))
+        access[-1].update(min=points.min(0).tolist(),max=points.max(0).tolist())
+        attrs["NORMAL"] = append(norm[ids],"VEC3",5126)
+        for layer in range(uv.shape[1]):
+            attrs[f"TEXCOORD_{layer}"] = append(uv[ids,layer].astype("<f4"),"VEC2",5126)
+        if rgba is not None:
+            attrs["COLOR_0"] = append(rgba[ids],"VEC4",5121)
+            access[-1]["normalized"] = True
+        tri = pos[faces]
+        local = local.reshape(-1,3)
+        if np.sum(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])*norm[faces].mean(axis=1))<0:
+            local = local[:,::-1]
+        primitives.append(dict(attributes=attrs, indices=append(local.astype("<u4").ravel(),"SCALAR",5125),
+                               material=slot))
     doc=dict(asset={"version":"2.0"},scene=0,scenes=[dict(nodes=[0])],nodes=[dict(name=asset.stem,mesh=0)],
-             meshes=[dict(primitives=[dict(attributes=dict(POSITION=0,NORMAL=1,TEXCOORD_0=2),indices=3,material=0)])],
-             materials=[dict(name=materials[0] if len(materials)==1 else asset.stem)],
+             meshes=[dict(primitives=primitives)], materials=[dict(name=name) for _,name in refs],
              buffers=[dict(byteLength=len(blob))],bufferViews=views,accessors=access)
     meta=json.dumps(doc,separators=(",",":")).encode()
     meta+=b" "*(-len(meta)%4)
@@ -112,15 +154,52 @@ def convert(asset, output):
     return True
 
 
-def recover(cache,name,exe,pak):
-    folder=cache/"static-packages"
+def recover(cache, name, exe, pak, export_texture):
+    from paths import unique_asset
+    folder = cache/"static-packages"
     folder.mkdir(exist_ok=True)
-    asset=extract([name],folder,exe,pak).get(name)
-    if asset:
-        dest=folder/(name+".glb")
-        try:
-            if convert(asset,dest):
-                return dest
-        except (ValueError,struct.error,OSError) as exc:
-            print(f"Cannot recover {name}: {exc}",flush=True)
-    return None
+    asset = extract([name],folder,exe,pak).get(name)
+    if not asset:
+        return None
+    info = metadata(asset)
+    if info is None:  # Some SK_ packages actually contain a StaticMesh and vice versa.
+        return None
+    for package, material in info[0]:
+        if not unique_asset(cache,material+".props.txt"):
+            export_texture(package)
+            if not unique_asset(cache,material+".props.txt"):
+                export_texture(material)
+    dest = folder/(name+"-uv-v2-sections.glb")
+    if dest.is_file() and dest.stat().st_mtime_ns >= asset.stat().st_mtime_ns:
+        return dest
+    if convert(asset,dest,info):
+        return dest
+    raise ValueError(f"{name} 找不到配饰的静态网格缓冲区")
+
+
+def import_static(path):
+    """Apply the same outline preparation as skeletal glTF without caching material choices."""
+    import base64
+    import bpy
+    import tempfile
+    from ear_outline import prepare_shells
+    from paths import warn
+    data = path.read_bytes()
+    size, = struct.unpack_from("<I", data, 12)
+    model = json.loads(data[20:20+size])
+    binary = prepare_shells(model, data[28+size:])
+    for mesh in model["meshes"]:
+        visible = []
+        for prim in mesh["primitives"]:
+            mat = model["materials"][prim["material"]]["name"]
+            if mat.lower().startswith("m_ch_outline_"):
+                warn(f"{path.stem} 缺少 {mat} 的描边参数或顶点颜色，已略过该轮廓层")
+            else:
+                visible.append(prim)
+        mesh["primitives"] = visible
+    model["buffers"] = [{"byteLength":len(binary), "uri":"data:application/octet-stream;base64,"
+                         + base64.b64encode(binary).decode("ascii")}]
+    with tempfile.TemporaryDirectory() as folder:
+        temporary = Path(folder)/"accessory.gltf"
+        temporary.write_text(json.dumps(model), encoding="utf-8")
+        bpy.ops.import_scene.gltf(filepath=str(temporary))

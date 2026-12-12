@@ -1,0 +1,145 @@
+"""Accessory export checks using synthetic game rows, section buffers and physics curves."""
+import json
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree
+
+import numpy as np
+
+from accessory_fit import read_offset
+from garment_bones import plane_limits
+from part_presets import fname
+from player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
+                          body_variant, mesh_list, resolve_parts)
+from static_mesh import convert, sections
+from vrc.garment_chains import prepare
+
+
+class AccessoryTests(unittest.TestCase):
+    def test_gui_option_is_independent(self):
+        root = Path(__file__).resolve().parents[1]
+        view = ElementTree.parse(root / "studio.xaml")
+        key = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+        check = [node for node in view.iter() if node.get(key) == "Accessories"]
+        self.assertEqual(len(check), 1)
+        self.assertEqual(check[0].get("Content"), "导出配饰")
+        ui = (root / "studio-ui.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked)", ui)
+
+    def test_sparse_equipment_and_disabled_path(self):
+        appearance = {"gender": 1, "body_type": 8, "accessory1": {"parts_name": "None"},
+                      "accessory8": {"parts_name": "tail"}, "accessory9": {"parts_name": "ring"}}
+        data = {MAIN_TABLE: {"bhd_000": ("BackOfHead", {"F000":"CP_back"})},
+                ACCESSORY_TABLE: {"tail": ("AccessoryHipBack", {"F000":"CP_base", "F100":"CP_tail"}),
+                                  "ring": ("AccessoryFinger", {"F000":"CP_ring"})}}
+        requested = []
+        def extract(names, *_):
+            requested.extend(names)
+            return {name: name for name in names}
+        def read(name, *, accessory):
+            self.assertEqual(accessory, name != "CP_back")
+            return Part(("/Game/" + name.replace("CP", "SK"),), (), 0, -1, -1, [])
+        with TemporaryDirectory() as tmp, patch("player_parts.extract", extract), \
+                patch("player_parts.read_part_table", data.__getitem__), patch("player_parts.read_part", read), \
+                patch("player_parts.mesh_refs", {}):
+            def select(row, targets):
+                return resolve_parts(row, Path(tmp), None, None, accessory_locations=targets)[0]
+            self.assertEqual(select(appearance, None), {"head_back":"SK_back"})
+            self.assertEqual(select({"gender":1}, {}), {"head_back":"SK_back"})
+            self.assertNotIn(ACCESSORY_TABLE, requested)
+            slots = {}
+            self.assertEqual(select(appearance, slots),
+                             {"head_back":"SK_back", "accessory8":"SK_tail", "accessory9":"SK_ring"})
+            self.assertEqual(slots, {"accessory8":"AccessoryHipBack", "accessory9":"AccessoryFinger"})
+            self.assertEqual(requested.count(ACCESSORY_TABLE), 1)
+
+    def test_unavailable_row_has_no_fallback_mesh(self):
+        with patch("player_parts.warn") as warn:
+            self.assertEqual(accessory_packages({"empty": ("AccessoryHipBack", {})},
+                {"gender": 0, "accessory8":{"parts_name":"empty"}}, ["accessory8"]), ({}, {}))
+            warn.assert_called_once()
+        self.assertEqual(body_variant({"gender": 1, "body_type": None}), "F000")
+
+    def test_variant_offset_in_centimeters(self):
+        names = ["F100", "StructProperty", "Translation", "Vector"]
+        tag = fname(names,"Translation")+fname(names,"StructProperty")+struct.pack("<ii",12,0)
+        row = tag+fname(names,"Vector")+bytes(17)+struct.pack("<3f",1,2,3)
+        with TemporaryDirectory() as tmp, patch("accessory_fit.names_from_header", return_value=names):
+            path = Path(tmp) / "offset.uasset"
+            path.touch()
+            path.with_suffix(".uexp").write_bytes(fname(names,"F100")+fname(names,"StructProperty")+
+                struct.pack("<i",len(row))+bytes(29)+row)
+            np.testing.assert_allclose(read_offset(path,"F100")[:3,3], [.01, .03, .02])
+            np.testing.assert_array_equal(read_offset(path,"M000"), np.eye(4))
+
+    def test_static_mesh_only_for_accessory_and_sections_kept(self):
+        ref = "/Game/SM_ears.SM_ears"
+        block = struct.pack("<4i", 1, 0, 0, 0)
+        self.assertEqual(mesh_list([ref], block, accessory=True), ("/Game/SM_ears",))
+        with self.assertRaises(ValueError):
+            mesh_list([ref], block)
+        data = bytearray(48 + 2 * 38)
+        struct.pack_into("<I",data,44,2)
+        struct.pack_into("<5I",data,48,1,0,1,0,2)
+        struct.pack_into("<5I",data,86,0,3,1,1,3)
+        tri = np.array([[0,1,2],[1,3,2]])
+        self.assertEqual([slot for slot,_ in sections(data,tri,2)], [1,0])
+        with self.assertRaises(ValueError):
+            sections(data,tri,1)
+        with self.assertRaises(ValueError):
+            sections(data,np.vstack((tri,tri)),2)
+
+    def test_static_glb_preserves_uv_layers_and_colors(self):
+        from gltf_arrays import array
+        section = bytearray(48+38)
+        struct.pack_into("<6I", section,44,1,0,0,1,0,2)
+        uv = np.arange(18,dtype="f").reshape(3,3,2)
+        colors = np.arange(12,dtype="u1").reshape(3,4)
+        lod = (np.eye(3), np.eye(3), uv, np.array([[0,1,2]]), colors)
+        with TemporaryDirectory() as tmp, patch("static_mesh.lod",return_value=lod):
+            path = Path(tmp)/"ears.uasset"
+            path.with_suffix(".uexp").write_bytes(struct.pack("<I",12))
+            out = path.with_suffix(".glb")
+            self.assertTrue(convert(path, out, ([("package","ears")],section)))
+            blob = out.read_bytes()
+        size, = struct.unpack_from("<I",blob,12)
+        doc = json.loads(blob[20:20+size])
+        buf = blob[28+size:]
+        attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+        for i in range(3):
+            np.testing.assert_array_equal(array(doc,buf,attrs[f"TEXCOORD_{i}"]),uv[:,i])
+        np.testing.assert_array_equal(array(doc,buf,attrs["COLOR_0"]),colors)
+
+    def test_plane_faces_rest_side(self):
+        props = {"DrivingBone": ("",b""), "OffsetLocation": ("", struct.pack("<3f",0,0,5)),
+                 "OffsetRotation": ("",bytes(12))}
+        with patch("garment_bones.properties", return_value=(props, 0)), \
+                patch("garment_bones.bone_name", return_value="Root_J"):
+            planes = plane_limits([], struct.pack("<i",1), {"Root_J":np.eye(4),"tail":np.eye(4)}, "tail")
+        self.assertEqual(planes[0][0],"Root_J")
+        np.testing.assert_allclose(planes[0][1],[0,0,.05])
+        np.testing.assert_allclose(planes[0][2],[0,0,-1])
+
+    def test_dynamic_branch_uses_length_curves_and_plane_without_action_pack(self):
+        scene = {"bp_part_meshes":json.dumps({"accessory1":"ears", "accessory8":"tail"}),
+                 "bp_part_packages":json.dumps({"accessory1":"CP_ears", "accessory8":"CP_tail"}),
+                 "bp_accessories":json.dumps({"accessory1":{"skinned":False}, "accessory8":{"skinned":True}})}
+        doc = {"nodes":[{"name":"a","children":[1]}, {"name":"b","children":[2]}, {"name":"c"}]}
+        points = {n:np.array([0.,i,0.]) for i,n in enumerate("abc")}
+        cfg = dict(excluded=set(), dummy=2., dummy_direction={"c":[0,1,0]}, colliders=[],
+                   planes=[["Root_J",[0,0,0],[0,1,0]]], Radius=3., LimitAngle=60., gravity=[0,0,-5],
+                   Stiffness=.005, Damping=.2, target_fps=30, WorldDampingLocation=.5, WorldDampingRotation=.5,
+                   curves={"LimitAngle":[(0,0,0,0.,.4),(0,0,0,1.,.8)]})
+        with patch("face_surface.load", return_value=(doc,None)), \
+                patch("garment_bones.linked_profile", return_value=("AB_test",{"a":cfg},points)) as profile:
+            result = prepare(scene)
+            profile.assert_called_once_with("CP_tail","tail")
+        self.assertFalse(result["skipped"])
+        chain, = result["chains"]
+        self.assertEqual(chain["bones"],list("abc"))
+        self.assertEqual(chain["planes"],cfg["planes"])
+        np.testing.assert_allclose([j["angle"] for j in chain["perJoint"]],[30,36,48])
+        self.assertAlmostEqual(chain["radius"],.03)
