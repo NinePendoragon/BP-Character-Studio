@@ -1,0 +1,151 @@
+"""Package one already-exported character for local conversion in a VCC Avatars project."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import tarfile
+import uuid
+import time
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+ROOT = "Assets/BPCharacterStudio/Character1Preview"
+HERE = Path(__file__).resolve().parent
+VERSION = "0.1.1-preview.27"
+
+
+def package(model, target, face_poses=None, garment_chains=None, emotes=None, commands=None):
+    files = {
+        "Editor/Character1.bytes": model,
+        "Editor/ChainConverter.txt": HERE / "garment_chains.py",
+        "Editor/BPGarmentChains.cs": HERE / "Editor/BPGarmentChains.cs",
+        "Editor/BPMouthPlayback.cs": HERE / "Editor/BPMouthPlayback.cs",
+        "Editor/BPFaceMenu.cs": HERE / "Editor/BPFaceMenu.cs",
+        "Editor/FaceConverter.txt": HERE / "face_poses.py",
+        "Editor/NativeSkin.txt": HERE / "native_face.py",
+        "Editor/GltfArrays.txt": HERE.parent / "gltf_arrays.py",
+        "Editor/EmoteConverter.txt": HERE / "emotes.py",
+        "Editor/BPCommandLibrary.cs": HERE / "Editor/BPCommandLibrary.cs",
+        "Editor/BPGameEmotes.cs": HERE / "Editor/BPGameEmotes.cs",
+        "Editor/SurfaceInk.txt": HERE / "surface_ink.py",
+        "Editor/EarPost.txt": HERE.parent / "ear_post.py",
+        "Editor/ClothConverter.txt": HERE / "cloth_export.py",
+        "Editor/BPGarmentPhysics.cs": HERE / "Editor/BPGarmentPhysics.cs",
+        "Editor/Converter.txt": HERE / "export.py",
+        "Editor/BPCharacterOneTryOn.cs": HERE / "Editor/BPCharacterOneTryOn.cs",
+        "Editor/BPHandPoseCheck.cs": HERE / "Editor/BPHandPoseCheck.cs",
+        "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
+        "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
+        "BPToon.shader": HERE / "BPToon.shader",
+    }
+    with model.open("rb") as stream:
+        if stream.read(7) != b"BLENDER":
+            raise ValueError("Expected an uncompressed Studio .blend")
+    with model.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() == "772123515fcdfd7baa6226b98ef6e3625ae5438aeb8e461d3143333c53a78ddb":
+            for name in ("WeddingGloveLit.png", "WeddingGloveShade.png"):
+                files[name] = HERE / "legacy_role1" / name
+    if face_poses:
+        recipe = json.loads(face_poses.read_text(encoding="utf-8"))
+        with model.open("rb") as stream:
+            if recipe["modelDigest"] != hashlib.file_digest(stream, "sha256").hexdigest():
+                raise ValueError("The facial poses belong to a different .blend")
+        if not all(recipe["poses"].get(label, {}).get("deltas") for label in ("E_close_01", "M_open_01")):
+            raise ValueError("The facial poses must include a blink and an open mouth")
+        files["Editor/NativeFacePoses.json"] = face_poses
+    if garment_chains:
+        chains = json.loads(garment_chains.read_text(encoding="utf-8"))
+        with model.open("rb") as stream:
+            if chains["modelDigest"] != hashlib.file_digest(stream, "sha256").hexdigest():
+                raise ValueError("The garment chains belong to a different .blend")
+        files["Editor/NativeGarmentChains.json"] = garment_chains
+    if emotes:
+        motion = json.loads(emotes.read_text(encoding="utf-8"))
+        with model.open("rb") as stream:
+            if motion["modelDigest"] != hashlib.file_digest(stream,"sha256").hexdigest():
+                raise ValueError("The emotes belong to a different .blend")
+        files["Editor/NativeEmotes.json"] = emotes
+    if commands:
+        catalog = json.loads((commands / "Commands.json").read_text())
+        with model.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if catalog["modelDigest"] != digest:
+            raise ValueError("动作库与角色不匹配")
+        files["Editor/Commands.json"] = commands / "Commands.json"
+        mouth = HERE / "legacy_role1" / "MouthPlayback.json"
+        if json.loads(mouth.read_text())["modelDigest"] == digest:
+            files["Editor/MouthPlayback.json"] = mouth
+        for fbx in sorted(commands.glob("Motion*.fbx")):
+            files["Editor/" + fbx.stem + ".bytes"] = fbx
+    write_package(files, target)
+
+
+def write_package(files, target):
+    write_assets({ROOT + "/" + path: source for path, source in files.items()}, target)
+
+
+def write_assets(files, target):
+    folders = sorted({parent.as_posix() for path in files for parent in Path(path).parents
+                      if parent.as_posix() not in (".", "Assets")})
+
+    packed_at = int(time.time())
+
+    def write(archive, path, data):
+        info = tarfile.TarInfo(path)
+        info.mtime = packed_at
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+
+    with NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        # Unity 2022 unpacks the gzip member by filename before opening the tar.
+        with temp.open("wb") as raw, gzip.GzipFile(filename="archtemp.tar", fileobj=raw, mode="wb", compresslevel=4, mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as archive:
+                for path, source in [*((p, None) for p in folders), *files.items()]:
+                    guid = uuid.uuid5(uuid.NAMESPACE_URL, "bp-character-studio/" + path).hex
+                    folder = tarfile.TarInfo(guid)
+                    folder.mtime = packed_at
+                    folder.type = tarfile.DIRTYPE
+                    folder.mode = 0o755
+                    archive.addfile(folder)
+                    meta = f"fileFormatVersion: 2\nguid: {guid}\n"
+                    if source is None:
+                        meta += "folderAsset: yes\nDefaultImporter:\n  externalObjects: {}\n"
+                    else:
+                        if path.endswith(".cs"):
+                            meta += ("MonoImporter:\n  externalObjects: {}\n  serializedVersion: 2\n"
+                                     "  defaultReferences: []\n  executionOrder: 0\n  icon: {instanceID: 0}\n")
+                        elif path.lower().endswith((".png", ".tga", ".jpg", ".jpeg", ".tif", ".tiff")):
+                            meta += ("TextureImporter:\n  serializedVersion: 12\n  mipmaps:\n    enableMipMap: 1\n"
+                                     "    sRGBTexture: 1\n  streamingMipmaps: 1\n  streamingMipmapsPriority: 0\n  maxTextureSize: 2048\n  textureSettings:\n"
+                                     "    filterMode: 2\n    aniso: 8\n  alphaUsage: 1\n  alphaIsTransparency: 0\n")
+                        elif path.lower().endswith(".fbx"):
+                            meta += "ModelImporter:\n  serializedVersion: 22200\n  externalObjects: {}\n"
+                        else:
+                            importer = "ShaderImporter" if path.endswith(".shader") else "TextScriptImporter"
+                            meta += f"{importer}:\n  externalObjects: {{}}\n"
+                        with source.open("rb") as stream:
+                            entry = tarfile.TarInfo(guid + "/asset")
+                            # Unity's incremental asset scan uses size and modification time.
+                            entry.mtime = int(source.stat().st_mtime) or packed_at
+                            entry.size = source.stat().st_size
+                            archive.addfile(entry, stream)
+                    write(archive, guid + "/asset.meta", meta.encode())
+                    write(archive, guid + "/pathname", path.encode())
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("model", type=Path)
+    parser.add_argument("output", type=Path, nargs="?", default=Path(f"BP-Character1-PC-TryOn-{VERSION}.unitypackage"))
+    parser.add_argument("--face-poses", type=Path)
+    parser.add_argument("--garment-chains", type=Path)
+    parser.add_argument("--emotes", type=Path)
+    parser.add_argument("--commands", type=Path)
+    args = parser.parse_args()
+    package(args.model, args.output, args.face_poses, args.garment_chains, args.emotes, args.commands)

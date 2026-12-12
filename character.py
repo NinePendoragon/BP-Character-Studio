@@ -9,6 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
+from studio_progress import progress
 from paths import CACHE, PAK_DIR, STUDIO_HOME, asset_index, iris_texture_stem, mesh_file, mesh_refs, quality_notes, selected_texture, unique_asset, umodel, warn
 
 
@@ -164,6 +165,7 @@ def run(save, character=None, save_digest=None):
     for index, appearance in enumerate(rows, 1):
         if character is not None and index != character:
             continue
+        progress("匹配角色资源", character=index)
         stem = f"{save.stem}-{index}" if len(rows) > 1 else save.stem
         try:
             export_character(appearance, stem)
@@ -226,7 +228,8 @@ def export_character(appearance, stem):
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
-    for slot, name in parts.items():
+    for completed, (slot, name) in enumerate(parts.items()):
+        progress("装配模型部件", completed, len(parts))
         def export_mesh(package=mesh_refs.get(name, name).split(".", 1)[0]):
             args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
                     "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
@@ -316,6 +319,8 @@ def export_character(appearance, stem):
                     tex.image = bpy.data.images.load(str(paths[0]), check_existing=True)
                     tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
                     material["bp_diffuse"] = paths[0].stem
+    progress("装配模型部件", len(parts), len(parts))
+    progress("重建面部与骨骼")
     bpy.context.scene["bp_part_packages"] = json.dumps(packages)
     bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
     if inner_mesh:
@@ -355,6 +360,7 @@ def export_character(appearance, stem):
         warn("面部组件不完整，已跳过面部重建")
     from functools import lru_cache
     from materials import apply as restore_materials, skin_mask_colorspace
+    progress("还原材质与服装")
     selected = prepare_textures(appearance, parts, cache, export_texture)
     @lru_cache(maxsize=None)
     def skin_mask_space(path):
@@ -415,6 +421,7 @@ def export_character(appearance, stem):
     actions = None
     if want_actions:
         from character_actions import export_library
+        progress("读取游戏动作库")
         actions = export_library(controls, parts, packages, appearance, expression_nodes,
                                  adjustments, neutral, cache, exe, pak)
     # Keep the authored face normals at higher precision in EEVEE close-ups.
@@ -490,10 +497,12 @@ def export_character(appearance, stem):
         from character_actions import activate_preview
         activate_preview(controls, actions)
         report["game_actions"] = actions
+    progress("准备衣物物理")
     from garment_motion import install as install_garment_motion
     install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")))
     report["warnings"] = sorted(quality_notes)
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
+    progress("打包贴图并保存 Blender 模型")
     bpy.ops.file.pack_all()
     import datetime
     folder = STUDIO_HOME / "output"
@@ -506,6 +515,12 @@ def export_character(appearance, stem):
         raise RuntimeError(f"Blender could not save {dest}")
     if os.environ.get("BP_STUDIO_GUI") == "1":
         print("BP_STUDIO_MODEL " + json.dumps({"path": str(dest.resolve()), "warnings": report["warnings"]}, ensure_ascii=True), flush=True)
+
+    if os.environ.get("BP_EXPORT_VRC") == "1":
+        from vrc.studio_export import export_package
+        target, notes = export_package(dest, want_actions)
+        if os.environ.get("BP_STUDIO_GUI") == "1":
+            print("BP_STUDIO_MODEL " + json.dumps({"path": str(target.resolve()), "warnings": notes}), flush=True)
 
 
 if __name__ == "__main__":

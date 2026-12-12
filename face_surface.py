@@ -8,6 +8,7 @@ from character import appearances, resolve
 
 HERE = Path(__file__).resolve().parent
 from paths import mesh_file
+from gltf_arrays import array
 
 
 def load(name):
@@ -15,17 +16,6 @@ def load(name):
     doc = json.loads(path.read_bytes())
     binary = (path.parent / doc["buffers"][0]["uri"]).read_bytes()
     return doc, binary
-
-
-def array(doc, binary, index):
-    a = doc["accessors"][index]
-    v = doc["bufferViews"][a["bufferView"]]
-    dtype = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "u1"}[a["componentType"]]
-    width = {"MAT4": 16, "SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
-    step = np.dtype(dtype).itemsize
-    return np.ndarray((a["count"], width), dtype, buffer=binary,
-                      offset=v.get("byteOffset", 0) + a.get("byteOffset", 0),
-                      strides=(v.get("byteStride", width * step), step)).copy()
 
 
 def frames(doc, binary):

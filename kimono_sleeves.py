@@ -26,7 +26,7 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle):
 def bake(action, rig, source, fps):
     from mathutils import Matrix, Quaternion, Vector
     import bpy
-    from garment_bones import linked_profile
+    from garment_bones import linked_profile, chain_settings
     from paths import warn
     if source is None or not action.layers or action.frame_end <= action.frame_start:
         return False
@@ -95,7 +95,8 @@ def bake(action, rig, source, fps):
         tip = chain[-1].name
         bind_rotation = (source.matrix_world @ source.data.bones[tip].matrix_local).to_quaternion()
         direction = bind_rotation.inverted() @ Vector(settings["dummy_direction"][tip])
-        branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized())
+        per_joint = chain_settings(settings, [b.name for b in chain], positions)
+        branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized(), per_joint)
     if not branches:
         return False
     for name in list(needed):
@@ -125,7 +126,7 @@ def bake(action, rig, source, fps):
                                        Vector(channel("scale", (1,1,1))))
             local = rest[p.name] @ basis
             world[p.name] = world[p.parent.name] @ local if p.parent else local
-        for root, (bones, settings, scale, limits, direction) in branches.items():
+        for root, (bones, settings, scale, limits, direction, per_joint) in branches.items():
             matrix = world[root]
             spheres = [(world[n] @ a, world[n] @ b, r) for n,a,b,r in limits]
             for j, p in enumerate(bones):
@@ -140,12 +141,13 @@ def bake(action, rig, source, fps):
                 target = origin+span
                 if span.length < 1e-8:
                     break
+                params = settings | per_joint[j]
                 old, previous = state.get(p.name, (target, target))
-                predicted = old+(old-previous)*(1-settings["Damping"])**(dt*rate)
-                predicted += Vector(settings["gravity"])*dt**2
-                predicted = predicted.lerp(target,1-(1-settings["Stiffness"])**(dt*rate))
-                pos = solve_tip(origin, span, predicted, spheres, settings["Radius"]*.01*scale,
-                                math.radians(settings["LimitAngle"]) if settings["LimitAngle"]>0 else math.pi)
+                predicted = old+(old-previous)*(1-params["Damping"])**(dt*rate)
+                predicted += Vector(params["gravity"])*dt**2
+                predicted = predicted.lerp(target,1-(1-params["Stiffness"])**(dt*rate))
+                pos = solve_tip(origin, span, predicted, spheres, params["Radius"]*.01*scale,
+                                math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi)
                 state[p.name] = pos, old
                 rotation = vector.rotation_difference(matrix.to_3x3().inverted() @ (pos-origin))
                 rows = keys.setdefault(p.name, [])
@@ -175,7 +177,7 @@ def bake(action, rig, source, fps):
 
 
 def bake_equipped(action,rig,scene):
-    from player_parts import COSTUME
+    from player_parts import SECONDARY_BONE_SLOTS
     for source in scene.objects:
-        if source.type=="ARMATURE" and source.get("bp_slot") in COSTUME:
+        if source.type=="ARMATURE" and source.get("bp_slot") in SECONDARY_BONE_SLOTS:
             bake(action,rig,source,scene.render.fps/scene.render.fps_base)

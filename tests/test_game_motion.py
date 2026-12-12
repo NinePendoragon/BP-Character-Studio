@@ -35,7 +35,7 @@ class GameMotionTests(unittest.TestCase):
                 list(read_psa(path))
 
     def test_mixed_constant_and_sampled_face_curves(self):
-        data = struct.pack("<iifI7f", 1, 3, 30., 2, .5, 0., 1., 0., 1., .5, .25)
+        data = struct.pack("<iifI7f", 1, 3, 30., 2, .5, 0., 1., 1., .5, 0., .25)
         frames, rate, curves = uniform_curves(["E_close", "B_def", "M_open"], data)
         self.assertEqual((frames, rate), (3, 30.))
         np.testing.assert_equal(curves["B_def"], [.5]*3)

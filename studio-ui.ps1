@@ -16,6 +16,7 @@ $ui.BlenderPath.Text = [string]$Paths.blender
 $ui.UModelPath.Text = [string]$Paths.umodel
 $ui.PaksPath.Text = [string]$Paths.paks
 $ui.Settings.IsExpanded = !($Paths.blender -and $Paths.umodel -and $Paths.paks)
+$ui.ExportVRC.IsChecked = $env:BP_EXPORT_VRC -eq '1'
 $ui.GameActions.IsChecked = $env:BP_GAME_ACTIONS -eq '1'
 $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $env:BP_OUTLINE -eq '1'
@@ -23,7 +24,7 @@ $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $saved.outlines
 } else { $true }
 $ui.OpenFolder.IsEnabled = [IO.Directory]::Exists($outputFolder)
-$jobState = @{ process=$null; streams=@(); cancelled=$false; blender='' }
+$jobState = @{ process=$null; streams=@(); cancelled=$false; blender=''; character='' }
 $feedback = @{ log=(New-Object Text.StringBuilder); save=''; outlines=$false }
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(125)
@@ -115,17 +116,36 @@ function Full-File($value, $label) {
 }
 
 function Add-LogLine([string]$line) {
+    $prefix = 'BP_STUDIO_PROGRESS '
+    if ($line.StartsWith($prefix)) {
+        try {
+            $event = $line.Substring($prefix.Length) | ConvertFrom-Json -ErrorAction Stop
+            if ($event.stage -and !$jobState.cancelled) {
+                if ($event.character) { $jobState.character = "角色 $($event.character) · " }
+                $ui.Status.Text = $jobState.character + $event.stage
+                $ui.Progress.IsIndeterminate = $event.total -le 0
+                if ($event.total -gt 0) {
+                    $ui.Progress.Value = 100.0 * $event.done / $event.total
+                    $ui.ProgressCount.Text = "$($event.done) / $($event.total)"
+                } else {
+                    $ui.Progress.Value = 0
+                    $ui.ProgressCount.Text = ''
+                }
+            }
+            return
+        } catch { } # Keep unrecognized messages in the diagnostic log.
+    }
     # Only accept a saved model inside this exporter's output directory.
     if ($line.StartsWith('BP_STUDIO_MODEL ')) {
         try {
             $result = $line.Substring(16) | ConvertFrom-Json -ErrorAction Stop
             $path = $result.path
         } catch { $path = $null }
-        if ($path -is [string] -and [IO.File]::Exists($path) -and [IO.Path]::GetExtension($path) -eq '.blend' -and
+        if ($path -is [string] -and [IO.File]::Exists($path) -and ([IO.Path]::GetExtension($path) -in '.blend','.unitypackage') -and
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq $outputFolder) {
             $notes = @($result.warnings | Where-Object { $_ -is [string] })
             $name = [IO.Path]::GetFileName($path)
-            $state = if ($name -like '*-outline-on.blend') { '描边已开启' } else { '描边已关闭' }
+            $state = if ($path.EndsWith('.unitypackage')) { 'VRChat PC 试穿包' } elseif ($name -like '*-outline-on.blend') { '描边已开启' } else { '描边已关闭' }
             $name = "$state  ·  $name"
             $summary = if ($notes.Count) { "$name  ·  $($notes.Count) 项提示" } else { $name }
             $item = [pscustomobject]@{FullName=$path; Name=$summary; Warnings=$notes}
@@ -154,12 +174,16 @@ function Finish-Export {
     $ui.CheckUpdate.IsEnabled = $true
     $ui.Cancel.Visibility = 'Collapsed'
     $ui.Progress.IsIndeterminate = $false
-    $ui.Progress.Visibility = 'Collapsed'
+    $ui.ProgressCount.Text = ''
+    $ui.Progress.Value = 0
     $count = $ui.Models.Items.Count
-    if ($jobState.cancelled) { $ui.Status.Text = "导出已取消，已保存 $count 个模型。" }
-    elseif ($exitCode -eq 0 -and $count -gt 0) { $ui.Status.Text = "导出完成，共 $count 个模型。" }
+    if ($jobState.cancelled) { $ui.Status.Text = "导出已取消，已保存 $count 个文件。" }
+    elseif ($exitCode -eq 0 -and $count -gt 0) {
+        $ui.Progress.Value = 100
+        $ui.Status.Text = "导出完成，共 $count 个文件。"
+    }
     else {
-        $ui.Status.Text = "导出未完成（退出码 $exitCode），已保存 $count 个模型。请查看运行日志。"
+        $ui.Status.Text = "导出未完成（退出码 $exitCode），已保存 $count 个文件。请查看运行日志。"
         $ui.Details.IsExpanded = $true
     }
 }
@@ -276,6 +300,7 @@ function Start-Export {
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.EnvironmentVariables['BP_PAK_DIR'] = $paks
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
+    $info.EnvironmentVariables['BP_EXPORT_VRC'] = if ($ui.ExportVRC.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($ui.GameActions.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
@@ -298,7 +323,9 @@ function Start-Export {
     $ui.Models.Items.Clear()
     $ui.Log.Clear()
     $ui.Status.Text = '正在从存档生成模型…'
-    $ui.Progress.Visibility = 'Visible'
+    $jobState.character = ''
+    $ui.ProgressCount.Text = ''
+    $ui.Progress.Value = 0
     $ui.Progress.IsIndeterminate = $true
     $ui.Inputs.IsEnabled = $false
     $ui.Start.IsEnabled = $false
@@ -313,6 +340,10 @@ function Open-SelectedModel {
     if (!$item) { return }
     try {
         if (![IO.File]::Exists($item.FullName)) { throw '模型文件已移动或删除。' }
+        if ($item.FullName.EndsWith('.unitypackage')) {
+            Start-Process -FilePath explorer.exe -ArgumentList ('/select,"' + $item.FullName + '"')
+            return
+        }
         Start-Process -FilePath $jobState.blender -ArgumentList ('"' + $item.FullName + '"')
     } catch { Show-Problem $_.Exception.Message }
 }
@@ -411,6 +442,8 @@ $ui.Start.Add_Click({
         Add-LogLine $_.Exception.Message
         Add-LogLine "$($_.InvocationInfo.ScriptName) ($($_.InvocationInfo.ScriptLineNumber)) $($_.InvocationInfo.MyCommand.Name)"
         $ui.Details.IsExpanded = $true
+        $ui.Progress.Value = 0
+        $ui.ProgressCount.Text = ''
         $ui.Status.Text = '启动导出失败'
         $ui.Settings.IsExpanded = $true
         Show-Problem $_.Exception.Message
@@ -424,12 +457,14 @@ $ui.Cancel.Add_Click({
         $kill = Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') -ArgumentList "/T /F /PID $($jobState.process.Id)" -WindowStyle Hidden -Wait -PassThru
         if ($kill.ExitCode -ne 0) { throw '未能停止导出进程。' }
         $jobState.cancelled = $true
+        $ui.Status.Text = '正在取消导出…'
         $ui.Cancel.IsEnabled = $false
     } catch { Show-Problem $_.Exception.Message }
 })
 $ui.OpenModel.Add_Click({ Open-SelectedModel })
 $ui.Models.Add_SelectionChanged({
     $item = $ui.Models.SelectedItem
+    $ui.OpenModel.Content = if ($item -and $item.FullName.EndsWith('.unitypackage')) { '定位 Unity 试穿包' } else { '打开 Blender 模型' }
     if ($item -and $item.Warnings.Count) {
         $ui.Quality.Text = $item.Warnings -join [Environment]::NewLine
         $ui.Quality.Visibility = 'Visible'

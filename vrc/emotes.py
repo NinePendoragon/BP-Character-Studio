@@ -1,0 +1,225 @@
+"""Retarget authored Studio body actions from the shaped A-pose to the exported T-pose."""
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+import numpy as np
+
+# Default standing states in the SDK Action layer, also available to desktop users.
+STATES = {"Applause": "stand_clap_loop", "WaveHands": "stand_wave", "Dance": "dance_loop"}
+FORWARD_GAITS = ("Walk", "Run", "WalkL", "WalkR", "RunL", "RunR")
+ARCHER_GAITS = ("AimRunTL", "AimRunTR", "AimWalkBC", "AimRunBC")
+GAITS = FORWARD_GAITS + ARCHER_GAITS
+CHANNELS = {"location": (0, 0, 0), "rotation_quaternion": (1, 0, 0, 0), "scale": (1, 1, 1)}
+PATH = re.compile(r'pose\.bones\["([^"]+)"\]\.(location|rotation_quaternion|scale)$')
+
+
+def read_library(controls, human_names, selected=None, *, arrays=False):
+    import bpy
+    linear = bpy.types.Keyframe.bl_rna.properties["interpolation"].enum_items["LINEAR"].value
+    wanted = {b.name for b in controls.data.bones if b.name in human_names}
+    for name in list(wanted):
+        wanted.update(b.name for b in controls.data.bones[name].parent_recursive)
+    result = {}
+    actions = selected
+    if actions is None:
+        actions = {key: bpy.data.actions.get("AS_C000_FFF_EMO_" + key) for key in STATES}
+        for key in GAITS:
+            suffix = f"BLS_LOC_{key}_B" if key in ARCHER_GAITS else f"FFF_LOC_{key}_N"
+            actions[key] = next((a for a in bpy.data.actions if a.name in
+                                {f"AS_{sex}000_{suffix}" for sex in ("F", "M")}), None)
+    for key, action in actions.items():
+        if not action or not action.layers:
+            continue
+        tracks = {}
+        for bag in action.layers[0].strips[0].channelbags:
+            for curve in bag.fcurves:
+                match = PATH.fullmatch(curve.data_path)
+                if not match or match[1] not in wanted:
+                    continue
+                values = np.empty((len(curve.keyframe_points),2),np.float32)
+                curve.keyframe_points.foreach_get("co",values.ravel())
+                if not len(values):
+                    continue
+                interpolation = np.empty(len(values), np.int32)
+                curve.keyframe_points.foreach_get("interpolation", interpolation)
+                if np.any(interpolation != linear):
+                    frames = np.linspace(action.frame_start, action.frame_end,
+                                         math.ceil(action.frame_end-action.frame_start)+1)
+                    values = np.column_stack((frames,[curve.evaluate(t) for t in frames]))
+                tracks.setdefault(match[1],{}).setdefault(match[2],{})[str(curve.array_index)] = values if arrays else values.tolist()
+        if tracks:
+            result[key] = dict(source=action.name, start=action.frame_start, end=action.frame_end, tracks=tracks)
+    scene = bpy.context.scene
+    rest = {}
+    for name in sorted(wanted):
+        b = controls.data.bones[name]
+        local = b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local
+        rest[name] = np.array(local).tolist()
+    return dict(rest=rest, clips=result, fps=scene.render.fps/scene.render.fps_base)
+
+
+def sample(tracks, frames):
+    result = {}
+    for bone, props in tracks.items():
+        result[bone] = {}
+        for prop, curves in props.items():
+            values = np.tile(np.array(CHANNELS[prop],dtype=float),(len(frames),1))
+            for axis, curve in curves.items():
+                times, data = np.array(curve).T
+                values[:,int(axis)] = np.interp(frames,times,data)
+            result[bone][prop] = values
+    return result
+
+
+def attach_action(rig, action, slot, strip_name, frame):
+    track = rig.animation_data_create().nla_tracks.new()
+    track.name = action.name
+    strip = track.strips.new(strip_name, max(frame+10,10), action)
+    strip.name = strip_name
+    strip.action_slot = slot
+    strip.extrapolation = 'NOTHING'
+    return strip
+
+
+def install(body, rig, rename, stage, command_actions=None, extra_clips=None, command_recipe=None):
+    import bpy
+    from mathutils import Matrix, Quaternion, Vector
+    scene = bpy.context.scene
+    controls = bpy.data.objects[body["bp_pose_controls"]]
+    portable = Path(__file__).with_name("NativeEmotes.json")
+    commands = command_actions is not None or command_recipe is not None
+    if command_recipe is not None:
+        recipe = command_recipe
+    elif command_actions is not None:
+        recipe = read_library(controls, rename, command_actions)
+        recipe["clips"].update(extra_clips or {})
+    elif portable.exists():
+        recipe = json.loads(portable.read_text(encoding="utf-8"))
+        with Path(bpy.data.filepath).open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest() != recipe["modelDigest"]:
+                raise ValueError("动作库与角色文件不匹配")
+    else:
+        recipe = read_library(controls,rename)
+    if not recipe["clips"]:
+        return False
+    rest = {}
+    for name, matrix in recipe["rest"].items():
+        b = controls.data.bones.get(name)
+        if not b or rename.get(name,name) not in rig.data.bones:
+            raise ValueError("动作所需骨骼缺失：" + name)
+        local = b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local
+        if not np.allclose(matrix,local,atol=1e-5,rtol=0):
+            raise ValueError("动作库与角色初始姿势不匹配：" + name)
+        rest[name] = Matrix(matrix)
+    clips = []
+    for key, record in recipe["clips"].items():
+        length = record["end"] - record["start"]
+        if length <= 0:
+            raise ValueError("Empty emote: " + key)
+        fps = scene.render.fps/scene.render.fps_base
+        seconds = length/recipe["fps"]
+        steps = max(1,math.ceil(seconds*fps-1e-5))
+        frames = np.linspace(record["start"],record["end"],steps+1)
+        sampled = sample(record["tracks"],frames)
+        if key in GAITS:
+            # VRChat drives displacement. Keep pelvis motion relative to the root.
+            root_location = sampled.get("Root_J", {}).get("location")
+            if root_location is not None:
+                root_location[:] = root_location[0]
+        action = bpy.data.actions.new("BP_Game_"+key)
+        slot = action.slots.new('OBJECT',rig.name)
+        curves = action.layers.new("Game").strips.new(type='KEYFRAME').channelbags.new(slot).fcurves
+        for name, src_rest in rest.items():
+            target = rig.data.bones[rename.get(name,name)]
+            parent = controls.data.bones[name].parent
+            if (target.parent.name if target.parent else None) != (rename.get(parent.name,parent.name) if parent else None):
+                raise ValueError("动作骨骼父级不匹配：" + name)
+            target_rest = target.parent.matrix_local.inverted() @ target.matrix_local if target.parent else target.matrix_local
+            correction = target_rest.inverted() @ src_rest
+            channels = sampled.get(name,{})
+            if not channels and np.allclose(correction, np.eye(4),atol=1e-6):
+                continue
+            pose = rig.pose.bones[target.name]
+            pose.rotation_mode = "QUATERNION"
+            rows = {k:[] for k in CHANNELS}
+            for i in range(steps+1):
+                loc, rot, scale = [channels[k][i] if k in channels else default for k,default in CHANNELS.items()]
+                q = Quaternion(rot); q.normalize()
+                basis = correction @ Matrix.LocRotScale(Vector(loc),q,Vector(scale))
+                loc, rot, scale = basis.decompose()
+                if i and rot.dot(previous)<0:
+                    rot.negate()
+                previous = rot
+                for k,v in zip(rows,(loc,rot,scale)):
+                    rows[k].append(tuple(v))
+            for prop, values in rows.items():
+                values = np.array(values)
+                for axis, column in enumerate(values.T):
+                    if np.allclose(column,CHANNELS[prop][axis],atol=1e-7,rtol=0):
+                        continue
+                    static = np.ptp(column) < 1e-7
+                    times = [1,1+steps] if static else np.arange(1,steps+2)
+                    data = [column[0],column[-1]] if static else column
+                    f = curves.new(pose.path_from_id(prop),index=axis)
+                    f.keyframe_points.add(len(times))
+                    f.keyframe_points.foreach_set("co",np.column_stack((times,data)).astype(np.float32).ravel())
+                    f.keyframe_points.foreach_set("interpolation",np.ones(len(times),np.int32))
+                    f.update()
+        # Keep the scene at neutral while exporting the bind mesh. Blender's FBX
+        # exporter isolates each NLA strip into its own take starting at time zero.
+        action.use_frame_range = True
+        action.frame_end = steps+1
+        action.frame_start = 1
+        strip = attach_action(rig, action, slot, key if commands else action.name, scene.frame_current)
+        if commands:
+            action["bp_command_take"] = key
+            clips.append(key)
+            continue
+        # Compare the imported clip against joints evaluated on the source rig.
+        reference = []
+        bends = []
+        fingers = [[controls.data.bones[f"{side}_{finger}{segment}_J"] for segment in (1, 2, 3)]
+                   for side in ("L", "R") for finger in ("Thumb", "Index", "Middle", "Ring", "Pinky")]
+        for i in range(steps+1):
+            matrices = {}
+
+            def world(joint):
+                if joint.name not in matrices:
+                    channels = sampled.get(joint.name, {})
+                    loc, rot, scale = [channels[k][i] if k in channels else default for k, default in CHANNELS.items()]
+                    q = Quaternion(rot)
+                    q.normalize()
+                    parent = world(joint.parent) if joint.parent else controls.matrix_world
+                    matrices[joint.name] = parent @ rest[joint.name] @ Matrix.LocRotScale(Vector(loc), q, Vector(scale))
+                return matrices[joint.name]
+
+            left, right = (world(fingers[n][0]).translation for n in (1, 6))
+            reference.append((left-right).length*1000)
+            for chain in fingers:
+                a, b, c = [world(joint).translation for joint in chain]
+                bends.append(math.degrees((b-a).angle(c-b)))
+        clips.append(dict(referenceIndexGapMm=reference, referenceFingerBendDegrees=bends,
+                          take=strip.name, state=STATES.get(key, ""), gait=key if key in GAITS else "", source=record["source"],
+                          seconds=seconds, frames=steps+1, loop=key in GAITS or key in ("Applause","Dance")))
+    if commands:
+        return clips
+    (stage/"Emotes.json").write_text(json.dumps({"clips":clips}),encoding="utf-8")
+    return bool(clips)
+
+if __name__ == "__main__":
+    # Blender --background <Studio action library.blend> --python emotes.py -- <target.blend> <recipe.json>
+    import bpy
+    import sys
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from export import human_names
+    model, destination = map(Path,sys.argv[sys.argv.index("--")+1:])
+    body = bpy.data.objects["Character"]
+    recipe = read_library(bpy.data.objects[body["bp_pose_controls"]],human_names())
+    if not recipe["clips"]:
+        raise ValueError("源文件没有可用的站姿动作")
+    with model.open("rb") as stream:
+        recipe["modelDigest"] = hashlib.file_digest(stream,"sha256").hexdigest()
+    destination.write_text(json.dumps(recipe,separators=(",",":")),encoding="utf-8")

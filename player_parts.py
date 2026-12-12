@@ -6,6 +6,7 @@ from part_presets import extract, names_from_header, numbered_name
 from paths import mesh_refs, warn
 
 COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"}
+SECONDARY_BONE_SLOTS = COSTUME | {"hair"}
 # Upper must be imported first because the face is assembled in its bind space.
 LOCATIONS = {
     "upper": "Upper", "lower": "Lower", "gloves": "Gloves", "shoes": "Shoes",

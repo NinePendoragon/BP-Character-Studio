@@ -70,8 +70,12 @@ def material_switch(name, key):
 
 
 def has_upper_shader(name):
-    return any(re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(?:Armor|ArmorOuter|Outer)\.", props, re.M)
-               for props in material_chain(name))
+    families = [match[1] for props in material_chain(name)
+                if (match := re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", props, re.M))]
+    # Keep the established armor variants. For the newly verified Costume
+    # shader, exclude specializations with their own compiled pass.
+    return bool(families and families[0] == "Costume") or any(
+        family in {"Armor", "ArmorOuter", "Outer"} for family in families)
 
 
 def upper_matcap(tree, shader, base, maps, material):

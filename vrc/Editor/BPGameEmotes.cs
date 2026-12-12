@@ -1,0 +1,356 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
+using VRC.SDK3.Avatars.Components;
+using Layer = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType;
+
+internal static class BPGameEmotes
+{
+    internal const string SdkAction = "Packages/com.vrchat.avatars/Samples/AV3 Demo Assets/Animation/Controllers/vrc_AvatarV3ActionLayer.controller";
+    [Serializable] class Manifest { public Take[] clips; }
+    [Serializable] class Take
+    {
+        public string take, state, source, gait;
+        public int frames;
+        public float seconds;
+        public bool loop;
+        public float[] referenceIndexGapMm, referenceFingerBendDegrees;
+    }
+    [Serializable] class Check
+    {
+        public string source, state, clip;
+        public int frames;
+        public float durationSeconds, maxWristTravelMm;
+        public float[] ankleTravelMm;
+        public float[] indexGapMm, palmVertexGapMm;
+        public int leftPalmVertices, rightPalmVertices;
+        public float maxIndexGapErrorMm;
+        public float[] maxFingerBendErrorDegrees;
+    }
+    [Serializable] class Report { public List<Check> clips = new List<Check>(); }
+
+    static Take[] Read(string dir)
+    {
+        string manifest = dir + "/Emotes.json";
+        return File.Exists(manifest) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(manifest)).clips : Array.Empty<Take>();
+    }
+
+    public static void ConfigureImports(string path, string dir)
+    {
+        var takes = Read(dir);
+        if (takes.Length == 0) return;
+        var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+        if (!importer.importAnimation)
+        {
+            importer.importAnimation = true;
+            importer.SaveAndReimport();
+        }
+        var clips = importer.defaultClipAnimations;
+        foreach (var take in takes)
+        {
+            var clip = clips.SingleOrDefault(c => c.takeName == take.take || c.name == take.take);
+            if (clip == null) throw new InvalidDataException("FBX 中缺少动作 " + take.source);
+            clip.name = take.take;
+            clip.loopTime = take.loop;
+            clip.loopPose = !string.IsNullOrEmpty(take.gait);
+            clip.keepOriginalOrientation = true;
+            clip.keepOriginalPositionY = true;
+            clip.keepOriginalPositionXZ = true;
+            clip.lockRootRotation = clip.lockRootHeightY = clip.lockRootPositionXZ = true;
+        }
+        importer.animationCompression = ModelImporterAnimationCompression.Off;
+        importer.clipAnimations = clips;
+        importer.SaveAndReimport();
+    }
+
+    static IEnumerable<AnimatorState> States(AnimatorStateMachine machine)
+    {
+        foreach (var entry in machine.states) yield return entry.state;
+        foreach (var child in machine.stateMachines)
+            foreach (var state in States(child.stateMachine)) yield return state;
+    }
+
+    static VRCAvatarDescriptor.CustomAnimLayer[] Defaults(params Layer[] types)
+    {
+        return types.Select(t => new VRCAvatarDescriptor.CustomAnimLayer {type=t, isDefault=true}).ToArray();
+    }
+
+    internal static void SetPlayableLayer(VRCAvatarDescriptor descriptor, Layer type, AnimatorController controller)
+    {
+        if (!descriptor.customizeAnimationLayers)
+        {
+            descriptor.baseAnimationLayers = Defaults(Layer.Base, Layer.Additive, Layer.Gesture, Layer.Action, Layer.FX);
+            descriptor.specialAnimationLayers = Defaults(Layer.Sitting, Layer.TPose, Layer.IKPose);
+            descriptor.customizeAnimationLayers = true;
+        }
+        var layers = descriptor.baseAnimationLayers;
+        int index = Array.FindIndex(layers, layer => layer.type == type);
+        if (index < 0) throw new InvalidDataException("缺少动画层 " + type);
+        layers[index].isDefault = false;
+        layers[index].animatorController = controller;
+        descriptor.baseAnimationLayers = layers;
+    }
+
+    static void InstallDesktopGaits(VRCAvatarDescriptor descriptor, Take[] takes,
+        Dictionary<string, AnimationClip> clips, string dir)
+    {
+        var gaits = takes.Where(t => !string.IsNullOrEmpty(t.gait)).ToDictionary(t => t.gait);
+        if (gaits.Count == 0) return;
+        var sdk = Path.GetDirectoryName(SdkAction).Replace('\\','/') + "/vrc_AvatarV3LocomotionLayer.controller";
+        var dest = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Desktop Locomotion.controller");
+        if (!AssetDatabase.CopyAsset(sdk, dest)) throw new IOException("无法复制 SDK 移动控制器");
+        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(dest);
+        var machine = controller.layers[0].stateMachine;
+        var standing = machine.states.Single(s => s.state.name == "Standing").state;
+        if (!(standing.motion is BlendTree original) || original.blendParameter != "VelocityX" ||
+            original.blendParameterY != "VelocityZ")
+            throw new InvalidDataException("SDK 站立移动树缺少预期的速度参数");
+        var tree = new BlendTree {
+            name = "BP Desktop Standing", blendType = original.blendType,
+            blendParameter = original.blendParameter, blendParameterY = original.blendParameterY,
+            useAutomaticThresholds = original.useAutomaticThresholds
+        };
+        AssetDatabase.AddObjectToAsset(tree, controller);
+        var children = new List<ChildMotion>();
+        var used = new HashSet<string>();
+        // Older Studio action libraries contain only the six forward cycles.
+        bool armed = gaits.Keys.Any(key => key.StartsWith("Aim", StringComparison.Ordinal));
+        float maxStrafe = original.children.Where(c => c.position.y == 0f)
+            .Max(c => Mathf.Abs(c.position.x));
+        foreach (var entry in original.children)
+        {
+            var child = entry;
+            var pos = child.position;
+            if (pos == Vector2.zero || (!armed && pos.y <= 0f))
+            {
+                children.Add(child);
+                continue;
+            }
+            string gait;
+            float cadence = 1f;
+            if (pos.y > 0f)
+            {
+                gait = pos.magnitude < 2.5f ? "Walk" : "Run";
+                if (pos.x != 0f) gait += pos.x < 0f ? "L" : "R";
+            }
+            else if (pos.y == 0f)
+            {
+                // The archer blend space has one authored cycle per side.
+                gait = pos.x < 0f ? "AimRunTL" : "AimRunTR";
+                cadence = Mathf.Abs(pos.x) / maxStrafe;
+            }
+            else if (pos.x == 0f)
+            {
+                // Use the inner/outer rear samples. The SDK's rear run is only 2.1 m/s.
+                bool inner = original.children.Any(c => c.position.x == 0f && c.position.y < pos.y);
+                gait = inner ? "AimWalkBC" : "AimRunBC";
+            }
+            else
+            {
+                // No rear diagonal clip in BS_F000_BLS_AimMove_B. The 2D tree
+                // interpolates between that side's strafe and the retreat cycles.
+                continue;
+            }
+            if (!gaits.TryGetValue(gait, out var take))
+                throw new InvalidDataException("缺少游戏移动循环 " + gait);
+            var clip = clips[take.take];
+            child.motion = clip;
+            child.timeScale = cadence * clip.length / take.seconds;
+            child.mirror = false;
+            child.cycleOffset = 0f;
+            children.Add(child);
+            used.Add(gait);
+        }
+        if (!used.SetEquals(gaits.Keys)) throw new InvalidDataException("SDK 移动树与游戏动作库方向不符");
+        tree.children = children.ToArray();
+        var desktop = machine.AddState("BP Desktop Standing");
+        desktop.motion = tree;
+        desktop.writeDefaultValues = standing.writeDefaultValues;
+        desktop.iKOnFeet = standing.iKOnFeet;
+        desktop.transitions = standing.transitions;
+        if (!controller.parameters.Any(p => p.name == "VRMode"))
+            controller.AddParameter("VRMode", AnimatorControllerParameterType.Int);
+        var toDesktop = standing.AddTransition(desktop);
+        toDesktop.hasExitTime = false;
+        toDesktop.duration = 0;
+        toDesktop.AddCondition(AnimatorConditionMode.Equals, 0, "VRMode");
+        var toVR = desktop.AddTransition(standing);
+        toVR.hasExitTime = false;
+        toVR.duration = 0;
+        toVR.AddCondition(AnimatorConditionMode.NotEqual, 0, "VRMode");
+        SetPlayableLayer(descriptor, Layer.Base, controller);
+        EditorUtility.SetDirty(tree);
+        EditorUtility.SetDirty(controller);
+    }
+
+    public static void Install(VRCAvatarDescriptor descriptor, GameObject model, Mesh bodyMesh, string path, string dir)
+    {
+        var takes = Read(dir);
+        if (takes.Length == 0) return;
+        var clips = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
+            .Where(c => c.humanMotion && takes.Any(t => t.take == c.name)).ToDictionary(c => c.name);
+        if (clips.Count != takes.Length) throw new InvalidDataException("动作未导入为 Humanoid 片段");
+        string target = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Game Action.controller");
+        if (!AssetDatabase.CopyAsset(SdkAction,target)) throw new IOException("无法复制 SDK 的 Action 控制器");
+        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(target);
+        var states = controller.layers.SelectMany(l => States(l.stateMachine)).ToArray();
+        var report = new Report();
+        foreach (var take in takes)
+        {
+            var clip = clips[take.take];
+            if (string.IsNullOrEmpty(take.gait))
+            {
+                var state = states.Single(s => s.name == take.state);
+                state.motion = clip;
+                state.speed = clip.length / take.seconds;
+                EditorUtility.SetDirty(state);
+            }
+            report.clips.Add(Measure(model, bodyMesh, clip, take));
+        }
+        InstallDesktopGaits(descriptor, takes, clips, dir);
+        BPCommandLibrary.Load(dir)?.InstallActions(controller, model, dir);
+        SetPlayableLayer(descriptor, Layer.Action, controller);
+        EditorUtility.SetDirty(controller);
+        AssetDatabase.SaveAssets();
+        File.WriteAllText(dir + "/EmoteCheck.json",JsonUtility.ToJson(report,true));
+        foreach (var check in report.clips)
+            if (check.maxFingerBendErrorDegrees != null && check.maxFingerBendErrorDegrees.Max() > 25f)
+                Debug.LogWarning(check.source + " 的手指弯曲角与游戏动作偏差超过 25 度，详见 " + dir + "/EmoteCheck.json");
+    }
+
+    static int[] PalmVertices(Animator avatar, SkinnedMeshRenderer skin, Vector3[] vertices, bool left)
+    {
+        Vector3 Pivot(HumanBodyBones l, HumanBodyBones r) => avatar.GetBoneTransform(left ? l : r).position;
+        var wrist = Pivot(HumanBodyBones.LeftHand,HumanBodyBones.RightHand);
+        var along = Pivot(HumanBodyBones.LeftMiddleProximal,HumanBodyBones.RightMiddleProximal)-wrist;
+        var across = Pivot(HumanBodyBones.LeftIndexProximal,HumanBodyBones.RightIndexProximal)
+            - Pivot(HumanBodyBones.LeftLittleProximal,HumanBodyBones.RightLittleProximal);
+        var ids = new List<int>();
+        for (int i=0; i<vertices.Length; i++)
+        {
+            var offset = skin.transform.TransformPoint(vertices[i])-wrist;
+            float u = Vector3.Dot(offset,along)/along.sqrMagnitude;
+            float v = Vector3.Dot(offset,across)/across.sqrMagnitude;
+            if (u>.30f && u<.85f && Mathf.Abs(v)<.37f && offset.sqrMagnitude<along.sqrMagnitude)
+                ids.Add(i);
+        }
+        return ids.ToArray();
+    }
+
+    static Check Measure(GameObject model, Mesh bodyMesh, AnimationClip clip, Take take)
+    {
+        var scene = EditorSceneManager.NewPreviewScene();
+        var graph = new PlayableGraph();
+        var baked = new Mesh();
+        try
+        {
+            var clone = (GameObject)PrefabUtility.InstantiatePrefab(model,scene);
+            var animator = clone.GetComponent<Animator>();
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            animator.Rebind();
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var hands = new[] {animator.GetBoneTransform(HumanBodyBones.LeftHand), animator.GetBoneTransform(HumanBodyBones.RightHand)};
+            var left = animator.GetBoneTransform(HumanBodyBones.LeftIndexProximal);
+            var right = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
+            var result = new Check {source=take.source,state=take.state,clip=clip.name,frames=take.frames,
+                                    durationSeconds=take.seconds,indexGapMm=new float[take.frames]};
+            var skin = clone.GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.sharedMesh == bodyMesh);
+            int[] palmL = Array.Empty<int>(), palmR = Array.Empty<int>();
+            if (take.state == "stand_clap_loop")
+            {
+                skin.BakeMesh(baked,false);
+                var neutral = baked.vertices;
+                palmL = PalmVertices(animator,skin,neutral,true);
+                palmR = PalmVertices(animator,skin,neutral,false);
+                result.leftPalmVertices = palmL.Length;
+                result.rightPalmVertices = palmR.Length;
+                if (palmL.Length>0 && palmR.Length>0) result.palmVertexGapMm = new float[take.frames];
+            }
+            var fingers = new List<Transform[]>();
+            if (take.referenceFingerBendDegrees != null)
+            {
+                foreach (var side in new[] {"Left", "Right"})
+                    foreach (var finger in new[] {"Thumb", "Index", "Middle", "Ring", "Little"})
+                    {
+                        var chain = new[] {"Proximal", "Intermediate", "Distal"}.Select(segment =>
+                            animator.GetBoneTransform((HumanBodyBones)Enum.Parse(typeof(HumanBodyBones), side + finger + segment))).ToArray();
+                        if (chain.Any(t => !t)) throw new InvalidDataException("缺少动作验收骨骼 " + side + finger);
+                        fingers.Add(chain);
+                    }
+                if (take.referenceFingerBendDegrees.Length != fingers.Count * take.frames)
+                    throw new InvalidDataException("手指参考数据帧数不符 " + take.source);
+                result.maxFingerBendErrorDegrees = new float[fingers.Count];
+            }
+            var feet = string.IsNullOrEmpty(take.gait) ? Array.Empty<Transform>() : new[] {
+                animator.GetBoneTransform(HumanBodyBones.LeftFoot), animator.GetBoneTransform(HumanBodyBones.RightFoot)};
+            var initialFeet = new Vector3[feet.Length];
+            result.ankleTravelMm = new float[feet.Length];
+            var first = new Vector3[2];
+            graph = PlayableGraph.Create("BP game emote");
+            graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+            var motion = AnimationClipPlayable.Create(graph,clip);
+            motion.SetApplyFootIK(false);
+            AnimationPlayableOutput.Create(graph,"Game",animator).SetSourcePlayable(motion);
+            graph.Play();
+            for (int i=0; i<take.frames; i++)
+            {
+                motion.SetTime(clip.length * (double)i/(take.frames-1));
+                graph.Evaluate(0);
+                for (int f = 0; f < fingers.Count; f++)
+                {
+                    var joints = fingers[f];
+                    float bend = Vector3.Angle(joints[1].position - joints[0].position, joints[2].position - joints[1].position);
+                    float expected = take.referenceFingerBendDegrees[i * fingers.Count + f];
+                    result.maxFingerBendErrorDegrees[f] = Mathf.Max(result.maxFingerBendErrorDegrees[f], Mathf.Abs(bend - expected));
+                }
+                if (result.palmVertexGapMm != null)
+                {
+                    skin.BakeMesh(baked,false);
+                    var positions = baked.vertices;
+                    float nearest = float.PositiveInfinity;
+                    var rightPalm = palmR.Select(k => skin.transform.TransformPoint(positions[k])).ToArray();
+                    foreach (int k in palmL)
+                    {
+                        var a = skin.transform.TransformPoint(positions[k]);
+                        foreach (var b in rightPalm) nearest = Mathf.Min(nearest,(a-b).sqrMagnitude);
+                    }
+                    result.palmVertexGapMm[i] = Mathf.Sqrt(nearest)*1000;
+                }
+                result.indexGapMm[i] = Vector3.Distance(left.position,right.position)*1000;
+                if (take.referenceIndexGapMm != null && i < take.referenceIndexGapMm.Length)
+                    result.maxIndexGapErrorMm = Mathf.Max(result.maxIndexGapErrorMm,
+                        Mathf.Abs(result.indexGapMm[i]-take.referenceIndexGapMm[i]));
+                for (int side = 0; side < feet.Length; side++)
+                {
+                    var foot = hips.InverseTransformPoint(feet[side].position);
+                    if (i == 0) initialFeet[side] = foot;
+                    result.ankleTravelMm[side] = Mathf.Max(result.ankleTravelMm[side], Vector3.Distance(foot, initialFeet[side])*1000);
+                }
+                for (int side=0; side<hands.Length; side++)
+                {
+                    var relative = hips.InverseTransformPoint(hands[side].position);
+                    if (i == 0) first[side] = relative;
+                    result.maxWristTravelMm = Mathf.Max(result.maxWristTravelMm,Vector3.Distance(first[side],relative)*1000);
+                }
+            }
+            if (result.ankleTravelMm.Any(distance => distance < 1))
+                throw new InvalidDataException(take.source + " 导入后脚踝没有移动");
+            if (result.maxWristTravelMm < 1) Debug.LogWarning(take.source + " 的手腕在 Unity 中几乎没有移动");
+            return result;
+        }
+        finally
+        {
+            if (graph.IsValid()) graph.Destroy();
+            UnityEngine.Object.DestroyImmediate(baked);
+            EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+}

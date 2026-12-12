@@ -91,7 +91,7 @@ def uniform_curves(labels, payload):
     if not np.isfinite(values).all():
         raise ValueError("无效的表情曲线权重")
     fixed = iter(values[:constants])
-    moving = iter(values[constants:].reshape(n-constants, frames))
+    moving = iter(values[constants:].reshape(frames, n-constants).T)
     return frames, rate, {name: np.broadcast_to(next(fixed), frames) if static else next(moving)
                           for name, static in zip(labels, bits)}
 

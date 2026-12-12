@@ -1,0 +1,706 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+
+public static class BPAvatarBuilder
+{
+    [MenuItem("Assets/BP Character Studio/Create PC Avatar")]
+    static void CreateSelected()
+    {
+        try { CreateScene(AssetDatabase.GetAssetPath(Selection.activeObject)); }
+        finally { EditorUtility.ClearProgressBar(); }
+    }
+
+    [Serializable] class StudioExport { public string name; }
+
+    [MenuItem("Tools/BP Character Studio/打开导出的 VRChat 角色")]
+    static void OpenStudioExport()
+    {
+        const string exports = "Assets/BPCharacterStudio/Exports";
+        var selected = AssetDatabase.GetAssetPath(Selection.activeObject);
+        var dir = File.Exists(selected) ? Path.GetDirectoryName(selected) : selected;
+        if (string.IsNullOrEmpty(dir) || !File.Exists(dir + "/StudioExport.json"))
+        {
+            var manifests = Directory.Exists(exports)
+                ? Directory.GetFiles(exports, "StudioExport.json", SearchOption.AllDirectories)
+                : Array.Empty<string>();
+            if (manifests.Length == 0)
+            {
+                EditorUtility.DisplayDialog("BP Character Studio", "请先导入启动器生成的 .unitypackage。", "确定");
+                return;
+            }
+            if (manifests.Length > 1)
+            {
+                Selection.activeObject = AssetDatabase.LoadAssetAtPath<DefaultAsset>(exports);
+                EditorGUIUtility.PingObject(Selection.activeObject);
+                EditorUtility.DisplayDialog("选择导出的角色", "在 Project 的 Exports 目录里选中要试穿的角色文件夹，再点一次此菜单。", "确定");
+                return;
+            }
+            dir = Path.GetDirectoryName(manifests[0]);
+        }
+        dir = dir.Replace((char)92, '/');
+        try
+        {
+            if (File.Exists(dir + "/TryOn.unity"))
+            {
+                if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                    EditorSceneManager.OpenScene(dir + "/TryOn.unity");
+            }
+            else CreateScene(dir + "/Avatar.fbx");
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            EditorUtility.DisplayDialog("BP Character Studio", e.Message, "确定");
+        }
+        finally { EditorUtility.ClearProgressBar(); }
+    }
+
+    internal static void NameTryOnAvatar(GameObject avatar)
+    {
+        // The desktop client's local avatar cache identifies SDK tests by their name.
+        ApplyWeddingGlovePalettes(avatar);
+        var descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
+        bool mouthPatch = descriptor && descriptor.baseAnimationLayers.Any(layer =>
+            layer.type == VRCAvatarDescriptor.AnimLayerType.FX && layer.animatorController &&
+            layer.animatorController.name.StartsWith("BP Mouth FX", StringComparison.Ordinal));
+        avatar.name = mouthPatch ? "BP1-Mouth-27.3" : "BP1-Expressions-27";
+        PrefabUtility.RecordPrefabInstancePropertyModifications(avatar);
+    }
+
+    internal static string FileDigest(string path)
+    {
+        using (var hash = System.Security.Cryptography.SHA256.Create())
+        using (var stream = File.OpenRead(path))
+            return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    // The embedded wedding role predates the costume albedo correction in Studio.
+    // Replace only that bake. New characters carry their own dyes in the atlas.
+    static void ApplyWeddingGlovePalettes(GameObject avatar)
+    {
+        const string root = "Assets/BPCharacterStudio/Character1Preview";
+        const string model = "772123515fcdfd7baa6226b98ef6e3625ae5438aeb8e461d3143333c53a78ddb";
+        var lit = AssetDatabase.LoadAssetAtPath<Texture2D>(root + "/WeddingGloveLit.png");
+        var shadow = AssetDatabase.LoadAssetAtPath<Texture2D>(root + "/WeddingGloveShade.png");
+        if (!lit || !shadow) return;
+        // Older trial packages imported both glove maps before streaming was enabled.
+        foreach (var texture in new[] {lit, shadow})
+        {
+            var importer = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(texture));
+            if (importer.mipmapEnabled && !importer.streamingMipmaps)
+            {
+                importer.streamingMipmaps = true;
+                importer.streamingMipmapsPriority = 0;
+                importer.SaveAndReimport();
+            }
+        }
+        foreach (var mat in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .SelectMany(s => s.sharedMaterials).Where(m => m && m.IsKeywordEnabled("BP_SURFACE_INK")).Distinct())
+        {
+            if (mat.GetFloat("_NativeCostumeUV") > .5) continue;
+            var atlas = AssetDatabase.GetAssetPath(mat.mainTexture);
+            if (Path.GetFileName(atlas) != "Avatar.png") continue;
+            var mask = AssetDatabase.GetAssetPath(mat.GetTexture("_BodyInkDI"));
+            if (Path.GetFileName(mask) != "BP_Post_DI_4.tga" ||
+                FileDigest(mask) != "bd9138e03c2da35059f1e69b2e8ab8098ec9941b3b6943bc7098b4f9e9c4da66") continue;
+            var provenance = Path.Combine(Path.GetDirectoryName(atlas), "SourceDigest.txt");
+            if (!(File.Exists(provenance) && File.ReadAllText(provenance).Trim() == model) &&
+                FileDigest(atlas) != "5e226b539d2c72efc31e3cfbf683244cf156c293452b1a940a45a153e423692f") continue;
+            mat.mainTexture = lit;
+            mat.SetTexture("_ShadowTex", shadow);
+            mat.SetFloat("_NativeCostumeUV", 1);
+            mat.SetFloat("_UseCostumeShadowDetail", 1);
+            EditorUtility.SetDirty(mat);
+        }
+        AssetDatabase.SaveAssets();
+    }
+
+    internal static void ConfigureSdkImports(string dir)
+    {
+        var model = AssetImporter.GetAtPath(dir + "/Avatar.fbx") as ModelImporter;
+        var atlas = AssetImporter.GetAtPath(dir + "/Avatar.png") as TextureImporter;
+        if (!model || !atlas)
+            throw new InvalidOperationException("试穿目录中缺少 Avatar.fbx 或 Avatar.png。");
+        bool hasShapes = File.Exists(dir + "/FaceShapes.json");
+        bool needTangents = File.Exists(dir + "/SurfaceInk.json") && model.importTangents != ModelImporterTangents.CalculateMikk;
+        if (needTangents || !model.isReadable || (hasShapes && !model.importBlendShapes) || (hasShapes && model.importBlendShapeNormals != ModelImporterNormals.Import))
+        {
+            if (needTangents) model.importTangents = ModelImporterTangents.CalculateMikk;
+            model.isReadable = true;
+            if (hasShapes) model.importBlendShapes = true;
+            if (hasShapes)
+                model.importBlendShapeNormals = ModelImporterNormals.Import;
+            model.SaveAndReimport();
+        }
+        if (!atlas.streamingMipmaps)
+        {
+            atlas.streamingMipmaps = true;
+            atlas.streamingMipmapsPriority = 0;
+            atlas.SaveAndReimport();
+        }
+    }
+
+    [Serializable] class NativeManifest { public NativeMaterial[] materials; }
+    [Serializable] class NativeMaterial
+    {
+        public string slot, di, hi, lash, iris, spec, bodyDI, earDI;
+        public bool shadowDetail;
+        public float[] emission, earDistances, earWidths, earColor;
+        public float strength;
+        public bool diSRGB;
+        public float exponent, fraction, power, scale, intensity;
+    }
+
+    static Texture2D ImportNativeMap(string dir, string file, bool srgb, bool alphaOnly = false)
+    {
+        var path = dir + "/" + file;
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (!importer) throw new IOException("找不到角色原图 " + path);
+        importer.textureType = alphaOnly ? TextureImporterType.SingleChannel : TextureImporterType.Default;
+        if (alphaOnly)
+        {
+            var settings = new TextureImporterSettings();
+            importer.ReadTextureSettings(settings);
+            settings.singleChannelComponent = TextureImporterSingleChannelComponent.Alpha;
+            importer.SetTextureSettings(settings);
+        }
+        importer.sRGBTexture = srgb;
+        importer.alphaSource = TextureImporterAlphaSource.FromInput;
+        importer.alphaIsTransparency = false;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.GetSourceTextureWidthAndHeight(out int width, out int height);
+        importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(width, height)), 32, 16384);
+        importer.npotScale = TextureImporterNPOTScale.None;
+        importer.wrapMode = TextureWrapMode.Repeat;
+        importer.mipmapEnabled = true;
+        importer.streamingMipmaps = true;
+        importer.filterMode = FilterMode.Trilinear;
+        importer.anisoLevel = 8;
+        if (alphaOnly)
+        {
+            var pc = importer.GetPlatformTextureSettings("Standalone");
+            pc.overridden = true;
+            pc.maxTextureSize = importer.maxTextureSize;
+            pc.format = TextureImporterFormat.Alpha8;
+            importer.SetPlatformTextureSettings(pc);
+        }
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static void AssignMaterials(SkinnedMeshRenderer[] skins, Material body, string dir)
+    {
+        var sources = new[] {dir + "/Hair.json", dir + "/Eyes.json", dir + "/SurfaceInk.json"}
+            .Where(File.Exists)
+            .SelectMany(file => JsonUtility.FromJson<NativeManifest>(File.ReadAllText(file)).materials).ToArray();
+        var materials = new System.Collections.Generic.Dictionary<string, Material>();
+        foreach (var source in sources)
+        {
+            var owners = skins.Where(s => s.sharedMaterials.Any(m => m && m.name == source.slot)).ToArray();
+            if (owners.Length == 0) throw new InvalidOperationException("FBX 缺少材质槽 " + source.slot);
+            foreach (var owner in owners)
+            {
+                var mesh = owner.sharedMesh;
+                if (mesh.uv2.Length != mesh.vertexCount || mesh.uv3.Length != mesh.vertexCount ||
+                    ((!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI)) &&
+                      mesh.uv4.Length != mesh.vertexCount))
+                    throw new InvalidOperationException("角色模型缺少原始材质 UV：" + source.slot);
+            }
+            var material = new Material(body);
+            if (!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI))
+            {
+                material.EnableKeyword("BP_SURFACE_INK");
+                material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
+                if (!string.IsNullOrEmpty(source.bodyDI))
+                    material.SetTexture("_BodyInkDI", ImportNativeMap(dir, source.bodyDI, false, true));
+                if (!string.IsNullOrEmpty(source.earDI))
+                {
+                    material.SetTexture("_EarInkDI", ImportNativeMap(dir, source.earDI, false, true));
+                    var d = source.earDistances;
+                    var w = source.earWidths;
+                    material.SetVector("_EarDistances", new Vector4(d[0],d[1],d[2],0));
+                    material.SetVector("_EarWidths", new Vector4(w[0],w[1],w[2],0));
+                    var c = source.earColor;
+                    if (c != null) material.SetVector("_EarInk", new Vector4(c[0],c[1],c[2],1));
+                }
+            }
+            else if (!string.IsNullOrEmpty(source.lash))
+            {
+                material.EnableKeyword("BP_NATIVE_LASH");
+                material.SetTexture("_LashCoverage", ImportNativeMap(dir, source.lash, false));
+            }
+            else if (!string.IsNullOrEmpty(source.iris))
+            {
+                material.EnableKeyword("BP_NATIVE_IRIS");
+                material.SetTexture("_IrisDiffuse", ImportNativeMap(dir, source.iris, true));
+                if (!string.IsNullOrEmpty(source.spec))
+                {
+                    material.SetTexture("_IrisSpec", ImportNativeMap(dir, source.spec, false));
+                    var e = source.emission;
+                    material.SetVector("_IrisEmission", new Vector4(e[0], e[1], e[2], source.strength));
+                }
+            }
+            else material.EnableKeyword("BP_NATIVE_HAIR");
+            if (!string.IsNullOrEmpty(source.di))
+            {
+                material.SetTexture("_HairDI", ImportNativeMap(dir, source.di, source.diSRGB));
+                material.SetFloat("_HairUseDI", 1);
+                material.SetFloat("_HairDISRGB", source.diSRGB ? 1 : 0);
+            }
+            if (!string.IsNullOrEmpty(source.hi))
+            {
+                material.SetTexture("_HairHI", ImportNativeMap(dir, source.hi, false));
+                material.SetFloat("_HairUseHI", 1);
+                material.SetVector("_HairFresnel", new Vector4(source.exponent, source.fraction, source.power, source.scale));
+                material.SetFloat("_HairIntensity", source.intensity);
+            }
+            AssetDatabase.CreateAsset(material, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + source.slot + ".mat"));
+            materials[source.slot] = material;
+        }
+        foreach (var skin in skins)
+            skin.sharedMaterials = skin.sharedMaterials.Select(m => m && materials.TryGetValue(m.name, out var mapped)
+                ? mapped : m && m.shader && m.shader.name == "BP Character Studio/Native Outline" ? m : body).ToArray();
+    }
+
+    [Serializable] class OutlineManifest { public OutlineMaterial[] materials; public int faceCount; public bool onCharacter; }
+    [Serializable] class OutlineMaterial
+    {
+        public string slot;
+        public float[] color, distances, widthSteps;
+        public float normalScale, depthShift;
+    }
+
+    static SkinnedMeshRenderer PrepareOutline(GameObject obj, string dir)
+    {
+        var skins = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => !BPGarmentPhysics.IsGarment(s)).ToArray();
+        var manifest = dir + "/Outline.json";
+        if (!File.Exists(manifest)) return skins.SingleOrDefault();
+        var source = JsonUtility.FromJson<OutlineManifest>(File.ReadAllText(manifest));
+        var shell = skins.Single(r => r.sharedMaterials.Any(m => m && m.name == source.materials[0].slot));
+        var shader = Shader.Find("BP Character Studio/Native Outline");
+        if (!shader || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
+            throw new InvalidOperationException("Unity 无法加载 BPNativeOutline.shader。");
+        var assigned = shell.sharedMaterials;
+        long triangles = 0;
+        for (int i = 0; i < assigned.Length; ++i)
+        {
+            var item = source.materials.SingleOrDefault(m => m.slot == assigned[i].name);
+            if (item == null && source.onCharacter) continue;
+            if (item == null) throw new InvalidDataException("无法识别独立描边材质：" + assigned[i].name);
+            var material = new Material(shader);
+            material.SetVector("_Ink", new Vector4(item.color[0], item.color[1], item.color[2], 1));
+            if (item.distances != null && item.distances.Length == 3)
+            {
+                var d = item.distances;
+                material.SetVector("_Distances", new Vector4(d[0], d[1], d[2], 0));
+                material.SetVector("_Profile", new Vector4(item.widthSteps[0], item.widthSteps[1],
+                    item.normalScale, item.depthShift));
+            }
+            AssetDatabase.CreateAsset(material, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + item.slot + ".mat"));
+            assigned[i] = material;
+            triangles += shell.sharedMesh.GetIndexCount(i) / 3;
+        }
+        if (triangles != source.faceCount || shell.sharedMesh.uv.Length != shell.sharedMesh.vertexCount)
+            throw new InvalidOperationException("Unity 描边的面数或顶点权重与 Blender 不一致。");
+        shell.sharedMaterials = assigned;
+        if (source.onCharacter) return shell;
+        shell.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        shell.receiveShadows = false;
+        return skins.Single(r => r != shell);
+    }
+
+    static void ConfigureGaze(VRCAvatarDescriptor descriptor, SkinnedMeshRenderer skin, Transform head)
+    {
+        var bones = skin.bones;
+        var weighted = new System.Collections.Generic.HashSet<Transform>();
+        foreach (var weight in skin.sharedMesh.boneWeights)
+        {
+            if (weight.weight0 > 0) weighted.Add(bones[weight.boneIndex0]);
+            if (weight.weight1 > 0) weighted.Add(bones[weight.boneIndex1]);
+            if (weight.weight2 > 0) weighted.Add(bones[weight.boneIndex2]);
+            if (weight.weight3 > 0) weighted.Add(bones[weight.boneIndex3]);
+        }
+        // The assembled rig can contain another copy of the eye chain with no skin.
+        // eye_L/R rotates the iris and pupil. The eyelid bones are its siblings.
+        Transform Eye(string side)
+        {
+            var candidates = head.GetComponentsInChildren<Transform>(true)
+                .Where(t => t.name.Split('.')[0] == "eye_" + side &&
+                    t.GetComponentsInChildren<Transform>(true).Any(b =>
+                        b.name.Split('.')[0] == side + "_iris" && weighted.Contains(b))).ToArray();
+            return candidates.Length == 1 ? candidates[0] : null;
+        }
+        var left = Eye("L");
+        var right = Eye("R");
+        if (!left || !right)
+        {
+            Debug.LogWarning("无法唯一识别带虹膜蒙皮的眼球骨骼，跳过眼球跟随。");
+            return;
+        }
+        var avatar = new SerializedObject(descriptor);
+        var settings = avatar.FindProperty("customEyeLookSettings");
+        avatar.FindProperty("enableEyeLook").boolValue = true;
+        settings.FindPropertyRelative("leftEye").objectReferenceValue = left;
+        settings.FindPropertyRelative("rightEye").objectReferenceValue = right;
+        var root = descriptor.transform;
+        void SetRotation(string field, Vector3 axis, float degrees)
+        {
+            var pose = settings.FindPropertyRelative(field);
+            pose.FindPropertyRelative("linked").boolValue = false;
+            Quaternion Local(Transform eye) =>
+                Quaternion.AngleAxis(degrees, eye.parent.InverseTransformDirection(axis)) * eye.localRotation;
+            pose.FindPropertyRelative("left").quaternionValue = Local(left);
+            pose.FindPropertyRelative("right").quaternionValue = Local(right);
+        }
+        SetRotation("eyesLookingStraight", root.up, 0);
+        SetRotation("eyesLookingLeft", root.up, -10);
+        SetRotation("eyesLookingRight", root.up, 10);
+        SetRotation("eyesLookingUp", root.right, -6);
+        SetRotation("eyesLookingDown", root.right, 6);
+        avatar.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    // A renderer bind pose maps mesh-local coordinates to bone-local coordinates.
+    // Its inverse recovers the pivot before any animation or Humanoid retargeting.
+    static Vector3 BindViewpoint(Transform root, SkinnedMeshRenderer skin, out Vector3 head)
+    {
+        var bones = skin.bones;
+        var bind = skin.sharedMesh.bindposes;
+        var meshToAvatar = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+        Vector3? Pivot(string name)
+        {
+            int i = Array.FindIndex(bones, bone => bone && bone.name == name);
+            if (i < 0 || i >= bind.Length) return null;
+            return (meshToAvatar * bind[i].inverse).MultiplyPoint3x4(Vector3.zero);
+        }
+        head = Pivot("Head") ?? throw new InvalidDataException("角色蒙皮缺少头部绑定坐标");
+        var left = Pivot("L_eye_root") ?? Pivot("L_iris");
+        var right = Pivot("R_eye_root") ?? Pivot("R_iris");
+        if (!left.HasValue || !right.HasValue)
+        {
+            Debug.LogWarning("蒙皮缺少成对眼骨，使用头骨绑定位置估算视点。");
+            return head + Vector3.up * 0.08f;
+        }
+        var midpoint = (left.Value + right.Value) * 0.5f;
+        var hips = Pivot("Hips");
+        if (float.IsNaN(midpoint.sqrMagnitude) || float.IsInfinity(midpoint.sqrMagnitude) ||
+            (hips.HasValue && midpoint.y <= hips.Value.y))
+            throw new InvalidDataException("双眼绑定坐标无效，无法设置第一人称视点");
+        return midpoint;
+    }
+
+    static bool RestoreStandingSkeleton(SkinnedMeshRenderer skin, Transform avatar, bool migrating)
+    {
+        var bones = skin.bones;
+        var poses = skin.sharedMesh.bindposes;
+        if (poses.Length != bones.Length) throw new InvalidDataException("蒙皮骨骼数与绑定矩阵数不同");
+        var targets = new Dictionary<Transform, Matrix4x4>();
+        var meshToWorld = skin.transform.localToWorldMatrix;
+        for (int i = 0; i < bones.Length; i++)
+            if (bones[i]) targets[bones[i]] = meshToWorld * poses[i].inverse;
+
+        Vector3 LocalPivot(Matrix4x4 world) => avatar.InverseTransformPoint(world.MultiplyPoint3x4(Vector3.zero));
+        var hips = bones.First(b => b && b.name == "Hips");
+        var head = bones.First(b => b && b.name == "Head");
+        var standingSpan = LocalPivot(targets[head]).y - LocalPivot(targets[hips]).y;
+        if (!(standingSpan > 0)) throw new InvalidDataException("头部与髋部的绑定高度无效");
+        float Drop(Transform bone) => LocalPivot(targets[bone]).y - avatar.InverseTransformPoint(bone.position).y;
+        // Only correct existing generated prefabs with the large downward displacement.
+        if (migrating && (Drop(hips) < standingSpan / 2 || Drop(head) < standingSpan / 2)) return false;
+
+        int Depth(Transform bone)
+        {
+            int count = 0;
+            for (var t = bone.parent; t; t = t.parent) count++;
+            return count;
+        }
+        foreach (var bone in targets.Keys.OrderBy(Depth))
+        {
+            var local = bone.parent.worldToLocalMatrix * targets[bone];
+            var position = local.MultiplyPoint3x4(Vector3.zero);
+            var rotation = local.rotation;
+            if ((bone.localPosition - position).sqrMagnitude > 1e-12f ||
+                Quaternion.Angle(bone.localRotation, rotation) > 0.005f)
+            {
+                bone.localPosition = position;
+                bone.localRotation = rotation;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(bone);
+            }
+        }
+        // Verify the actual hierarchy after writing parent-relative transforms.
+        foreach (string name in new[] { "Hips", "Head", "LeftFoot", "RightFoot", "L_eye_root", "R_eye_root" })
+        {
+            var bone = bones.FirstOrDefault(b => b && b.name == name);
+            if (!bone && name.EndsWith("_eye_root")) continue;
+            if (!bone || Vector3.Distance(avatar.InverseTransformPoint(bone.position), LocalPivot(targets[bone])) > 0.001f)
+                throw new InvalidDataException("恢复站姿后骨骼与绑定坐标不一致：" + name);
+        }
+        return true;
+    }
+
+    internal static void RepairStandingAvatar(string prefabPath)
+    {
+        var root = PrefabUtility.LoadPrefabContents(prefabPath);
+        try
+        {
+            var descriptor = root.GetComponent<VRCAvatarDescriptor>();
+            var skin = descriptor ? descriptor.VisemeSkinnedMesh : null;
+            if (!skin && descriptor) skin = descriptor.customEyeLookSettings.eyelidsSkinnedMesh;
+            if (!skin) return;
+            bool restored = RestoreStandingSkeleton(skin, root.transform, true);
+            Vector3 expected = BindViewpoint(root.transform, skin, out var head);
+            bool lowView = descriptor.ViewPosition.y < head.y && (descriptor.ViewPosition - expected).sqrMagnitude > 1e-8f;
+            bool mouthUpdated = BPMouthPlayback.Install(descriptor, Path.GetDirectoryName(prefabPath).Replace('\\', '/'));
+            if (!restored && !lowView && !mouthUpdated) return;
+            descriptor.ViewPosition = expected;
+            if (!PrefabUtility.SaveAsPrefabAsset(root, prefabPath))
+                throw new IOException("无法保存修复后的角色预制体");
+        }
+        finally
+        {
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+
+        // Reload the saved variant to check that the bone overrides were persisted.
+        var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+        var avatar = saved.GetComponent<VRCAvatarDescriptor>();
+        var renderer = avatar.VisemeSkinnedMesh ? avatar.VisemeSkinnedMesh : avatar.customEyeLookSettings.eyelidsSkinnedMesh;
+        var eyeBones = renderer.bones.Where(b => b && (b.name == "L_eye_root" || b.name == "R_eye_root")).ToArray();
+        if (eyeBones.Length == 2)
+        {
+            var eye = saved.transform.InverseTransformPoint((eyeBones[0].position + eyeBones[1].position) / 2);
+            if (Vector3.Distance(eye, avatar.ViewPosition) > 0.002f)
+                throw new InvalidDataException($"预制体回读失败：眼睛 {eye:F4}，视点 {avatar.ViewPosition:F4}");
+            Debug.Log($"角色 1 已核对预制体中的双眼与第一人称视点：{eye:F4}");
+        }
+    }
+
+    [Serializable] class FaceShapeManifest { public BakedFaceShape[] shapes; }
+    [Serializable] internal class BakedFaceShape { public string name, group, title; [NonSerialized] public string importedName; }
+
+    [Serializable] class FaceSurfaceSample
+    {
+        public string shape;
+        public float maximumOutlineMovement;
+        public int movingNormals;
+    }
+    [Serializable] class FaceSurfaceCheck
+    {
+        public int protectedTriangles;
+        public List<FaceSurfaceSample> shapes = new List<FaceSurfaceSample>();
+    }
+
+    static void ConfigureFaceShapes(VRCAvatarDescriptor descriptor, SkinnedMeshRenderer skin, string dir)
+    {
+        var path = dir + "/FaceShapes.json";
+        if (!File.Exists(path)) return;
+        var manifest = JsonUtility.FromJson<FaceShapeManifest>(File.ReadAllText(path));
+        var mesh = skin.sharedMesh;
+        var offsets = new Vector3[mesh.vertexCount];
+        var outlineVertices = Enumerable.Range(0, mesh.subMeshCount)
+            .Where(i => skin.sharedMaterials[i] && skin.sharedMaterials[i].shader &&
+                skin.sharedMaterials[i].shader.name == "BP Character Studio/Native Outline")
+            .SelectMany(i => mesh.GetTriangles(i)).Distinct().ToArray();
+        var normals = new Vector3[mesh.vertexCount];
+        var uv = mesh.uv4;
+        var check = new FaceSurfaceCheck();
+        if (uv.Length == mesh.vertexCount)
+        {
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                var triangles = mesh.GetTriangles(i);
+                for (int j = 0; j < triangles.Length; j += 3)
+                    if (uv[triangles[j]].y < -3 && uv[triangles[j+1]].y < -3 && uv[triangles[j+2]].y < -3)
+                        check.protectedTriangles++;
+            }
+        }
+        foreach (var shape in manifest.shapes)
+        {
+            var matches = Enumerable.Range(0, mesh.blendShapeCount).Where(i =>
+                mesh.GetBlendShapeName(i) == shape.name ||
+                mesh.GetBlendShapeName(i).EndsWith("." + shape.name, StringComparison.Ordinal)).ToArray();
+            if (matches.Length != 1 || mesh.GetBlendShapeFrameCount(matches[0]) == 0)
+                throw new InvalidOperationException("Unity 未找到唯一的游戏表情形态键 " + shape.name);
+            int index = matches[0];
+            shape.importedName = mesh.GetBlendShapeName(index);
+            mesh.GetBlendShapeFrameVertices(index, mesh.GetBlendShapeFrameCount(index) - 1, offsets, normals, null);
+            check.shapes.Add(new FaceSurfaceSample { shape = shape.name,
+                maximumOutlineMovement = outlineVertices.Select(i => offsets[i].magnitude).DefaultIfEmpty().Max(),
+                movingNormals = normals.Count(n => n.sqrMagnitude > 1e-12f) });
+            if (!offsets.Any(v => v.sqrMagnitude > 1e-12f))
+                throw new InvalidOperationException("Unity 导入的表情没有顶点位移 " + shape.name);
+            if (shape.name == "E_close_01")
+            {
+                descriptor.enableEyeLook = true;
+                var eyes = descriptor.customEyeLookSettings;
+                eyes.eyelidType = VRCAvatarDescriptor.EyelidType.Blendshapes;
+                eyes.eyelidsSkinnedMesh = skin;
+                eyes.eyelidsBlendshapes = new[] { index, -1, -1 };
+                descriptor.customEyeLookSettings = eyes;
+            }
+            else if (shape.name == "M_open_01")
+            {
+                descriptor.lipSync = VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.JawFlapBlendShape;
+                descriptor.VisemeSkinnedMesh = skin;
+                descriptor.MouthOpenBlendShapeName = mesh.GetBlendShapeName(index);
+            }
+        }
+        File.WriteAllText(dir + "/FaceSurfaceCheck.json", JsonUtility.ToJson(check, true));
+        BPFaceMenu.Install(descriptor, skin, manifest.shapes, dir);
+    }
+
+    internal static void CreateScene(string path)
+    {
+        var dir = Path.GetDirectoryName(path)?.Replace('\\', '/');
+        var importer = AssetImporter.GetAtPath(path) as ModelImporter;
+        var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "/Avatar.png");
+        if (!importer || !texture || Path.GetFileName(path) != "Avatar.fbx")
+            throw new InvalidOperationException("请选中 Avatar.fbx，并将 Avatar.png 放在同一目录。");
+
+        ConfigureSdkImports(dir);
+        importer = (ModelImporter)AssetImporter.GetAtPath(path);
+        if ((File.Exists(dir + "/Hair.json") || File.Exists(dir + "/Eyes.json") || File.Exists(dir + "/Outline.json")) &&
+            (importer.materialName != ModelImporterMaterialName.BasedOnMaterialName ||
+             importer.materialImportMode == ModelImporterMaterialImportMode.None ||
+             importer.generateSecondaryUV || importer.swapUVChannels))
+        {
+            importer.materialName = ModelImporterMaterialName.BasedOnMaterialName;
+            importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+            importer.generateSecondaryUV = false;
+            importer.swapUVChannels = false;
+            importer.SaveAndReimport();
+        }
+        if (importer.animationType != ModelImporterAnimationType.Human)
+        {
+            var source = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<Transform>(true);
+            var names = source.Select(t => t.name).ToHashSet();
+            // Snapshot the native local rotations before Unity constructs its automatic
+            // Humanoid reference pose. Intermediate palm bones affect several fingers.
+            var palms = source.Where(t => t.name == "LeftHand" || t.name == "RightHand");
+            var fingerRotations = palms.SelectMany(hand => hand.GetComponentsInChildren<Transform>(true))
+                .ToDictionary(t => t.name, t => t.localRotation);
+            importer.animationType = ModelImporterAnimationType.Human;
+            importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            importer.importNormals = ModelImporterNormals.Import;
+            importer.meshCompression = ModelImporterMeshCompression.Off;
+            // Let Unity read the skeleton and its T-pose before overriding named mappings.
+            importer.SaveAndReimport();
+            importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            var description = importer.humanDescription;
+            var skeleton = description.skeleton;
+            for (int i = 0; i < skeleton.Length; i++)
+                if (fingerRotations.TryGetValue(skeleton[i].name, out var rotation))
+                    skeleton[i].rotation = rotation;
+            description.skeleton = skeleton;
+            description.human = HumanTrait.BoneName
+                .Where(name => names.Contains(name.Replace(" ", "")))
+                .Select(name => new HumanBone {
+                    humanName = name, boneName = name.Replace(" ", ""),
+                    limit = new HumanLimit { useDefaultValues = true }
+                }).ToArray();
+            importer.humanDescription = description;
+            importer.SaveAndReimport();
+        }
+
+        BPGameEmotes.ConfigureImports(path, dir);
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        var animator = model.GetComponent<Animator>();
+        if (!animator || !animator.avatar || !animator.avatar.isValid || !animator.isHuman)
+            throw new InvalidOperationException("Unity 人形映射未通过。请在 Avatar.fbx 的 Rig → Configure 中检查标红的骨骼，应用 T 姿势并点击 Done，再重新创建试穿场景。");
+        var shaderPath = AssetDatabase.GUIDToAssetPath("305d12b189635ac5947c9f1b74e2dd9e");
+        var shader = string.IsNullOrEmpty(shaderPath) ? Shader.Find("BP Character Studio/PC Toon")
+            : AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
+        if (!shader)
+            throw new InvalidOperationException("Unity 找不到 BPToon.shader。请重新导入试穿包中的着色器。");
+        if (!shader.isSupported || ShaderUtil.ShaderHasError(shader))
+        {
+            var messages = ShaderUtil.GetShaderMessages(shader).Select(m => $"{m.file}:{m.line} {m.message}");
+            throw new InvalidOperationException($"PC Toon 加载失败（{SystemInfo.graphicsDeviceType}）。\n" +
+                AssetDatabase.GetAssetPath(shader) + "\n" + string.Join("\n", messages));
+        }
+
+        var texPath = dir + "/Avatar.png";
+        var ti = (TextureImporter)AssetImporter.GetAtPath(texPath);
+        ti.sRGBTexture = true;
+        ti.maxTextureSize = 4096;
+        ti.alphaIsTransparency = true;
+        ti.mipmapEnabled = true;
+        ti.filterMode = FilterMode.Trilinear;
+        ti.anisoLevel = 8;
+        ti.textureCompression = TextureImporterCompression.Uncompressed;
+        ti.SaveAndReimport();
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+        var obj = (GameObject)PrefabUtility.InstantiatePrefab(model, scene);
+        try
+        {
+            obj.name = "BP Character 1";
+            animator = obj.GetComponent<Animator>();
+            var skin = PrepareOutline(obj, dir);
+            if (!skin || !skin.sharedMesh || skin.bones.Length == 0)
+                throw new InvalidOperationException("Unity 导入的角色缺少蒙皮或变形骨骼。");
+            foreach (var bone in new[] { HumanBodyBones.Hips, HumanBodyBones.Head, HumanBodyBones.LeftHand,
+                    HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+                if (!animator.GetBoneTransform(bone))
+                    throw new InvalidOperationException("Unity 人形映射缺少 " + bone);
+            var mat = new Material(shader) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) };
+            var shadowPath = dir + "/AvatarShadow.png";
+            var shadow = AssetImporter.GetAtPath(shadowPath) as TextureImporter;
+            if (shadow)
+            {
+                shadow.maxTextureSize = 4096;
+                shadow.sRGBTexture = true;
+                shadow.mipmapEnabled = true;
+                shadow.streamingMipmaps = true;
+                shadow.filterMode = FilterMode.Trilinear;
+                shadow.anisoLevel = 8;
+                shadow.textureCompression = TextureImporterCompression.CompressedHQ;
+                shadow.SaveAndReimport();
+                mat.SetTexture("_ShadowTex", AssetDatabase.LoadAssetAtPath<Texture2D>(shadowPath));
+                mat.SetFloat("_UseShadowPalette", 1);
+            }
+            AssetDatabase.CreateAsset(mat, AssetDatabase.GenerateUniqueAssetPath(dir + "/Avatar.mat"));
+            var surfaces = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s == skin || BPGarmentPhysics.IsGarment(s)).ToArray();
+            AssignMaterials(surfaces, mat, dir);
+            RestoreStandingSkeleton(skin, obj.transform, false);
+            BPGarmentPhysics.Install(obj, dir);
+            BPGarmentChains.Install(obj, dir);
+            var descriptor = obj.AddComponent<VRCAvatarDescriptor>();
+            if (!obj.GetComponent<VRC.Core.PipelineManager>()) obj.AddComponent<VRC.Core.PipelineManager>();
+            var head = animator.GetBoneTransform(HumanBodyBones.Head);
+            ConfigureGaze(descriptor, skin, head);
+            ConfigureFaceShapes(descriptor, skin, dir);
+            BPGameEmotes.Install(descriptor, model, skin.sharedMesh, path, dir);
+            BPMouthPlayback.Install(descriptor, dir);
+            BPHandPoseCheck.Run(model, skin, dir + "/HandPoseCheck.json");
+            descriptor.ViewPosition = BindViewpoint(obj.transform, skin, out _);
+            var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Character 1.prefab");
+            if (!PrefabUtility.SaveAsPrefabAssetAndConnect(obj, prefabPath, InteractionMode.AutomatedAction))
+                throw new IOException("保存角色预制体失败。");
+            string manifest = dir + "/StudioExport.json";
+            if (File.Exists(manifest))
+            {
+                obj.name = JsonUtility.FromJson<StudioExport>(File.ReadAllText(manifest)).name;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(obj);
+            }
+            else NameTryOnAvatar(obj);
+            if (!EditorSceneManager.SaveScene(scene, AssetDatabase.GenerateUniqueAssetPath(dir + "/TryOn.unity")))
+                throw new IOException("保存试穿场景失败。");
+        }
+        catch
+        {
+            // The SDK must only offer a fully generated avatar for Build & Test.
+            UnityEngine.Object.DestroyImmediate(obj);
+            throw;
+        }
+        Selection.activeGameObject = obj;
+        SceneView.lastActiveSceneView?.FrameSelected();
+        Debug.Log(obj.name + " 已就位。请打开 VRChat SDK 控制面板，在 Builder 中选择 Windows 并点击 Build & Test。", obj);
+    }
+}

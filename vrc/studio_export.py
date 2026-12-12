@@ -1,0 +1,312 @@
+"""Build a self-contained PC avatar package from the Studio scene just saved."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from studio_progress import progress
+
+HERE = Path(__file__).resolve().parent
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def select_commands(template, available, gender):
+    """Resolve complete command sequences against this character's actual action names."""
+    names = {n.casefold(): n for n in available}
+    resolved = {}
+    for take in template["clips"]:
+        source = take["name"]
+        candidate = source.replace("AS_F000_", "AS_M000_", 1) if gender == 0 else source
+        if candidate.casefold() in names:
+            resolved[source] = names[candidate.casefold()]
+    commands, used, skipped = [], set(), []
+    for command in template["commands"]:
+        phases = {k: command[k] for k in ("start", "main", "end") if command.get(k)}
+        if any(n not in resolved for n in phases.values()):
+            skipped.append(command["label"])
+            continue
+        commands.append(command | {k: resolved[n] for k, n in phases.items()})
+        used.update(phases.values())
+    clips = []
+    for t in template["clips"]:
+        if t["name"] not in used:
+            continue
+        name = resolved[t["name"]]
+        # The female notify table only describes these exact source sequences.
+        clips.append(t | {"name": name, "events": t["events"] if name.lower() == t["name"].lower() else []})
+    if not commands:
+        raise ValueError("所选角色的 Blender 动作与游戏指令清单没有可播放的组合。")
+    return {"commands": commands, "clips": clips}, skipped
+
+
+def motion_context(controls, rig, rename, rest, scene):
+    import bpy
+    from vrc.motion_cache import signature
+
+    def matrix(m):
+        return [list(row) for row in m]
+
+    # Body curves are local to the humanoid chains. The FBX additionally
+    # contains *every* exported helper, including fingers, hair and clothing.
+    chains = []
+    for name in sorted(rest):
+        source = controls.data.bones[name]
+        target = rig.data.bones[rename.get(name, name)]
+        local = target.parent.matrix_local.inverted() @ target.matrix_local if target.parent else target.matrix_local
+        chains.append((name, source.parent.name if source.parent else None, rest[name],
+                       target.name, target.parent.name if target.parent else None, matrix(local)))
+    code = [hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+            for name in ("studio_export.py", "emotes.py", "motion_cache.py")]
+    humanoid = signature(code, str(bpy.app.build_hash), bpy.app.version, scene.render.fps,
+                         scene.render.fps_base, chains)
+    bones = [(b.name, b.parent.name if b.parent else None, matrix(b.matrix_local), b.length,
+              b.use_connect, b.use_deform, b.inherit_scale, b.use_inherit_rotation,
+              b.use_local_location, matrix(rig.pose.bones[b.name].matrix_basis))
+             for b in rig.data.bones]
+    return humanoid, signature(rig.name, rig.data.name, matrix(rig.matrix_world), bones)
+
+
+def load_motion_actions(path, expected, rig, frame):
+    import bpy
+    from emotes import attach_action
+
+    loaded = []
+    try:
+        with bpy.data.libraries.load(str(path), link=False) as (source, dest):
+            dest.actions = list(source.actions)
+        loaded = list(dest.actions)
+        indexed = {a.get("bp_command_take"): a for a in loaded if a and len(a.slots) == 1}
+        if set(indexed) != expected or len(loaded) != len(expected):
+            raise ValueError("缓存动作与当前批次不符")
+        for name in sorted(indexed):
+            action = indexed[name]
+            attach_action(rig, action, action.slots[0], name, frame)
+        return True
+    except (RuntimeError, OSError, ValueError) as exc:
+        rig.animation_data_clear()
+        for action in loaded:
+            if action:
+                bpy.data.actions.remove(action)
+        print(f"无法复用已转换的动作曲线，将重新转换：{exc}", flush=True)
+        return False
+
+
+def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, humanoid, skeleton):
+    import bpy
+    from emotes import install
+    from vrc.motion_cache import batch_signature, restore, signature, store
+
+    expected = set(recipe["clips"])
+    key = batch_signature((humanoid, recipe["fps"]), recipe["clips"])
+    actions_entry = cache / "curves" / key
+    fbx_entry = cache / "fbx" / signature(key, skeleton)
+    file = output.with_suffix(".fbx")
+    if restore(fbx_entry, output):
+        print(f"{label}：已复用动作文件", flush=True)
+        return "fbx"
+    # Stage outside the package, so temporary action libraries cannot ship.
+    with TemporaryDirectory(dir=stage.parent) as scratch:
+        library = Path(scratch) / "Commands.blend"
+        cached = (restore(actions_entry, library)
+                  and load_motion_actions(library, expected, rig, bpy.context.scene.frame_current))
+        if cached:
+            print(f"{label}：已复用身体曲线，正在匹配本套骨架", flush=True)
+        else:
+            print(f"{label}：正在转换游戏动作", flush=True)
+            install(body, rig, rename, stage, command_recipe=recipe)
+        generated = [strip.action for track in rig.animation_data.nla_tracks for strip in track.strips]
+        try:
+            result = bpy.ops.export_scene.fbx(filepath=str(file), use_selection=True,
+                object_types={'ARMATURE'}, add_leaf_bones=False, bake_anim=True,
+                bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False,
+                bake_anim_use_all_bones=True, bake_anim_force_startend_keying=True,
+                bake_anim_simplify_factor=.1, apply_scale_options="FBX_SCALE_UNITS",
+                axis_forward="-Z", axis_up="Y")
+            if "FINISHED" not in result:
+                raise RuntimeError(f"无法生成动作 {file.name}")
+            file.rename(output)
+            store(fbx_entry, output)
+            if not cached:
+                try:
+                    bpy.data.libraries.write(str(library), set(generated), fake_user=True, compress=True)
+                    store(actions_entry, library)
+                except (OSError, RuntimeError) as exc:
+                    print(f"无法保存身体曲线缓存，本次导出继续：{exc}", flush=True)
+        finally:
+            rig.animation_data_clear()
+            for action in generated:
+                bpy.data.actions.remove(action)
+            # Leave exactly the same neutral pose whether this batch was
+            # generated, re-exported or skipped on a cache hit.
+            from mathutils import Matrix
+            identity = Matrix.Identity(4)
+            for bone in rig.pose.bones:
+                bone.matrix_basis = identity
+            bpy.context.view_layer.update()
+    return "curves" if cached else "new"
+
+
+def export_commands(body, rig, stage):
+    import bpy
+    from emotes import read_library
+    from paths import CACHE
+    from export import human_names, select
+
+    original = bpy.context.scene
+    appearance = json.loads(original["bp_appearance"])
+    available = {a.name: a for a in bpy.data.actions if a.layers and a.name.startswith("AS_")}
+    fps = original.render.fps / original.render.fps_base
+    # Two common creation transitions have no usable UModel PSA on older
+    # installations. Their cooked rotations were decoded against this rest rig.
+    # Prefer a freshly extracted action whenever it exists.
+    import numpy as np
+    extra = read(HERE / "creation_transitions.json")
+    controls = bpy.data.objects[body["bp_pose_controls"]]
+    fallback = {}
+    if abs(extra["fps"] - fps) < 1e-5:
+        for name, matrix in extra["rest"].items():
+            bone = controls.data.bones.get(name)
+            if not bone:
+                break
+            local = bone.parent.matrix_local.inverted() @ bone.matrix_local if bone.parent else bone.matrix_local
+            if not np.allclose(matrix, local, atol=1e-5, rtol=0):
+                break
+        else:
+            fallback = {n: clip for n, clip in extra["clips"].items() if n not in available}
+    catalog, skipped = select_commands(read(HERE / "commands.json"), available.keys() | fallback.keys(), appearance.get("gender"))
+    for take in catalog["clips"]:
+        name = take["name"]
+        if name in available:
+            action = available[name]
+            duration = (action.frame_end - action.frame_start) / fps
+        else:
+            duration = (fallback[name]["end"] - fallback[name]["start"]) / fps
+        if duration > 0 and not take["events"]:
+            take["seconds"] = duration
+    folder = stage / "Editor"
+    folder.mkdir()
+    # Frame stepping the separate animation files must not simulate the original
+    # outfit or drive shape keys on the exported mesh.
+    animation_scene = bpy.data.scenes.new("BP Command Export")
+    animation_scene.render.fps = original.render.fps
+    animation_scene.render.fps_base = original.render.fps_base
+    animation_scene.collection.objects.link(rig)
+    window = bpy.context.window
+    cache = CACHE / "vrc-command-cache"
+    hits = {"fbx": 0, "curves": 0, "new": 0}
+    try:
+        window.scene = animation_scene
+        select(rig)
+        rename = human_names()
+        rest = read_library(controls, rename, {})["rest"]
+        humanoid, skeleton = motion_context(controls, rig, rename, rest, animation_scene)
+        for name in rest:
+            rig.pose.bones[rename.get(name, name)].rotation_mode = "QUATERNION"
+        progress("转换 VRChat 动作", 0, len(catalog["clips"]))
+        for first in range(0, len(catalog["clips"]), 8):
+            takes = catalog["clips"][first:first+8]
+            expected = {t["name"] for t in takes}
+            batch = {n: available[n] for n in sorted(expected) if n in available}
+            recipe = read_library(controls, rename, batch, arrays=True)
+            recipe["clips"].update({n: fallback[n] for n in sorted(expected) if n in fallback})
+            if set(recipe["clips"]) != expected:
+                raise ValueError(f"缺少可重定向的人形轨道：{expected - recipe['clips'].keys()}")
+            label = f"VRChat 动作 {first+1}–{first+len(takes)} / {len(catalog['clips'])}"
+            output = folder / f"Motion{first//8+1:02}.bytes"
+            mode = export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, humanoid, skeleton)
+            hits[mode] += 1
+            progress("转换 VRChat 动作", first + len(takes), len(catalog["clips"]))
+        print(f"VRChat 动作批次：复用文件 {hits['fbx']}，复用曲线 {hits['curves']}，"
+              f"新转换 {hits['new']}", flush=True)
+    finally:
+        window.scene = original
+        bpy.data.scenes.remove(animation_scene)
+    from mathutils import Matrix
+    for bone in rig.pose.bones:
+        bone.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    progress("写入 VRChat 模型与动作")
+    write(folder / "Commands.json", catalog)
+    if skipped:
+        write(stage / "SkippedCommands.json", skipped)
+
+
+def prepare_mouth(stage, appearance, parts, catalog, digest):
+    shapes = {s["name"] for s in read(stage / "FaceShapes.json")["shapes"]}
+    reference = read(HERE / "legacy_role1" / "MouthPlayback.json")
+    same_mouth = parts.get("mouth") == "SK_CH_F100_mou_01_101"
+    idle = reference["idle"]
+    if not same_mouth:
+        idle["lanes"][0]["curves"] = [c for c in idle["lanes"][0]["curves"] if c["shape"] != "M_smile_01"]
+    def supported(t):
+        return all(c["shape"] in shapes for lane in t["lanes"] for c in lane["curves"])
+    if "M_open_01" not in shapes or not supported(idle):
+        return ["该嘴型未提供待机口型所需的全部形态键，使用当前角色的原生口型。"]
+    takes, notes = [], []
+    if catalog:
+        names = {t["name"] for t in catalog["clips"]}
+        if appearance.get("gender") == 1 and appearance.get("voice_id") == 3 and same_mouth:
+            takes = [t for t in reference["takes"] if t["name"] in names and supported(t)]
+        else:
+            notes.append("所选嘴型或音色与角色 1 不同，动作使用游戏表情事件，未套用角色 1 的语音开合曲线。")
+    editor = stage / "Editor"
+    editor.mkdir(exist_ok=True)
+    write(editor / "MouthPlayback.json", {"modelDigest": digest, "idle": idle, "takes": takes})
+    return notes
+
+
+def pack_scene(stage, target, model_name, digest):
+    from vrc.package_tryon import ROOT, write_assets
+    # Use the same script GUIDs as the earlier trial, with independent model data.
+    assets = {ROOT + "/Editor/" + p.name: p for p in (HERE / "Editor").glob("*.cs")
+              if p.name not in {"BPCharacterOneTryOn.cs", "BPRefreshLegacyAssets.cs"}}
+    assets.update({ROOT + "/" + p.name: p for p in HERE.glob("*.shader")})
+    label = "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
+    mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
+    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-{mode}-surface2"
+    write(stage / "StudioExport.json", {"name": model_name})
+    assets.update({folder + "/" + p.relative_to(stage).as_posix(): p for p in stage.rglob("*") if p.is_file()})
+    write_assets(assets, target)
+
+
+def export_package(model, actions):
+    import bpy
+    from vrc.export import main
+
+    progress("生成 VRChat 模型与人形绑定")
+    print("正在生成 VRChat PC 模型、原始贴图和人形绑定…", flush=True)
+    scene = bpy.context.scene
+    appearance = json.loads(scene["bp_appearance"])
+    parts = json.loads(scene["bp_part_meshes"])
+    with model.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    suffix = "-VRC-Actions" if actions else "-VRC"
+    target = model.with_name(model.stem + suffix + ".unitypackage")
+    with TemporaryDirectory(dir=model.parent, prefix=".bp-vrc-") as temp:
+        stage = Path(temp) / "Avatar"
+        main(destination=stage, command_pack=actions)
+        (stage / "SourceDigest.txt").write_text(digest, encoding="ascii")
+        catalog = None
+        if actions:
+            if not (stage / "Emotes.json").exists():
+                raise RuntimeError("未生成角色的基础人形动作，无法安装动作控制器。")
+            file = stage / "Editor/Commands.json"
+            catalog = read(file)
+            catalog["modelDigest"] = digest
+            write(file, catalog)
+        if not (stage / "FaceShapes.json").exists():
+            raise RuntimeError("当前角色缺少可导出的面部形态键。")
+        notes = prepare_mouth(stage, appearance, parts, catalog, digest)
+        if (stage / "SkippedCommands.json").exists():
+            notes.append("当前骨架未导出的动作指令：" + "、".join(read(stage / "SkippedCommands.json")))
+        progress("封装 Unity 试穿包")
+        pack_scene(stage, target, model.stem, digest)
+    print("已保存 VRChat PC 试穿包：" + str(target), flush=True)
+    return target, notes

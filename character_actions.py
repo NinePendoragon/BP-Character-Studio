@@ -13,6 +13,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
+from studio_progress import progress
 from accessory_fit import B, U
 from face_shape import apply_poses, pose_asset, read_poses, rotation
 from face_surface import load
@@ -210,6 +211,9 @@ def game_packages(folder, family, face_type, run, report):
     sex = "Female" if family == "F" else "Male"
     patterns = [f"AS_AN_Creation_Face*_{sex}*", "AS_C*_EMO_*", f"AS_{family}*_EMO_*", f"AS_CH_{family}000_fai_*",
                 "SM_Em*", "SM_Qem*", "BS_EMO_*", "BS_FEMO_*", "AST_C000_HoldHand"]
+    gaits = {f"AS_{family}000_FFF_LOC_{gait}_N" for gait in ("Walk","Run","WalkL","WalkR","RunL","RunR")}
+    gaits.update(f"AS_{family}000_BLS_LOC_{gait}_B" for gait in ("AimRunTL", "AimRunTR", "AimWalkBC", "AimRunBC"))
+    patterns.extend(sorted(gaits))
     if face_type:
         patterns.append(f"AS_CH_{face_type}_fac_*")
     code = run("-save", folder, patterns)
@@ -248,7 +252,7 @@ def game_packages(folder, family, face_type, run, report):
         body = re.fullmatch(rf"/Game/Animations/Player/(?:C000|{family}000)/AS_(?:C|{family})\d{{3}}_\w+_EMO_\w+", package, re.I)
         face = re.fullmatch(rf"/Game/Facial/(?:{family}000|{face_type})/AS_CH_(?:{family}000_fai|{face_type}_fac)_\d+", package, re.I)
         preview = re.fullmatch(rf"/Game/Character/Common/Skeleton/AS_AN_Creation_Face\w+_{sex}", package)
-        if body or face or preview or package in refs:
+        if body or face or preview or package in refs or path.stem in gaits:
             assets[path.stem] = (package, bool(face), path)
     for ref in refs:
         if Path(ref).name not in assets:
@@ -511,6 +515,7 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
                     report["skipped"]["Facial/AS_CH"] = "没有找到当前角色的脸部动画序列"
                 # FAI clips can consist exclusively of PoseAsset weights. PSA
                 # carries bone keys only, so read those weights from the cooked sequence.
+                progress("处理 Blender 动作", 0, len(names))
                 for first in range(0, len(names), 12):
                     batch = names[first:first+12]
                     print(f"游戏表情动作 {first+1}–{first+len(batch)} / {len(names)}", flush=True)
@@ -528,10 +533,12 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
                         except ASSET_ERRORS as exc:
                             report["unmapped_tracks"].setdefault(name, []).append(f"脸部曲线：{exc}")
                     import_batch(batch, assets, folder, run, controls, face, body, fps, report, skeletons, facial, grip_axes)
+                    progress("处理 Blender 动作", first + len(batch), len(names))
         except OSError as exc:
             report["skipped"]["UModel"] = str(exc)
     else:
         report["skipped"]["EMO"] = "无法确定当前角色的动作骨架类型"
+    progress("检查动作播放")
     check_playback(controls, report)
     index = bpy.data.texts.new("游戏表情动作清单")
     index.use_fake_user = True

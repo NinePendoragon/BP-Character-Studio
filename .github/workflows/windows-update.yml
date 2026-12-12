@@ -13,28 +13,36 @@ jobs:
         shell: powershell
         run: ./tests/test-update.ps1
 
-  publish-stable:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.0'
+  publish-beta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.5'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Publish the stable Windows package
+      - name: Publish and verify the Windows beta
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.0
+          test "$tag" = v0.1.1-beta.5
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
-          if unzip -Z1 "../$asset" | grep -Ei '/(vrc/|export-vrc[^/]*$)'; then
-            exit 1
-          fi
-          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --latest \
-            --title "BP Character Studio $tag · 正式稳定版" \
-            --notes "Windows x64 正式稳定版。支持按存档角色导出 Blender 模型，将网格、材质、贴图、骨骼及选定的表情动作保存在同一个 .blend 文件中。改善头发、皮肤、服装阴影与耳部描边。首次使用请完整解压 Windows 压缩包并运行 BP-Character-Studio.exe。测试版用户可通过启动器中的「检查更新」升级。"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.5.zip，完整解压后运行 BP-Character-Studio.exe。
+
+          - 启动器新增导出进度和动作批次计数。可独立选择 VRChat PC 试穿包和游戏动作包，默认关闭。
+          - 支持将角色、材质、人形绑定和表情导入 Unity。勾选动作包后会生成对应角色的动作菜单。重复导出或换装时可复用匹配的动作缓存。
+          - 改进远距离面部贴图、表情法线和口腔描边同步。为支持的衣装补充防内陷和自碰撞约束。
+
+          VRChat PC 功能仍在测试。将生成的 .unitypackage 导入 VCC 的 Windows PC Avatars 项目，在 Unity 选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，再执行 Build & Test。镜中远景和冬装跑动效果仍待客户端验证。
+          NOTES
+          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "BP Character Studio $tag · VRChat PC 试穿与动作包" \
+            --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"
+          sha256sum "$RUNNER_TEMP/$asset"
+          gh release view "$tag" --json url,isDraft,isPrerelease,assets

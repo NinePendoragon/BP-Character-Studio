@@ -67,6 +67,16 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
             raise ValueError("Face vertex count changed during neutral pose import")
         attr = mesh.data.attributes.new("bp_makeup_bind_cm", "FLOAT_VECTOR", "POINT")
         attr.data.foreach_set("vector", np.ascontiguousarray(points).ravel())
+        # Follow each imported source vertex through Blender joins, material splits
+        # and wardrobe filtering. Zero is reserved for non-facial geometry.
+        ids = mesh.data.attributes.new("bp_face_vertex_id", "INT", "POINT")
+        ids.data.foreach_set("value", np.arange(1, len(points) + 1, dtype=np.int32))
+        import base64
+        import zlib
+        native = bpy.data.texts.new("BP native facial skin")
+        native.write(base64.b85encode(zlib.compress(asset.read_bytes())).decode("ascii"))
+        native.use_fake_user = True
+        scene["bp_native_face_skin"] = native.name
         lids = np.concatenate(lid_points)
         if lids.any():
             lid = mesh.data.attributes.new("bp_upper_lid", "FLOAT", "POINT")

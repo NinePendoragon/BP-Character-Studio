@@ -2,12 +2,13 @@
 from functools import lru_cache
 from pathlib import PurePosixPath
 import struct
+from bisect import bisect_right
 
 import numpy as np
 
 from accessory_fit import B, U
 from face_surface import frames, load
-from garment_asset import package_exports, settings
+from garment_asset import package_exports, settings, override_reference
 from part_presets import extract, names_from_header
 from paths import CACHE, PAK_DIR, umodel, warn
 from player_parts import name_at, properties
@@ -29,7 +30,57 @@ def animation_class(part):
     return None
 
 
-def node_profiles(asset, doc, binary):
+@lru_cache(maxsize=128)
+def external_keys(package, obj):
+    asset = extract([package], CACHE/"garment-physics", umodel(), PAK_DIR).get(package)
+    if asset is None:
+        raise ValueError(f"缺少物理曲线 {package}")
+    header = asset.read_bytes()
+    names = names_from_header(header)
+    for kind, name, data in package_exports(header,names,asset.with_suffix(".uexp").read_bytes()).values():
+        if kind == "CurveFloat" and name == obj:
+            fields = properties(names,data)[0]
+            return curve_keys(names,fields["FloatCurve"][1])
+    raise ValueError(f"缺少 FloatCurve {package}.{obj}")
+
+
+def curve_keys(names, data):
+    fields = properties(names,data)[0]
+    if "Keys" not in fields:
+        return []
+    raw = fields["Keys"][1]
+    count, = struct.unpack_from("<i",raw)
+    keys = list(struct.iter_unpack("<3B6f",raw[53:]))
+    if len(keys) != count or any(k[0] > 2 or k[2] != 0 for k in keys):
+        raise ValueError("暂不支持该发型的物理曲线格式")
+    return keys
+
+
+def curve_value(keys, x):
+    i = bisect_right(keys, x, key=lambda k: k[3])
+    if not i or i == len(keys):
+        return keys[0 if not i else -1][4]
+    a,b = keys[i-1:i+1]
+    dt = b[3]-a[3]
+    t = (x-a[3])/dt
+    if a[0] == 1:  # RCIM_Constant
+        return a[4]
+    if a[0] == 0:  # RCIM_Linear
+        return a[4] + t*(b[4]-a[4])
+    return ((2*t**3-3*t*t+1)*a[4] + (t**3-2*t*t+t)*dt*a[7]
+            + (3*t*t-2*t**3)*b[4] + (t**3-t*t)*dt*b[5])
+
+
+def chain_settings(cfg, bones, positions):
+    """Evaluate the game's length-rate curves at each simulated child, including the dummy tip."""
+    lengths = [np.linalg.norm(positions[b]-positions[a]) for a,b in zip(bones,bones[1:])]
+    lengths.append(cfg["dummy"])
+    total = sum(lengths)
+    return [{k: cfg[k]*curve_value(keys, distance/total) for k,keys in cfg.get("curves", {}).items()}
+            for distance in np.cumsum(lengths)] if total else [{} for _ in bones]
+
+
+def node_profiles(asset, doc, binary, *, hair=False):
     header = asset.read_bytes()
     names = names_from_header(header)
     exports = package_exports(header,names,asset.with_suffix(".uexp").read_bytes())
@@ -51,6 +102,18 @@ def node_profiles(asset, doc, binary):
             if not scalar("bAlphaBoolEnabled","?") or not scalar("Alpha","f"):
                 continue
             config = settings(names,properties(names,row["PhysicsSettings"][1])[0])
+            if hair:
+                config["curves"] = {}
+                for field in ("Damping","WorldDampingLocation","WorldDampingRotation","Stiffness","Radius","LimitAngle"):
+                    entry = row.get(field+"CurveData")
+                    if not entry:
+                        continue
+                    curve = properties(names, entry[1])[0]
+                    ref, = struct.unpack("<i",curve["ExternalCurve"][1])
+                    keys = (external_keys(*override_reference(header,names,ref)) if ref < 0
+                            else curve_keys(names,curve["EditorCurveData"][1]))
+                    if keys:
+                        config["curves"][field] = keys
             limits = []
             for key in ("SphericalLimits","CapsuleLimits"):
                 arr = row[key][1]
@@ -99,7 +162,7 @@ def linked_profile(part_name,mesh_name):
             folder.mkdir(parents=True,exist_ok=True)
             asset = extract([blueprint],folder,umodel(),PAK_DIR).get(blueprint)
             if asset:
-                return blueprint,*node_profiles(asset,*load(mesh_name))
+                return blueprint,*node_profiles(asset,*load(mesh_name), hair="_har_" in mesh_name)
     except (OSError,ValueError,IndexError,KeyError,struct.error) as exc:
         warn(f"{mesh_name}：服装骨骼物理读取失败：{exc}")
     return None,{},{}
