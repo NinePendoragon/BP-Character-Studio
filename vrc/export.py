@@ -30,6 +30,54 @@ def human_names():
     return humanoid
 
 
+def reconnect_mod_controls(bones, sources, mapping, mesh, driver):
+    """Recover auxiliary branches from pre-fix .blends on the export copy only."""
+    from assemble import mod_root_wrappers
+
+    main = bones.get("Root_J")
+    if not main or main.parent:
+        return
+    for part in sources:
+        wrappers = mod_root_wrappers(part)
+        if not wrappers or driver(part, "Root_J") != main.name:
+            continue
+        nodes = {driver(part, name) for name in wrappers}
+        groups = {i for i, name in mapping.items() if name in nodes}
+        if any(g.group in groups and g.weight > 0 for v in mesh.vertices for g in v.groups):
+            continue
+        # Old controls duplicated the entire hierarchy below the wrapper.
+        # A unique corrective bone can still depend on a shared, copied parent.
+        # Follow the source constraints instead of guessing from .001 suffixes.
+        for pose in part.pose.bones:
+            if not pose.parent or pose.name in wrappers or pose.name == "Root_J":
+                continue
+            child = bones[driver(part, pose.name)]
+            if not any(p.name in nodes for p in child.parent_recursive):
+                continue
+            parent = bones[driver(part, pose.parent.name)]
+            if main in parent.parent_recursive or parent == main:
+                child.use_connect = False
+                child.parent = parent
+                # Another skin may already drive the same corrective joint.
+                # Share only matching leaf joints in the same bind frame.
+                for other in sources:
+                    peer = other.pose.bones.get(pose.name)
+                    if other == part or not peer or not peer.parent or peer.parent.name != pose.parent.name:
+                        continue
+                    if other.get("bp_slot", "").startswith("accessory"):
+                        continue
+                    sibling = bones[driver(other, pose.name)]
+                    if sibling == child or sibling.parent != parent or sibling.children or child.children:
+                        continue
+                    if np.allclose(sibling.matrix, child.matrix, atol=1e-5, rtol=0):
+                        for index, name in mapping.items():
+                            if name == sibling.name:
+                                mapping[index] = child.name
+        for i in groups:
+            del mapping[i]
+        print(f"VRChat {part.name}：按原始骨骼约束恢复 MOD 骨架连接", flush=True)
+
+
 def convert_rig(body, live_cloth=False, garment_recipe=None):
     """Reuse the Studio pose skeleton including saved proportions and finger pivots."""
     from mathutils import Matrix
@@ -99,10 +147,11 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
     bpy.ops.object.mode_set(mode="EDIT")
     bones = rig_data.edit_bones
     humanoid = human_names()
+    sources = {c.target for p in proxy.pose.bones for c in p.constraints if c.type == "CHILD_OF" and c.target}
+    reconnect_mod_controls(bones, sources, mapping, mesh, driver)
     keep = set(mapping.values()) | set(humanoid).intersection(bones.keys())
     keep.update(n for n in ("L_eye_root", "R_eye_root") if n in bones)
     if garment_recipe:
-        sources = {c.target for p in proxy.pose.bones for c in p.constraints if c.type == "CHILD_OF" and c.target}
         for row in garment_recipe["chains"]:
             part = next((s for s in sources if s.get("bp_slot") == row["slot"] and row["bones"][0] in s.pose.bones), None)
             if part:
@@ -904,9 +953,9 @@ def main(destination=None, command_pack=False):
     if dest.exists():
         raise FileExistsError(f"Output already exists: {dest}")
     recipe = None
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
     if not rig_only:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        sys.path.append(str(Path(__file__).resolve().parents[1]))
         from garment_chains import recipe_for, write_bindings
         recipe = recipe_for(bpy.context.scene)
     obj, rig = convert_rig(body, live_cloth=not rig_only, garment_recipe=recipe)

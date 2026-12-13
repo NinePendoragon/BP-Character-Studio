@@ -1,6 +1,14 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.1-beta.13 测试版
+v0.1.1-beta.14 测试版
+修复白裤袜替换初始裤与常服下身解锁等 MOD 一起使用时，转 VRChat 报 Unattached skeleton root 的问题。上次已保存的 Studio .blend 可以直接重新转包。
+
+角色存档与致谢
+本工具读取 BPO（BPLocalRun）的本地角色 JSON。首次使用请在 BPO 离线模式创建角色并保存，再从 BPLocalRun.exe 所在目录下的 data\state 选择角色 JSON。已有兼容文件时无需启动 BPO。工具不会直接读取在线云存档。
+感谢 epstomai 和 BPO 项目贡献者开发和维护《蓝色协议》离线启动器。
+BPO 项目与使用说明 https://github.com/epstomai/BPO
+
+其他功能
 修复「常服下身解锁」搭配长袜时脚踝以下露出皮肤的问题，覆盖未穿鞋和两款常服高跟鞋。改善重叠腿部和部分 NPC 服装移植包的材质处理。请从 JSON 重新导出。
 自动识别 Paks\~mods 及其子目录下的 .pak 模型、材质和贴图替换包。选择含原版包的 Paks 目录，勾选“启用 MOD”并点击“刷新 MOD”，从 JSON 存档重新导出穿着对应装备的角色。导出日志会列出匹配路径和优先使用的包。取消勾选后从 JSON 重新导出即可使用原版资源，无需移动 MOD。开关默认开启并记住选择。已有 .blend 不会自动更新。
 同一发型的镜像版和戴帽版可能使用不同模型。只替换基础发型时请关闭镜像并取下帽子。合在发型网格中的饰件会随头发导出。
@@ -55,7 +63,7 @@ VRChat PC 试穿（测试功能）
 1. 安装 Blender 4.4，已验证的版本为 4.4.1。官方版本目录 https://download.blender.org/release/Blender4.4/
 2. 将支持本机蓝色协议游戏包的 UModel Windows 压缩包完整解压，保留同目录 DLL。UE Viewer 项目页 https://www.gildor.org/en/projects/umodel
 3. 解压本工具，双击 BP-Character-Studio.exe 打开图形界面，或使用命令行入口 export-character.cmd。工具先查找 Blender 和 UModel；也可以把 umodel_win32 整个文件夹放在本工具目录下。未找到时，窗口会请你选择 blender.exe、umodel_64.exe 或 umodel.exe。可在 Windows 开始菜单右键 Blender，打开文件所在位置；若看到快捷方式，右键查看属性中的目标。
-4. 游戏包默认从工具旁边的游戏安装目录查找。如果工具放在别处，按提示进入游戏的 BLUEPROTOCOL\Content\Paks，任选一个 .pak。接下来选择自己的角色存档 JSON。Blender 自带导出所需的 Python 环境。
+4. 游戏包默认从工具旁边的游戏安装目录查找。如果工具放在别处，按提示进入游戏的 BLUEPROTOCOL\Content\Paks，任选一个 .pak。接下来选择 BPO 的本地角色存档 JSON。Blender 自带导出所需的 Python 环境。
 5. 本工具优先读取 BP_CHARACTER_KEY，或与所选 Paks 路径匹配的 FModel 配置。图形界面可在“依赖与路径”中填写密钥；命令行模式会提示输入，输入时不回显。依赖路径保存在 %LOCALAPPDATA%\BP Character Studio\paths.json。删除它可重新查找，也可以使用下方的环境变量指定位置。
 
 将整个 bp-character-studio 文件夹放在蓝色协议安装目录，双击 export-character.cmd 选择角色存档 JSON，或把 JSON 拖到脚本上。多角色存档会在本工程的 output 中生成多个带时间戳的 .blend。

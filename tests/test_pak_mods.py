@@ -369,3 +369,67 @@ class ModMaterialTests(unittest.TestCase):
             paths.material_dirs[self.cache,"test"] = self.cache/"player"
             (self.cache/"player.props.txt").write_text(parent + "\n" + switch)
             self.assertFalse(has_upper_shader("test"))
+
+
+class ModRigTests(unittest.TestCase):
+    def test_transplanted_clothing_root(self):
+        try:
+            import bpy
+        except ImportError:
+            self.skipTest("Requires Blender")
+        from assemble import normalize_mod_root
+
+        target = "SK_CH_F000_bdl_cmn_002"
+        source = "SK_CH_F000_bdu_spf_002_06"
+        arm = bpy.data.armatures.new("ModRig")
+        rig = bpy.data.objects.new("ModRig", arm)
+        mesh = bpy.data.meshes.new("ModLower")
+        obj = bpy.data.objects.new("ModLower", mesh)
+        self.addCleanup(bpy.data.armatures.remove, arm)
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        for item in (rig, obj):
+            bpy.context.collection.objects.link(item)
+            self.addCleanup(bpy.data.objects.remove, item, do_unlink=True)
+        mesh.from_pydata([(0, 0, 0)], [], [])
+        obj.modifiers.new("skin", "ARMATURE").object = rig
+        rig.select_set(True)
+        bpy.context.view_layer.objects.active = rig
+        bpy.ops.object.mode_set(mode="EDIT")
+        try:
+            parent = None
+            for name in (source, source + "1", "Root_J", "Hip_J"):
+                bone = arm.edit_bones.new(name)
+                bone.head, bone.tail = (0, 0, 0.2), (0, 0, 0.4)
+                bone.parent = parent
+                parent = bone
+            branch = arm.edit_bones.new("Other")
+            branch.tail = (0, 0, 1)
+            branch.parent = arm.edit_bones[source]
+        finally:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        hip = obj.vertex_groups.new(name="Hip_J")
+        hip.add([0], 1.0, "REPLACE")
+        bind = arm.bones["Root_J"].matrix_local.copy()
+        normalize_mod_root(rig, [obj], target)
+        self.assertIn(source, arm.bones)  # branching wrapper
+        bpy.ops.object.mode_set(mode="EDIT")
+        try:
+            arm.edit_bones.remove(arm.edit_bones["Other"])
+        finally:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        wrapper = obj.vertex_groups.new(name=source)
+        wrapper.add([0], 0.01, "REPLACE")
+        normalize_mod_root(rig, [obj], target)
+        self.assertIn(source, arm.bones)  # real skin influence
+        wrapper.remove([0])
+        arm.bones[source + "1"].name = "Unrelated"
+        normalize_mod_root(rig, [obj], target)
+        self.assertIn(source, arm.bones)
+        arm.bones["Unrelated"].name = source + ".001"
+        normalize_mod_root(rig, [obj], target)
+        self.assertEqual(set(arm.bones.keys()), {"Root_J", "Hip_J"})
+        self.assertIsNone(arm.bones["Root_J"].parent)
+        self.assertEqual(arm.bones["Root_J"].matrix_local, bind)
+        self.assertEqual(arm.bones["Hip_J"].parent.name, "Root_J")
+        self.assertEqual(obj.vertex_groups.keys(), ["Hip_J"])
+        self.assertEqual(obj.vertex_groups["Hip_J"].weight(0), 1.0)

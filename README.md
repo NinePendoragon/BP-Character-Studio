@@ -1,10 +1,22 @@
 # BP Character Studio
 
-把《蓝色协议》的角色存档 JSON 导出为可编辑的 Blender 模型。每个角色生成一个 `.blend`，内含网格、骨架、材质和打包贴图。可以按存档穿戴配饰、加入游戏动作，也可以同时生成 VRChat PC 试穿包。
+把 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 生成的《蓝色协议》本地角色存档 JSON 导出为可编辑的 Blender 模型。每个角色生成一个 `.blend`，内含网格、骨架、材质和打包贴图。可以按存档穿戴配饰、加入游戏动作，也可以同时生成 VRChat PC 试穿包。
 
 **本工具由 Codex 在项目维护者监督下完成。** 原创代码以 [GPL-3.0-only](LICENSE) 开源（仅第 3 版），不提供担保。详见[三语许可声明](NOTICE.txt)。
 
 本许可涵盖本项目的原创脚本和着色器。Blender、UModel、Unity、VRChat SDK 等第三方软件各自适用其许可。游戏模型、贴图、动作、存档和头像的权利归各自权利人，工具开源不代表可以自由分发这些内容。分发工具或其修改版时，请保留许可声明，并按 GPL 第 3 版提供对应源代码。Windows 启动器源码和构建命令见 [src/launcher.c](src/launcher.c)。
+
+## 角色存档与致谢
+
+首次创建角色时，按 [BPO 使用说明](https://github.com/epstomai/BPO#中文) 选择离线模式，创建角色并保存。然后在本工具中点「选择存档」，到 `BPLocalRun.exe` 所在目录的 `data\state` 下选择对应的角色 JSON。若有多个文件，请核对角色名和保存时间。
+
+已有兼容 JSON 时，无需启动 BPO。导出器仅读取你选择的本地文件，不能直接同步在线模式的云存档。已有本工具生成的 `.blend` 时，也可以[直接转换为 VRChat 试穿包](#直接将已有-blend-转为-vrchat-试穿包)。
+
+感谢 [epstomai 和 BPO 项目贡献者](https://github.com/epstomai/BPO) 开发和维护《蓝色协议》离线启动器，让玩家能够在本地创建、保存角色，并将这些角色带入 Blender。
+
+日本語 · [BPO](https://github.com/epstomai/BPO) のオフラインモードで保存したキャラクターの JSON を `data\state` から選択してください。BPO の開発・保守に携わる皆さんに感謝します。
+
+English · Select the character JSON from `data\state` in your [BPO](https://github.com/epstomai/BPO) installation after saving in offline mode. Thanks to epstomai and the BPO contributors for developing and maintaining the launcher.
 
 ## 语言与角色头像
 
@@ -18,7 +30,7 @@
 
 English · Select English in the top right. If a portrait is missing, select a character and click **Generate previews**.
 
-## 测试版 v0.1.1-beta.13 · 服装 MOD 与长袜修复
+## 服装与发型 MOD
 
 **常服下身解锁**　当下装带有长袜时，导出器会为未穿鞋的双脚和两款常服高跟鞋（`mdn_001_02`、`mdn_001_05`）选择对应的袜脚模型，让脚背沿用小腿的长袜材质。无袜下装保留原来的脚型。请从 JSON 存档重新导出。
 
@@ -47,17 +59,14 @@ English · Put replacement .pak files in `Paks\~mods`, turn on **Enable mods**, 
 
 ## 已发布版本
 
-[下载 Windows x64 测试版 v0.1.1-beta.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.10/BP-Character-Studio-v0.1.1-beta.10.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.10) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+[下载 Windows x64 测试版 v0.1.1-beta.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.14/BP-Character-Studio-v0.1.1-beta.14.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.14) · [Blender 正式版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
 
-> 使用三语界面、角色头像、配饰或 VRChat 试穿，请下载 **beta.10** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
+> 使用三语界面、角色头像、配饰或 VRChat 试穿，请下载 **beta.14** 的 Windows ZIP。正式版的「检查更新」只接收正式版。请完整解压下载的压缩包，保留 EXE 旁边的脚本和子目录。
 
 **本版更新**
 
-- 启动器可以直接将本工具生成的 `.blend` 转为 VRChat PC 试穿包。缩短缓存和更新目录，支持回滚到上一版。
-- 修复埃德尔铠甲裙摆不随体型缩放的问题，改善屈膝时的衣物跳动、长摆回稳和跨部件碰撞。
-- 调整配饰发色、镜片透明度、镜框颜色与骨链，修复部分衣服染色、妆容和眼睑显示问题。
-
-**升级提示**　要应用模型修复，请从 JSON 存档重新导出。旧模型不会自动更新。无需手动删除缓存。使用 VRChat 的用户还需重新导入新试穿包并生成场景。
+- 修复白裤袜替换初始裤与常服下身解锁等 MOD 一起使用时，生成 VRChat 试穿包报 `Unattached skeleton root` 的问题。导出时检查额外节点的层级及蒙皮权重，保留实际参与变形的骨骼。
+- 如果上次导出已生成 `.blend`，可以直接用新版重新转包。转换只处理副本，保留原文件。要更新 Blender 文件本身，或换过 MOD，请从 BPO 存档重新导出。
 
 ## 需要准备什么
 
@@ -69,7 +78,8 @@ English · Put replacement .pak files in `Paks\~mods`, turn on **Enable mods**, 
 | [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐项目使用过的 **4.4.1**。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
 | [UModel / UE Viewer](https://www.gildor.org/en/projects/umodel) | 使用能读取本机游戏包的 Windows 版本，保留配套 DLL。在「UModel」一栏选择实际的 EXE，例如 `umodel_64.exe`。不同构建对材质和游戏包的支持可能不同。 |
 | 本机游戏资源 | 在「游戏包目录」选择含 `.pak` 的 `BLUEPROTOCOL\Content\Paks` 文件夹。存档只记录外观选择，模型和贴图需要从本机游戏资源读取。 |
-| 角色存档 JSON 或已有 .blend | 从存档导出时支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
+| [BPO](https://github.com/epstomai/BPO) 本地角色存档 JSON | 从存档创建模型时需要。通常在 BPO 的 `data\state` 目录下。支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
+| 已有 Studio `.blend`（可选） | 仅将已有模型转为 VRChat 试穿包时，可用它代替 JSON。 |
 | 加密游戏包所需配置 | 仅在本机资源需要时使用自己有权使用的 AES 密钥。可在「依赖与路径」中填写，手动输入只用于本次导出。已有匹配配置时也可使用本机环境变量或 FModel，FModel 为可选项。 |
 
 发布包不含游戏资源、玩家存档、密钥或上述第三方软件。**生成 `.unitypackage` 也由 Blender 完成**，到导入和试穿时才需要 Unity。
@@ -83,7 +93,7 @@ English · Put replacement .pak files in `Paks\~mods`, turn on **Enable mods**, 
 
 ## 第一次导出
 
-1. 双击 `BP-Character-Studio.exe`，点「选择存档」，在「从存档选择角色」中点击单个角色或「全部角色」卡片。也可以把 JSON 拖到 EXE 上。
+1. 双击 `BP-Character-Studio.exe`，点「选择存档」，打开 BPO 的本地角色 JSON，在「从存档选择角色」中点击单个角色或「全部角色」卡片。也可以把 JSON 拖到 EXE 上。
 2. 展开「依赖与路径」，核对 Blender、UModel 和游戏包目录。第一次建议先选一个角色，保留默认选项。
 3. 按下表勾选需要的功能，点击「开始导出」。可在进度条查看当前阶段，展开「运行日志与反馈」查看详情。
 4. 完成后点「打开输出目录」。文件保存在工具目录的 `output` 下，文件名带角色编号和时间戳。再次导出会生成新文件。

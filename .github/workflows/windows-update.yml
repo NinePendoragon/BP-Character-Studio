@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.13'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.14'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,32 +27,33 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.13
+          test "$tag" = v0.1.1-beta.14
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.13.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.14.zip，完整解压后运行 BP-Character-Studio.exe。
 
           ### 本版更新
-          - 修复「常服下身解锁」搭配长袜时袜子在脚踝处截断的问题。未穿鞋或穿两款常服高跟鞋（`mdn_001_02`、`mdn_001_05`）时，脚背会沿用小腿的长袜材质。
-          - 改善解锁下装后腿部重叠的问题，可在 Blender 的「下装遮挡重复腿部」修改器中检查。导出记录现在也能识别只修改装备占用规则的 MOD。
-          - 处理部分 NPC 服装移植包缺少材质引用的问题。仅跳过可与原版布料网格核对的辅助分区，无法确认的分区会保留并提示。
+          修复部分服装 MOD 使用原模型骨架名称时，生成 VRChat 试穿包报 `Unattached skeleton root` 的问题。已用长发花环、白裤袜替换初始裤、常服下身解锁三个 MOD 同时启用的组合验证。
 
-          ### 如何应用
-          测试版用户可点击「检查更新」。将有权使用的 .pak 放在 `Paks\~mods` 下，勾选「启用 MOD」，点击「刷新 MOD」，从 JSON 存档重新导出角色。旧 .blend 不会自动更新。
+          - 已经生成 Studio `.blend` 时，可以在新版中直接选择该文件重新转包，原文件保持不变。
+          - 如果需要更新 Blender 模型本身，或已更换 MOD，请从 JSON 存档重新导出。
 
-          **验证范围**　Blender 4.4.1 已回读 6 组导出，包含长袜、无袜、未穿鞋及高跟鞋。部分袜面细节仍使用近似混合参数，尚未在游戏或 VRChat 客户端对照验证。下载包不含游戏资源、存档或 MOD。
+          ### 存档来源与致谢
+          从存档导出时，请选择 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 离线模式生成的本地角色 JSON，通常位于 `data\state`。已有兼容存档时无需启动 BPO。感谢 epstomai 和 BPO 项目贡献者开发和维护《蓝色协议》离线启动器。
 
-          日本語 · 下半身の装備制限を解除する MOD で、靴を履いていない場合と対象のハイヒール 2 種で靴下が足首までしか表示されない問題を修正しました。JSON セーブから再出力してください。
+          **验证范围**　已在 Blender 4.4.1 验证重新导出和旧模型转包，在 Unity 2022.3.22f1 验证人形骨架、蒙皮和材质。尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
 
-          English · Fixed stockings ending at the ankle with the lower-body unlock mod when barefoot or wearing either of the two supported heels. Improved overlapping leg handling and material checks for NPC outfit mods. Re-export from your JSON save to apply the fixes.
+          日本語 · 衣装 MOD の追加ルートによる VRChat 変換エラーを修正しました。保存済みの Studio .blend から再変換できます。BPO の開発・保守に携わる皆さんに感謝します。
 
-          导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.13/README.md)。
+          English · Fixed VRChat conversion failures caused by extra skeleton roots in clothing mods. You can retry with an existing Studio .blend or export from a local BPO save. Thanks to epstomai and the BPO contributors.
+
+          导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.14/README.md)。
 
           本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，游戏资源与第三方软件另行授权。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 长袜脚背、腿部重叠与 NPC 服装 MOD 修复" \
+            --title "BP Character Studio $tag · 修复服装 MOD 转 VRChat 时的骨架问题" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"

@@ -1,17 +1,36 @@
 """Create one editable skinned mesh while retaining each source rig's bind frame."""
+import re
+
 import bpy
 from mathutils import Vector
 
 
-def normalize_mod_root(rig, objects, mesh_name):
-    """Drop only unweighted FBX armature wrappers above the game's Root_J."""
+def mod_root_wrappers(rig, mesh_name=None):
+    """Identify a single chain of FBX mesh nodes above the game's Root_J."""
     root = rig.data.bones.get("Root_J")
     if not root or not root.parent:
-        return
+        return []
     parents = root.parent_recursive
-    if any(len(b.children) != 1 or not b.name.startswith(mesh_name) for b in parents):
-        return
+    if any(len(b.children) != 1 for b in parents):
+        return []
     names = [b.name for b in parents]
+    # A replacement can retain the donor FBX name (e.g. bdu_spf on bdl_cmn).
+    # UModel numbers duplicate joints by appending digits, Blender uses .001.
+    if not mesh_name or not all(name.startswith(mesh_name) for name in names):
+        donor = names[-1]
+        if not re.fullmatch(r"SK_CH_[A-Za-z0-9_]+", donor):
+            return []
+        if not all(re.fullmatch(re.escape(donor) + r"(?:[0-9]+)?(?:\.[0-9]{3,})?", name)
+                   for name in names):
+            return []
+    return names
+
+
+def normalize_mod_root(rig, objects, mesh_name):
+    """Drop only unweighted FBX armature wrappers above the game's Root_J."""
+    names = mod_root_wrappers(rig, mesh_name)
+    if not names:
+        return
     meshes = [o for o in objects if o.type == "MESH" and o.find_armature() == rig]
     if not meshes:
         return
