@@ -37,6 +37,11 @@ Shader "BP Character Studio/lilToon Daylight" {
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
         [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
+        _BodyOutlineScale ("Body silhouette scale", Range(0,2)) = 1
+        _SkinSheen ("Body skin sheen", Range(0,2)) = 1
+        [HideInInspector] _BPBodySkin ("Body skin", Float) = 0
+        [HideInInspector] _BPSkinSP ("Skin specular mask", 2D) = "black" {}
+        [HideInInspector] _BPSkinGate ("Threshold, gain, sRGB", Vector) = (0.6,0,0,0)
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowDI ("Face line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowInk ("Face line color", Vector) = (0,0,0,1)
@@ -214,6 +219,9 @@ Shader "BP Character Studio/lilToon Daylight" {
                         col = bpSkin(baseColor)*lerp(float3(.78,.82,.90),float3(1.045,1.05,1.05),h);
                         col *= lerp(float3(.945,.93,.95),1,weight);
                     }
+                #endif
+                #if defined(BP_SURFACE_INK)
+                    col = bpSkinSheen(col,uv23,n,view,key,sun.xxx);
                 #endif
                 col *= lightColor * _Color.rgb;
                 #if defined(BP_NATIVE_IRIS)

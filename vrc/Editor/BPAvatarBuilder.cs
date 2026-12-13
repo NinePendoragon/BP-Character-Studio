@@ -230,7 +230,9 @@ public static class BPAvatarBuilder
         public float opacity;
         public bool blend;
         public float lensOffset;
-        public bool shadowDetail, atlasOpaque;
+        public bool shadowDetail, atlasOpaque, bodySkin, skinSRGB;
+        public string skinSP;
+        public float skinThreshold, skinGain;
         public float[] emission, earDistances, earWidths, earColor;
         public float strength;
         public bool diSRGB;
@@ -280,6 +282,7 @@ public static class BPAvatarBuilder
             .Where(File.Exists)
             .SelectMany(file => JsonUtility.FromJson<NativeManifest>(File.ReadAllText(file)).materials).ToArray();
         var materials = new System.Collections.Generic.Dictionary<string, Material>();
+        var skinMaps = new Dictionary<(string, bool), Texture2D>();
         foreach (var source in sources)
         {
             var owners = skins.Where(s => s.sharedMaterials.Any(m => m && m.name == source.slot)).ToArray();
@@ -301,6 +304,19 @@ public static class BPAvatarBuilder
                 material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
                 if (!string.IsNullOrEmpty(source.bodyDI))
                     material.SetTexture("_BodyInkDI", ImportNativeMap(dir, source.bodyDI, false, true));
+                if (source.bodySkin && !source.shadowDetail && !string.IsNullOrEmpty(source.bodyDI))
+                {
+                    material.SetFloat("_BPBodySkin", 1);
+                    if (!string.IsNullOrEmpty(source.skinSP))
+                    {
+                        var key = (source.skinSP, source.skinSRGB);
+                        if (!skinMaps.TryGetValue(key, out var sp))
+                            skinMaps[key] = sp = ImportNativeMap(dir, source.skinSP, source.skinSRGB);
+                        material.SetTexture("_BPSkinSP", sp);
+                        material.SetVector("_BPSkinGate", new Vector4(source.skinThreshold,
+                            source.skinGain, source.skinSRGB ? 1 : 0, 0));
+                    }
+                }
                 if (!string.IsNullOrEmpty(source.earDI))
                 {
                     material.SetTexture("_EarInkDI", ImportNativeMap(dir, source.earDI, false, true));

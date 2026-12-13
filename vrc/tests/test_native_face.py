@@ -4,7 +4,44 @@ from types import SimpleNamespace
 import numpy as np
 
 from vrc.native_face import face_mapping, recover_opaque_uvs
-from vrc.surface_ink import atlas_opaque, continuous_leg_uv, outline_topology
+from vrc.surface_ink import atlas_opaque, continuous_leg_uv, outline_topology, skin_specular
+
+
+class SkinSpecularTest(unittest.TestCase):
+    def test_gate_follows_skin_graph_and_reuses_the_map(self):
+        node = SimpleNamespace
+        class Image:
+            colorspace_settings = node(name="sRGB")
+
+        def branch(operation, value):
+            math = node(type="MATH", operation=operation,
+                        inputs=[None, node(is_linked=False, default_value=value)])
+            return node(links=[node(from_node=math)])
+
+        image = Image()
+        mask = node(type="TEX_IMAGE", label="BP Specular mask", image=image)
+        gate = node(type="MIX_RGB", label="AvatarSkin · specular threshold",
+                    inputs=[branch("LESS_THAN", .55), branch("MULTIPLY", 1.75)])
+        mat = node(name="M_CH_skin_F000_bdu_000.001", node_tree=node(nodes=[mask, gate]),
+                   get=lambda key: None)
+        cache = {}
+        def write(source, dest, stem):
+            self.assertIs(source, image)
+            return stem + ".tga"
+        data = skin_specular(mat, None, write, cache)
+        self.assertEqual(data, dict(bodySkin=True, skinSP="BP_Skin_SP_0.tga", skinSRGB=True,
+                                    skinThreshold=.55, skinGain=1.75))
+        gate.inputs[1].links.clear()
+        self.assertEqual(skin_specular(mat, None, None, cache), dict(data, skinGain=1.0))
+        mat.node_tree.nodes.remove(gate)
+        self.assertEqual(skin_specular(mat, None, None, {}), {"bodySkin": True})
+
+    def test_excludes_costume_socks_and_facial_skin(self):
+        for name in ("M_CH_F000_bdu_mdn_001_05", "M_CH_skin_F000_bdl_000_socks",
+                     "M_CH_skin_F000_fac_000"):
+            self.assertEqual(skin_specular(SimpleNamespace(name=name), None, None, {}), {})
+        sock = SimpleNamespace(name="M_CH_skin_M000_bdl_000", get=lambda key: "dye")
+        self.assertEqual(skin_specular(sock, None, None, {}), {})
 
 
 class AtlasCoverageTest(unittest.TestCase):

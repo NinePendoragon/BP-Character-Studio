@@ -239,6 +239,22 @@ class StudioExportTests(unittest.TestCase):
             self.assertIn('UsePass "BP Character Studio/PC Toon/' + name + '"', source)
             self.assertIn('Name "' + name + '"', original)
 
+    def test_skin_map_rebuilds_old_tryon_scenes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [{"bodySkin": True, "skinSP": "sp.tga"}]})
+            (stage / "sp.tga").write_bytes(b"source")
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                studio.pack_scene(stage, target, "Test", "abc")
+                with tarfile.open(target) as archive:
+                    paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                             if n.endswith("/pathname")]
+                    self.assertTrue(any(p.endswith(mode + "-surface23/sp.tga") for p in paths))
+
     def test_coverage_manifest_round_trips_in_both_package_modes(self):
         coverage = {"masks": {"shoes": .6}, "removed_faces": {"lower": {"socks": 808}}}
         with tempfile.TemporaryDirectory() as tmp:

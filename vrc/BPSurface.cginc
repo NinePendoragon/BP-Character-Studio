@@ -40,8 +40,42 @@ float highlightCoverage(float2 uv, float facing) {
 }
 #endif
 
+float _BPBodySkin;
 #if defined(BP_SURFACE_INK)
-sampler2D _BodyInkDI, _EarInkDI;
+sampler2D _BodyInkDI, _EarInkDI, _BPSkinSP;
+float _SkinSheen, _BodyOutlineScale;
+float4 _BPSkinGate;
+
+// Only the back-face silhouette needs compensation at avatar viewing distances.
+// Keep vertex weights (including zero) and let distant silhouettes taper again.
+float bpContourWidth(float weight, float distanceToEye) {
+    float boost = lineWidth(distanceToEye, float3(0,3,12), float3(.08,.48,0));
+    return _BodyOutlineScale * (bodyWidth(weight, distanceToEye) +
+           max(0,weight) * boost * lerp(.64,1.22,_BPBodySkin));
+}
+
+// Both shaders supply linear color. UV3 carries the original skin UV, not the bake atlas.
+float3 bpSkinSheen(float3 color, float4 uv, float3 n, float3 view, float3 key, float3 illumination) {
+    if (_BPBodySkin < .5 || _SkinSheen <= 0 || uv.w < -.5) return color;
+    float3 light = key * rsqrt(max(dot(key,key),1e-6));
+    float3 h = light + view;
+    h *= rsqrt(max(dot(h,h),1e-6));
+    float nl = saturate(dot(n,light));
+    float nh = saturate(dot(n,h));
+    float3 sp = tex2D(_BPSkinSP,uv.xy).rgb;
+    #if defined(UNITY_COLORSPACE_GAMMA)
+        if (_BPSkinGate.z > .5) sp = GammaToLinearSpace(sp);
+    #endif
+    // AvatarSkin gate from toon_lighting.skin_specular_gate, softened over one pixel.
+    float lobe = nl * pow(saturate(nh + sp.r),207.93658447);
+    float aa = max(.015,.5*fwidth(lobe));
+    float spot = saturate(sp.g * _BPSkinGate.y) * smoothstep(-aa,aa,lobe-_BPSkinGate.x);
+    // A broad, low-energy reflection keeps the cel shade readable between masked highlights.
+    float soft = nl * pow(nh,14);
+    float strength = _SkinSheen * (.18 * soft + .28 * spot);
+    return color + min(saturate(1-color),.44) * saturate(illumination) * strength;
+}
+
 float4 _EarDistances, _EarWidths, _EarInk;
 float3 earNormal(float2 oct) {
     float3 n = float3(oct, 1 - abs(oct.x) - abs(oct.y));

@@ -646,8 +646,8 @@ def bake(obj, dest):
     accessories = {}
     eyes = {}
     opaque_face = set()
-    from surface_ink import atlas_opaque, ink_material
-    ink, ink_maps = {}, {}
+    from surface_ink import atlas_opaque, ink_material, skin_specular
+    ink, ink_maps, skin_maps = {}, {}, {}
     face_skin = set()
     if face_points is not None:
         material_ids = np.array([tri.material_index for tri in mesh.loop_triangles])
@@ -736,6 +736,8 @@ def bake(obj, dest):
                 if detail is not None and "bodyDI" in surface:
                     garment_visibility[tree] = detail.outputs[0]
                     surface["shadowDetail"] = True
+                elif "bodyDI" in surface:
+                    surface.update(skin_specular(mat, dest, write_native_map, skin_maps))
                 ink[mat] = surface
         hair = next((n for n in tree.nodes if n.label == "Hair palette under scene lighting"), None)
         if hair and mat in used:

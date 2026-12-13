@@ -64,6 +64,41 @@ def upstream(socket):
             pending.extend(link.from_node for s in node.inputs for link in s.links)
 
 
+def skin_specular(mat, dest, write_map, cache):
+    """Keep AvatarSkin's view-dependent SP input out of the diffuse atlas."""
+    name = mat.name.lower()
+    if ("_skin_" not in name or not ("_bdu_" in name or "_bdl_" in name)
+            or "_sock" in name or mat.get("bp_sock_dye")):
+        return {}
+    nodes = mat.node_tree.nodes
+    mask = next((n.image for n in nodes if n.type == "TEX_IMAGE" and n.label == "BP Specular mask"), None)
+    result = {"bodySkin": True}
+    if not mask:
+        return result
+
+    # Follow the two branches built by toon_lighting.skin_specular_gate.
+    # Do not pick an unrelated multiply/threshold from a dye or shadow graph.
+    gate = next((n for n in nodes if n.type == "MIX_RGB" and n.label == "AvatarSkin · specular threshold"), None)
+    if not gate:
+        return result
+
+    def scalar(socket, operation, default):
+        for link in socket.links:
+            node = link.from_node
+            if node.type == "MATH" and node.operation == operation and not node.inputs[1].is_linked:
+                return node.inputs[1].default_value
+        return default
+
+    threshold = scalar(gate.inputs[0], "LESS_THAN", None)
+    if threshold is None:
+        return result
+    if mask not in cache:
+        cache[mask] = write_map(mask, dest, "BP_Skin_SP_" + str(len(cache)))
+    result.update(skinSP=cache[mask], skinSRGB=mask.colorspace_settings.name == "sRGB",
+                  skinThreshold=threshold, skinGain=scalar(gate.inputs[1], "MULTIPLY", 1.0))
+    return result
+
+
 def ink_material(tree, mesh, dest, slot, write_map, cache):
     found = {}
     for aov in tree.nodes:

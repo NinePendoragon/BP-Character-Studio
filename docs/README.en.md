@@ -86,9 +86,9 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.6
+## Wardrobe · v0.1.3-beta.7
 
-This build adds optional lilToon daylight shading for VRChat PC and fixes gaps at the top of some thigh-high stockings. Existing Unity avatars can use the shader update package. Refit and export the outfit to apply the stocking fix.
+This release improves skin highlights and body outlines in lilToon Daylight and PC Toon for VRChat PC. **For the full effect, use the updated exporter to create a new try-on package from your existing Studio `.blend`, import it into Unity and open the newly exported avatar.** Importing `BP-lilToon-Daylight.unitypackage` alone improves existing outlines, but older packages lack the skin specular maps and material flags.
 
 Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Studio looks for BPO data near the save and game folders. If you only see category icons, click **Item data** and select your BPO installation or its `data\pack` folder. Studio remembers the folder after a successful load. Unlisted parts show a numbered category label and remain searchable by their original ID. Separate socks use the source garment’s name and icon with a **Socks** badge. Studio checks and caches local models on first use and after game package or MOD changes. Items with missing models are left out of the try-on list. Search by part ID to see why.
 

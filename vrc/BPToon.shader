@@ -25,6 +25,11 @@ Shader "BP Character Studio/PC Toon" {
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
         [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
+        _BodyOutlineScale ("Body silhouette scale", Range(0,2)) = 1
+        _SkinSheen ("Body skin sheen", Range(0,2)) = 1
+        [HideInInspector] _BPBodySkin ("Body skin", Float) = 0
+        [HideInInspector] _BPSkinSP ("Skin specular mask", 2D) = "black" {}
+        [HideInInspector] _BPSkinGate ("Threshold, gain, sRGB", Vector) = (0.6,0,0,0)
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowDI ("Face line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowInk ("Face line color", Vector) = (0,0,0,1)
@@ -223,6 +228,20 @@ Shader "BP Character Studio/PC Toon" {
                 color.rgb = saturate(color.rgb + glint);
                 #endif
                 #if defined(BP_SURFACE_INK)
+                if (_BPBodySkin > .5) {
+                    float3 skinColor = color.rgb;
+                    #if defined(UNITY_COLORSPACE_GAMMA)
+                        skinColor = GammaToLinearSpace(skinColor);
+                    #endif
+                    float3 probeDir = unity_SHAr.xyz * .2126 + unity_SHAg.xyz * .7152 + unity_SHAb.xyz * .0722;
+                    float3 light = dot(key,key) > .0001 ? UnityWorldSpaceLightDir(i.worldPos) : probeDir;
+                    skinColor = bpSkinSheen(skinColor,i.lineUV,n,normalize(UnityWorldSpaceViewDir(i.worldPos)),
+                                            light,paletteWeight);
+                    #if defined(UNITY_COLORSPACE_GAMMA)
+                        skinColor = LinearToGammaSpace(skinColor);
+                    #endif
+                    color.rgb = skinColor;
+                }
                 color.rgb = bpSurfaceInk(color.rgb, texel.rgb, i.lineUV, i.lineNormal,
                     length(UnityWorldSpaceViewDir(i.worldPos)), atten < .3);
                 #endif
@@ -283,7 +302,7 @@ Shader "BP Character Studio/PC Toon" {
                 #if defined(BP_SURFACE_INK)
                 float3 world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float distanceToEye = length(UnityWorldSpaceViewDir(world));
-                float width = v.texcoord3.y < 0 ? 0 : bodyWidth(v.texcoord3.x, distanceToEye);
+                float width = v.texcoord3.y < 0 ? 0 : bpContourWidth(v.texcoord3.x, distanceToEye);
                 o.pos = UnityWorldToClipPos(world);
                 o.worldPos = world;
                 o.normal = UnityObjectToWorldNormal(v.normal);
@@ -330,9 +349,9 @@ Shader "BP Character Studio/PC Toon" {
                 #endif
                 float3 ink = bodyInk(pigment.rgb, i.widthDistance.y, atten < .3);
                 // Limit exterior contrast relative to the illuminated donor, in linear light.
-                // The white skirt edge in the character-select reference measures ~0.33.
+                // Keep the white skirt reference, with deeper warm ink on bare limbs.
                 const float3 luma = float3(.2126, .7152, .0722);
-                ink *= saturate(.33 * dot(surface, luma) / max(dot(ink, luma), 1e-6));
+                ink *= saturate(lerp(.33,.145,_BPBodySkin) * dot(surface, luma) / max(dot(ink, luma), 1e-6));
                 #if defined(UNITY_COLORSPACE_GAMMA)
                 ink = LinearToGammaSpace(ink);
                 #endif
