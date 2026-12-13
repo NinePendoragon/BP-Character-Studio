@@ -4,6 +4,22 @@ from collections import deque
 import numpy as np
 
 
+def continuous_leg_uv(native, projected):
+    """Match the area budget of the smart projection. Reject tiled or collapsed UVs."""
+    def area(uv):
+        a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+        return np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+
+    if (not len(native) or not np.isfinite(native).all() or not np.isfinite(projected).all()
+            or native.min() < 0 or native.max() > 1):
+        return None
+    src, dst = area(native), area(projected)
+    if np.any((src < 1e-12) & (dst > 1e-10)) or src.sum() < 1e-10 or dst.sum() < 1e-10:
+        return None
+    scale = np.sqrt(dst.sum() / src.sum())
+    return (native - .5) * scale + .5
+
+
 def atlas_opaque(tree, alpha, opacity):
     """Only bypass atlas alpha for a known opaque surface, never a cutout."""
     if alpha is not None or opacity != 1.0:

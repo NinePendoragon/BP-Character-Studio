@@ -530,6 +530,61 @@ def separate_outline(obj, dest):
     return shell
 
 
+def pack_atlas(mesh, original, atlas, size):
+    """Pack each leg material in one rectangle, even across disconnected mesh rings."""
+    import bmesh
+    from surface_ink import continuous_leg_uv
+    slots = {i: [] for i, mat in enumerate(mesh.materials) if mat and
+             "_bdl_" in mat.name.lower() and ("_socks" in mat.name.lower() or "_skin_" in mat.name.lower())}
+    bpy.ops.uv.select_all(action="SELECT")
+    bm = bmesh.from_edit_mesh(mesh)
+    src, dst = bm.loops.layers.uv[original], bm.loops.layers.uv[atlas]
+    if slots:
+        for face in bm.faces:
+            if face.material_index in slots:
+                slots[face.material_index].append(face)
+    charts = {}
+    remaining_faces = len(bm.faces)
+    for index, faces in slots.items():
+        if not faces or any(len(f.loops) != 3 for f in faces):
+            continue
+        loops = [loop for face in faces for loop in face.loops]
+        uv = np.array([loop[src].uv for loop in loops]).reshape(-1, 3, 2)
+        projected = np.array([loop[dst].uv for loop in loops]).reshape(-1, 3, 2)
+        chart = continuous_leg_uv(uv, projected)
+        if chart is None:
+            continue
+        # Packing the original islands separately reintroduces seams at the
+        # stock game's mesh section boundaries. Reserve their common UV bounds.
+        points = chart.reshape(-1, 2)
+        lo, hi = points.min(0), points.max(0)
+        quad = bm.faces.new([bm.verts.new((x, y, 0)) for x, y in
+                             (lo, (hi[0], lo[1]), hi, (lo[0], hi[1]))])
+        quad.select_set(True)
+        for loop in quad.loops:
+            loop[dst].uv = loop.vert.co.xy
+            loop[dst].select = loop[dst].select_edge = True
+        for face in faces:
+            face.select = False
+        charts[index] = quad, loops, (points - lo) / (hi - lo)
+        remaining_faces -= len(faces)
+    if charts:
+        bmesh.update_edit_mesh(mesh)
+    # Blender 4.4 can stall packing a rectangle with a lone triangle in CONVEX mode.
+    shape = "AABB" if charts and remaining_faces <= 1 else "CONVEX"
+    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=3 / size,
+                            shape_method=shape)
+    for quad, loops, local in charts.values():
+        origin, u, _, v = np.array([loop[dst].uv for loop in quad.loops])
+        for loop, point in zip(loops, origin + local @ np.stack((u - origin, v - origin))):
+            loop[dst].uv = point
+        bmesh.ops.delete(bm, geom=list(quad.verts), context="VERTS")
+    if charts:
+        bmesh.update_edit_mesh(mesh)
+        bpy.ops.mesh.select_all(action="SELECT")
+    return [mesh.materials[i].name for i in charts]
+
+
 def bake(obj, dest):
     mesh = obj.data
     size = 4096
@@ -544,9 +599,10 @@ def bake(obj, dest):
     # Keep the unwrap and repack with a pixel-sized gutter. With thousands of
     # islands a percentage-sized gap consumed most of the old 4K texture.
     bpy.ops.uv.smart_project(island_margin=0)
-    bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=3 / size,
-                            shape_method="CONVEX")
+    leg_materials = pack_atlas(mesh, original, atlas_name, size)
+    if leg_materials:
+        print("VRChat continuous leg UVs: " + ", ".join(leg_materials), flush=True)
+        (dest / "Atlas.json").write_text(json.dumps({"continuousLegUV": leg_materials}), encoding="utf-8")
     bpy.ops.object.mode_set(mode="OBJECT")
     mesh.calc_loop_triangles()
     coords = np.empty(len(mesh.loops) * 2, dtype=np.float32)

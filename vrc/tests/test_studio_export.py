@@ -9,9 +9,65 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from vrc import studio_export as studio
+from vrc.emotes import jump_actions, jump_sources
 
 
 class StudioExportTests(unittest.TestCase):
+    def test_jump_variants_and_common_skeleton(self):
+        female, common = jump_sources("F"), jump_sources("M")
+        self.assertEqual(female["Jump"], "AS_F000_FFF_AIR_Jump_N")
+        self.assertEqual(common["LandingToWait"], "AS_C000_FFF_LOC_LandingToWait_N")
+        pool = {name: name for name in [*female.values(), *common.values(), "AS_F000_FFF_EMO_Jump"]}
+        self.assertEqual(jump_actions("F", pool), female)
+        self.assertEqual(jump_actions("M", pool), common)
+        del pool[female["FallF"]]
+        self.assertEqual(jump_actions("F", pool)["FallF"], common["FallF"])
+        self.assertFalse(jump_actions("M", {n: n for n in female.values()}))
+
+    def test_jump_needs_all_three_phases_but_not_sprint(self):
+        names = jump_sources("F")
+        pool = {names[key]: key for key in ("Jump", "Fall", "LandingToWait")}
+        self.assertEqual(set(jump_actions("F", pool)), set(pool.values()))
+        for name in pool:
+            partial = {k: v for k, v in pool.items() if k != name}
+            partial["AS_F000_FFF_EMO_Jump"] = "Jump"
+            self.assertFalse(jump_actions("F", partial))
+
+    def test_jump_rebuilds_desktop_controller_on_existing_character(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            studio.write(stage / "Editor/Commands.json", {"commands": []})
+            studio.write(stage / "Atlas.json", {"continuousLegUV": ["socks"]})
+            target = Path(tmp) / "jump.unitypackage"
+            for jump, version in ((False, 18), (True, 19)):
+                clips = [{"gait": "Run"}]
+                if jump:
+                    clips += [{"jump": k} for k in jump_sources("F")]
+                studio.write(stage / "Emotes.json", {"clips": clips})
+                studio.pack_scene(stage, target, "Winter", "1234")
+                with tarfile.open(target) as archive:
+                    paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                             if n.endswith("/pathname")]
+                self.assertTrue(any(p.endswith(f"-actions-surface{version}/Emotes.json") for p in paths))
+
+    def test_leg_atlas_rebuilds_saved_scene_with_or_without_actions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            studio.write(stage / "AccessorySurfaces.json", {"materials": []})
+            target = Path(tmp) / "leg.unitypackage"
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                for legs, version in (([], 16), (["M_CH_F000_bdl_wnt_001_05_socks"], 18)):
+                    studio.write(stage / "Atlas.json", {"continuousLegUV": legs})
+                    studio.pack_scene(stage, target, "Winter", "1234", fixed_gaze=True)
+                    with tarfile.open(target) as archive:
+                        paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                                 if n.endswith("/pathname")]
+                    self.assertTrue(any(p.endswith(f"-{mode}-fixed-surface{version}/Atlas.json") for p in paths))
+
     def test_lined_edel_panels_rebuild_even_with_accessories(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"

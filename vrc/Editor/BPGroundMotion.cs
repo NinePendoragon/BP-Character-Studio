@@ -154,7 +154,7 @@ internal static class BPGroundMotion
         {
             check.maxLiftMm = lift.Max() * 1000;
             if (check.maxLiftMm == 0) return;
-            if (check.maxLiftMm > 700 * scale) throw new InvalidDataException($"坐姿高度异常 {source.name}，请检查骨架比例。");
+            if (check.maxLiftMm > 700 * scale) throw new InvalidDataException($"动作高度异常 {source.name}，请检查骨架比例。");
             var binding = AnimationUtility.GetCurveBindings(source)
                 .SingleOrDefault(b => b.type == typeof(Animator) && b.propertyName == "RootT.y");
             if (binding.propertyName != "RootT.y") throw new InvalidDataException("缺少人形高度曲线 " + source.name);
@@ -218,20 +218,45 @@ internal static class BPGroundMotion
     internal static void Fit(GameObject model, string dir, Command[] commands, Dictionary<string, AnimationClip> imported)
     {
         var poses = commands.Where(c => (c.group == "坐姿" || c.ground) && !BPCommandLibrary.IsChair(c)).ToArray();
+        FitClips(model, dir, poses, imported, "坐姿", "GroundMotions", "GroundPoseCheck.json");
+    }
+
+    internal static void FitJumpContacts(GameObject model, string dir, string[] takes, Dictionary<string, AnimationClip> imported)
+    {
+        // Include the stride that blends into takeoff and out of touchdown.
+        // The support envelope only lifts penetrations. Never ground a fall loop.
+        var contacts = takes.Select(t => new Command { main = t, label = t, loop = imported[t].isLooping }).ToArray();
+        // FitClips removes its generated assets on failure. Keep the original
+        // references intact for rigs whose clips lack an editable height curve.
+        var fitted = new Dictionary<string, AnimationClip>(imported);
+        try
+        {
+            FitClips(model, dir, contacts, fitted, "跳跃", "JumpContacts", "JumpContactCheck.json");
+            foreach (var name in takes) imported[name] = fitted[name];
+        }
+        catch (InvalidDataException e)
+        {
+            Debug.LogWarning("跳跃接地校准未通过，沿用原始人形动作。" + e.Message);
+        }
+    }
+
+    static void FitClips(GameObject model, string dir, Command[] poses, Dictionary<string, AnimationClip> imported,
+        string label, string subfolder, string reportName)
+    {
         if (poses.Length == 0) return;
         var scene = EditorSceneManager.NewPreviewScene();
         var baked = new Mesh();
         string folder = null;
         try
         {
-            folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(dir, "GroundMotions"));
-            if (string.IsNullOrEmpty(folder)) throw new IOException("无法创建坐姿目录。");
+            folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder(dir, subfolder));
+            if (string.IsNullOrEmpty(folder)) throw new IOException($"无法创建{label}目录。");
             var probe = new Probe(model, scene, baked);
             var report = new Report { poses = poses.Length, vertices = probe.Count };
             for (int i = 0; i < poses.Length; i++)
             {
                 var c = poses[i];
-                EditorUtility.DisplayProgressBar("坐姿接地检查", $"{i+1}/{poses.Length}  {c.label}", (float)i / poses.Length);
+                EditorUtility.DisplayProgressBar(label + "接地检查", $"{i+1}/{poses.Length}  {c.label}", (float)i / poses.Length);
                 var parts = Phases(c).Select(n => new Part(imported[n], probe)).ToArray();
                 foreach (var p in parts) p.Smooth();
                 for (int pass = 0; pass < 3; pass++)
@@ -248,7 +273,7 @@ internal static class BPGroundMotion
                     bool ok = true;
                     foreach (var p in parts) ok &= p.Verify(probe);
                     if (ok) break;
-                    if (pass == 2) throw new InvalidDataException($"坐姿 {c.label} 接地回读失败，最低点 {parts.Min(p => p.check.afterMm):F1} mm。");
+                    if (pass == 2) throw new InvalidDataException($"{label} {c.label} 接地回读失败，最低点 {parts.Min(p => p.check.afterMm):F1} mm。");
                 }
                 foreach (var p in parts)
                 {
@@ -257,7 +282,7 @@ internal static class BPGroundMotion
                 }
             }
             AssetDatabase.SaveAssets();
-            File.WriteAllText(dir + "/GroundPoseCheck.json", JsonUtility.ToJson(report, true));
+            File.WriteAllText(dir + "/" + reportName, JsonUtility.ToJson(report, true));
         }
         catch
         {

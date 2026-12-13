@@ -4,10 +4,26 @@ from types import SimpleNamespace
 import numpy as np
 
 from vrc.native_face import face_mapping, recover_opaque_uvs
-from vrc.surface_ink import atlas_opaque, outline_topology
+from vrc.surface_ink import atlas_opaque, continuous_leg_uv, outline_topology
 
 
 class AtlasCoverageTest(unittest.TestCase):
+    def test_leg_uv_joins_the_projected_seam_with_the_same_area(self):
+        native = np.array([[[0., 0.], [1., 0.], [0., 1.]],
+                           [[0., 1.], [1., 0.], [1., 1.]]])
+        split = native * .25
+        split[1] += .5
+        chart = continuous_leg_uv(native, split)
+        np.testing.assert_array_equal(chart[0, [1, 2]], chart[1, [1, 0]])
+        np.testing.assert_allclose(chart[0, 1] - chart[0, 0], [.25, 0])
+        np.testing.assert_allclose(chart[1, 2] - chart[1, 0], [.25, 0])
+
+    def test_leg_uv_keeps_projection_for_tiled_or_collapsed_maps(self):
+        projected = np.array([[[0., 0.], [1., 0.], [0., 1.]]])
+        for invalid in [projected * 2, projected - 1, projected * 0, projected * np.nan]:
+            self.assertIsNone(continuous_leg_uv(invalid, projected))
+        self.assertIsNone(continuous_leg_uv(projected, projected * np.nan))
+
     def test_only_explicit_opaque_surfaces_bypass_atlas_cutout(self):
         alpha = SimpleNamespace(is_linked=False, default_value=1.0)
         bsdf = SimpleNamespace(type="BSDF_PRINCIPLED", inputs={"Alpha": alpha}, label="")

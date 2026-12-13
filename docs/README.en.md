@@ -12,15 +12,14 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 beta v0.1.1-beta.15](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.15/BP-Character-Studio-v0.1.1-beta.15.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.15) · [Stable Blender release v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+[Windows x64 stable v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1)
 
-For the multilingual interface, portraits, accessories or VRChat support, download the **beta.15** ZIP. The stable updater only offers stable releases. Extract the entire archive and keep the scripts and folders alongside the EXE.
+Extract the entire ZIP and keep the scripts and folders next to `BP-Character-Studio.exe`. Stable installations receive stable updates only.
 
-**Changes in beta.15**
-
-- Fixed black patches on the back panels of the standard male and female Edel armor during strides in Unity. The outer outline remains visible. The panels are stiffer, and the seam on the male armor stays together.
-- Generate a new `.unitypackage` from your existing Studio `.blend` and import it into Unity. Select the new folder ending in `surface17` under Exports, then open the exported VRChat avatar. Existing scenes do not update automatically.
-- Tested in Unity 2022.3.22f1 Play Mode. Testing in the VRChat client is still pending.
+- This release includes a three-language interface, character portraits, accessories, local MOD support, and optional VRChat PC avatar and game animation packages.
+- VRChat desktop mode now supports standing, forward and sprint jumps, falling and landing. Fixes cover dark horizontal lines on legs at a distance, black patches on the back panels of Edel armor and a separating seam on the male version.
+- Rebuild and import the `.unitypackage`. For desktop jumps, enable both the avatar and animation packages and open the new avatar folder ending in `surface19` in Unity. Existing scenes do not update automatically.
+- The jump and leg changes were checked in Unity 2022.3.22f1. Testing in the VRChat client is still pending.
 
 ## Requirements
 
@@ -156,6 +155,8 @@ For an imported avatar, update the Editor scripts and exit Play Mode and animati
 ### Actions and seated poses
 
 Enable both the VRChat package and the animation pack for the eye, mouth, standing, seated, dance and `未实装` (unused) menus. Only actions with the required clips for this avatar appear. Dances combine available intro, loop and ending clips.
+
+**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. Open the new surface19 folder in Unity. VR mode and avatars missing a required phase keep the default jump.
 
 Under `站姿` (standing), `创角姿势 M01` and `创角姿势 F01` are separate options available to both male and female characters. The M01 intro and ending come from local game assets. If UModel returns no PSA files, Studio tries to read the local animation packages directly. If those clips remain unavailable, Studio skips M01. F01 can still be exported.
 

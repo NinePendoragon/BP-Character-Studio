@@ -283,7 +283,14 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if any(g.get("asset") in {"SK_CH_F000_bdu_pkt_001_01_Clothing_1",
+    if mode == "actions" and (stage / "Emotes.json").is_file() and any(
+            take.get("jump") for take in read(stage / "Emotes.json")["clips"]):
+        # Rebuild the Base layer even when reusing the same saved .blend.
+        surface = "surface19"
+    elif (stage / "Atlas.json").is_file() and read(stage / "Atlas.json").get("continuousLegUV"):
+        # Unity may otherwise reuse a saved scene with the old UVs and palettes.
+        surface = "surface18"
+    elif any(g.get("asset") in {"SK_CH_F000_bdu_pkt_001_01_Clothing_1",
                               "SK_CH_M000_bdu_pkt_001_01_Clothing_0"} for g in garments):
         # The lined Edel panels need a new Cloth binding and their own contour material.
         surface = "surface17"
@@ -382,6 +389,11 @@ def export_package(model, actions, *, output=None):
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = json.loads(scene["bp_part_meshes"])
+    if actions and output is not None:
+        from character_actions import add_missing_jump
+        from paths import CACHE, PAK_DIR, umodel
+        controls = scene.objects[scene.objects["Character"]["bp_pose_controls"]]
+        add_missing_jump(controls, parts, appearance, CACHE, umodel(), PAK_DIR)
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     suffix = "-VRC-Actions" if actions else "-VRC"

@@ -1,9 +1,9 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.1-beta.15 测试版
-修复 Unity 中埃德尔铠甲男女基础款后摆的黑块和男款接缝开裂，调整后摆硬度。
-可用已有 Studio .blend 重新生成并导入 .unitypackage。在 Unity 的 Exports 目录中选中以 surface17 结尾的新文件夹，再打开导出的 VRChat 角色。旧场景不会自动更新。
-已在 Unity 2022.3.22f1 播放模式验证，尚未在 VRChat 客户端试穿。
+v0.1.1 稳定版
+VRChat 桌面模式新增原地跳、前跳、冲刺跳、下落和落地。修复远看腿部出现的横向黑线、埃德尔铠甲后摆黑块和男款接缝开裂。
+请重新生成并导入 .unitypackage。要使用桌面跳跃，同时勾选试穿包和游戏动作包，选中 Exports 下以 surface19 结尾的新文件夹，再打开导出的角色。旧场景不会自动更新。
+跳跃和腿部修复已在 Unity 2022.3.22f1 中检查，尚未在 VRChat 客户端试穿。
 
 其他功能
 修复白裤袜替换初始裤与常服下身解锁等 MOD 一起使用时，转 VRChat 报 Unattached skeleton root 的问题。上次已保存的 Studio .blend 可以直接重新转包。
@@ -55,6 +55,8 @@ VRChat PC 试穿（测试功能）
 生成试穿包只需下方的 Blender、UModel、游戏资源和角色存档或已有的 Studio 角色 .blend。导入试穿时再准备 VRChat Creator Companion（VCC）、Windows PC Avatars 项目、Unity 2022.3.22f1 和 VRChat PC 客户端。参考工程使用 VRChat SDK - Avatars 3.10.6。可使用桌面模式。Unity 版本参见 https://creators.vrchat.com/sdk/upgrade/current-unity-version/
 导入 .unitypackage 时请保留 PC Toon 着色器及编辑器脚本。若有多个导出，在 Unity Project 的 Assets/BPCharacterStudio/Exports 下选中本次导出的文件夹。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。
+
+桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 新生成的 surface19 目录。VR 模式或缺少关键片段时沿用默认跳跃。
 
 本地角色存档
 使用 BPO（BPLocalRun）离线存档时，可在 BPLocalRun.exe 所在目录的 data\state 文件夹中找到角色 JSON。已有本地文件时无需启动 BPO。BP Character Studio 负责读取存档并导出 Blender 模型，无法直接读取在线云存档。

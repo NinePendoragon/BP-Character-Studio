@@ -9,6 +9,7 @@ using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
 using VRC.SDK3.Avatars.Components;
+using Tracking = VRC.SDKBase.VRC_AnimatorTrackingControl.TrackingType;
 using Layer = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType;
 
 internal static class BPGameEmotes
@@ -17,7 +18,7 @@ internal static class BPGameEmotes
     [Serializable] class Manifest { public Take[] clips; }
     [Serializable] class Take
     {
-        public string take, state, source, gait;
+        public string take, state, source, gait, jump;
         public int frames;
         public float seconds;
         public bool loop;
@@ -59,7 +60,7 @@ internal static class BPGameEmotes
             if (clip == null) throw new InvalidDataException("FBX 中缺少动作 " + take.source);
             clip.name = take.take;
             clip.loopTime = take.loop;
-            clip.loopPose = !string.IsNullOrEmpty(take.gait);
+            clip.loopPose = take.loop && (!string.IsNullOrEmpty(take.gait) || !string.IsNullOrEmpty(take.jump));
             clip.keepOriginalOrientation = true;
             clip.keepOriginalPositionY = true;
             clip.keepOriginalPositionXZ = true;
@@ -98,11 +99,109 @@ internal static class BPGameEmotes
         descriptor.baseAnimationLayers = layers;
     }
 
+    // The SDK still owns displacement, tracking in VR, crouch and prone.
+    // Only the desktop standing state enters this branch.
+    static void InstallJump(AnimatorController controller, AnimatorStateMachine machine,
+        AnimatorState desktop, Dictionary<string, Take> jumps, Dictionary<string, AnimationClip> clips)
+    {
+        Motion AirMotion(string phase)
+        {
+            var tree = new BlendTree {
+                name = "BP Desktop " + phase + " Speed", blendType = BlendTreeType.Simple1D,
+                blendParameter = "VelocityZ", useAutomaticThresholds = false
+            };
+            AssetDatabase.AddObjectToAsset(tree, controller);
+            var samples = new List<ChildMotion>();
+            // Match the forward walk and sprint samples in the SDK standing tree.
+            void Sample(string suffix, float threshold)
+            {
+                if (!jumps.TryGetValue(phase + suffix, out var take)) return;
+                var clip = clips[take.take];
+                samples.Add(new ChildMotion { motion = clip, threshold = threshold,
+                    timeScale = clip.length / take.seconds });
+            }
+            Sample("", 0f);
+            Sample("F", 1.56f);
+            Sample("DashF", 5.96f);
+            tree.children = samples.ToArray();
+            EditorUtility.SetDirty(tree);
+            return tree;
+        }
+
+        void Track(AnimatorState state, Tracking mode)
+        {
+            var control = state.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
+            control.trackingHip = control.trackingLeftFoot = control.trackingRightFoot = mode;
+            control.trackingLeftHand = control.trackingRightHand = mode;
+            EditorUtility.SetDirty(control);
+        }
+        AnimatorState Phase(string name, Motion motion)
+        {
+            var state = machine.AddState("BP Desktop " + name);
+            state.writeDefaultValues = desktop.writeDefaultValues;
+            state.motion = motion;
+            state.iKOnFeet = false;
+            Track(state, Tracking.Animation);
+            return state;
+        }
+        AnimatorStateTransition Go(AnimatorState from, AnimatorState to, float seconds)
+        {
+            var t = from.AddTransition(to);
+            t.hasExitTime = false;
+            t.hasFixedDuration = true;
+            t.duration = seconds;
+            return t;
+        }
+
+        var jump = Phase("Jump", AirMotion("Jump"));
+        var fall = Phase("Fall", AirMotion("Fall"));
+        var landing = jumps["LandingToWait"];
+        var land = Phase("Land", clips[landing.take]);
+        land.speed = clips[landing.take].length / landing.seconds;
+        Track(desktop, Tracking.Tracking);
+
+        void LeaveGround(AnimatorState from, AnimatorState to)
+        {
+            var t = Go(from, to, .06f);
+            t.AddCondition(AnimatorConditionMode.Equals, 0, "VRMode");
+            t.AddCondition(AnimatorConditionMode.IfNot, 0, "Grounded");
+            t.AddCondition(AnimatorConditionMode.IfNot, 0, "Seated");
+            t.AddCondition(AnimatorConditionMode.IfNot, 0, "AFK");
+            if (to == jump) t.AddCondition(AnimatorConditionMode.Greater, .01f, "VelocityY");
+        }
+        foreach (var state in new[] { jump, fall, land })
+        {
+            Go(state, desktop, .05f).AddCondition(AnimatorConditionMode.If, 0, "Seated");
+            Go(state, desktop, .05f).AddCondition(AnimatorConditionMode.If, 0, "AFK");
+            Go(state, desktop, .05f).AddCondition(AnimatorConditionMode.NotEqual, 0, "VRMode");
+            if (state != land)
+                Go(state, land, .045f).AddCondition(AnimatorConditionMode.If, 0, "Grounded");
+        }
+        // Walking off an edge skips takeoff. Rejumping can interrupt the landing.
+        foreach (var from in new[] { desktop, land })
+        {
+            LeaveGround(from, jump);
+            LeaveGround(from, fall);
+        }
+        LeaveGround(fall, jump);
+        Go(jump, fall, .10f).AddCondition(AnimatorConditionMode.Less, 0f, "VelocityY");
+        foreach (var axis in new[] { "VelocityX", "VelocityZ" })
+        {
+            Go(land, desktop, .12f).AddCondition(AnimatorConditionMode.Greater, .15f, axis);
+            Go(land, desktop, .12f).AddCondition(AnimatorConditionMode.Less, -.15f, axis);
+        }
+        var idle = Go(land, desktop, .1f);
+        idle.hasExitTime = true;
+        idle.exitTime = Mathf.Clamp01(1f - idle.duration / landing.seconds);
+    }
+
     static void InstallDesktopGaits(VRCAvatarDescriptor descriptor, Take[] takes,
         Dictionary<string, AnimationClip> clips, string dir)
     {
         var gaits = takes.Where(t => !string.IsNullOrEmpty(t.gait)).ToDictionary(t => t.gait);
-        if (gaits.Count == 0) return;
+        var jumps = takes.Where(t => !string.IsNullOrEmpty(t.jump)).ToDictionary(t => t.jump);
+        bool hasJump = new[] { "Jump", "Fall", "LandingToWait" }.All(jumps.ContainsKey);
+        if (gaits.Count == 0 && !hasJump) return;
         var sdk = Path.GetDirectoryName(SdkAction).Replace('\\','/') + "/vrc_AvatarV3LocomotionLayer.controller";
         var dest = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Desktop Locomotion.controller");
         if (!AssetDatabase.CopyAsset(sdk, dest)) throw new IOException("无法复制 SDK 移动控制器");
@@ -128,7 +227,7 @@ internal static class BPGameEmotes
         {
             var child = entry;
             var pos = child.position;
-            if (pos == Vector2.zero || (!armed && pos.y <= 0f))
+            if (gaits.Count == 0 || pos == Vector2.zero || (!armed && pos.y <= 0f))
             {
                 children.Add(child);
                 continue;
@@ -174,7 +273,9 @@ internal static class BPGameEmotes
         desktop.motion = tree;
         desktop.writeDefaultValues = standing.writeDefaultValues;
         desktop.iKOnFeet = standing.iKOnFeet;
-        desktop.transitions = standing.transitions;
+        // Keep the SDK jump transitions on Standing for VR and older libraries.
+        desktop.transitions = hasJump ? standing.transitions.Where(t =>
+            !t.conditions.Any(c => c.parameter == "Grounded")).ToArray() : standing.transitions;
         if (!controller.parameters.Any(p => p.name == "VRMode"))
             controller.AddParameter("VRMode", AnimatorControllerParameterType.Int);
         var toDesktop = standing.AddTransition(desktop);
@@ -185,6 +286,12 @@ internal static class BPGameEmotes
         toVR.hasExitTime = false;
         toVR.duration = 0;
         toVR.AddCondition(AnimatorConditionMode.NotEqual, 0, "VRMode");
+        if (hasJump)
+        {
+            InstallJump(controller, machine, desktop, jumps, clips);
+            // A desktop avatar may already be airborne when its controller loads.
+            standing.transitions = new[] { toDesktop }.Concat(standing.transitions.Where(t => t != toDesktop)).ToArray();
+        }
         SetPlayableLayer(descriptor, Layer.Base, controller);
         EditorUtility.SetDirty(tree);
         EditorUtility.SetDirty(controller);
@@ -205,7 +312,7 @@ internal static class BPGameEmotes
         foreach (var take in takes)
         {
             var clip = clips[take.take];
-            if (string.IsNullOrEmpty(take.gait))
+            if (string.IsNullOrEmpty(take.gait) && string.IsNullOrEmpty(take.jump))
             {
                 var state = states.Single(s => s.name == take.state);
                 state.motion = clip;
@@ -213,6 +320,13 @@ internal static class BPGameEmotes
                 EditorUtility.SetDirty(state);
             }
             report.clips.Add(Measure(model, bodyMesh, clip, take));
+        }
+        if (takes.Any(t => t.jump == "LandingToWait"))
+        {
+            var contacts = takes.Where(t => t.jump == "LandingToWait" ||
+                (t.jump?.StartsWith("Jump", StringComparison.Ordinal) ?? false) ||
+                !string.IsNullOrEmpty(t.gait)).Select(t => t.take).ToArray();
+            BPGroundMotion.FitJumpContacts(model, dir, contacts, clips);
         }
         InstallDesktopGaits(descriptor, takes, clips, dir);
         BPCommandLibrary.Load(dir)?.InstallActions(controller, model, dir);
@@ -284,7 +398,7 @@ internal static class BPGameEmotes
             var hands = new[] {animator.GetBoneTransform(HumanBodyBones.LeftHand), animator.GetBoneTransform(HumanBodyBones.RightHand)};
             var left = animator.GetBoneTransform(HumanBodyBones.LeftIndexProximal);
             var right = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
-            var result = new Check {source=take.source,state=take.state,clip=clip.name,frames=take.frames,
+            var result = new Check {source=take.source,state=string.IsNullOrEmpty(take.jump) ? take.state : take.jump,clip=clip.name,frames=take.frames,
                                     durationSeconds=take.seconds,indexGapMm=new float[take.frames]};
             var skin = clone.GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.sharedMesh == bodyMesh);
             int[] palmL = Array.Empty<int>(), palmR = Array.Empty<int>();
@@ -312,7 +426,7 @@ internal static class BPGameEmotes
                     throw new InvalidDataException("手指参考数据帧数不符 " + take.source);
                 result.maxFingerBendErrorDegrees = new float[fingers.Count];
             }
-            var feet = string.IsNullOrEmpty(take.gait) ? Array.Empty<Transform>() : new[] {
+            var feet = string.IsNullOrEmpty(take.gait) && string.IsNullOrEmpty(take.jump) ? Array.Empty<Transform>() : new[] {
                 animator.GetBoneTransform(HumanBodyBones.LeftFoot), animator.GetBoneTransform(HumanBodyBones.RightFoot)};
             var initialFeet = new Vector3[feet.Length];
             result.ankleTravelMm = new float[feet.Length];
@@ -364,7 +478,7 @@ internal static class BPGameEmotes
                     result.maxWristTravelMm = Mathf.Max(result.maxWristTravelMm,Vector3.Distance(first[side],relative)*1000);
                 }
             }
-            if (result.ankleTravelMm.Any(distance => distance < 1))
+            if (!string.IsNullOrEmpty(take.gait) && result.ankleTravelMm.Any(distance => distance < 1))
                 throw new InvalidDataException(take.source + " 导入后脚踝没有移动");
             if (result.maxWristTravelMm < 1) Debug.LogWarning(take.source + " 的手腕在 Unity 中几乎没有移动");
             return result;

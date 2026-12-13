@@ -13,39 +13,41 @@ jobs:
         shell: powershell
         run: ./tests/test-update.ps1
 
-  publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.15'
+  publish-stable:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Publish and verify the Windows beta
+      - name: Publish and verify the stable Windows release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.15
+          test "$tag" = v0.1.1
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.15.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 稳定版。请下载 BP-Character-Studio-v0.1.1.zip，完整解压后运行 BP-Character-Studio.exe。
 
           ### 本版更新
-          修复埃德尔铠甲男女基础款在 Unity 中迈步时，内衬描边透到后摆外层形成黑块的问题。保留铠甲外轮廓，调整后摆硬度，并修复男款后摆接缝拉开的问题。
+          - 稳定版加入中、日、英三语界面、角色头像、配饰、本机 MOD 支持，以及可选的 VRChat PC 试穿包和游戏动作包。
+          - VRChat 桌面模式新增原地跳、前跳、冲刺跳、下落和落地。动作随前进速度和触地状态切换。VR 模式或缺少关键动作时保留默认跳跃。
+          - 修复远看腿部出现的横向黑线，改善埃德尔铠甲后摆的黑块和男款接缝开裂。
 
-          ### 如何应用修复
-          1. 用新版打开已有的 Studio `.blend`，重新生成 VRChat PC 试穿包。
-          2. 将新的 `.unitypackage` 导入 Unity。在 Project 中选中 `Assets/BPCharacterStudio/Exports` 下以 `surface17` 结尾的角色文件夹。
+          ### 更新已有角色
+          1. 重新生成 VRChat PC 试穿包。要使用桌面跳跃，请同时勾选游戏动作包。使用已有带动作的 Studio `.blend` 时，工具会尝试从本机补入跳跃动作，原文件保持不变。
+          2. 将新的 `.unitypackage` 导入 Unity。在 `Assets/BPCharacterStudio/Exports` 下选中本次生成的角色目录。含跳跃动作的目录以 `surface19` 结尾。
           3. 选择「Tools → BP Character Studio → 打开导出的 VRChat 角色」。旧场景不会自动更新。
 
-          **验证范围**　Unity 2022.3.22f1 播放模式完成 6 组角色测试，另对同系列 8 个布料样本各测试 241 帧。尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
+          跳跃和腿部修复已在 Unity 2022.3.22f1 中检查，尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
 
-          日本語 · エーデルアーマーの背面の裾に出る黒い斑点と、男性用の縫い目が開く問題を修正しました。パッケージを再作成し、Unity で末尾が `surface17` のフォルダーを選択してください。
+          日本語 · [ご利用ガイド](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1/docs/README.ja.md)　デスクトップ用ジャンプを追加し、遠くから見た脚の黒い横線を修正しました。試着パッケージとモーションパックを有効にして再出力し、Unity で新しいキャラクターを開いてください。
 
-          English · Fixed black patches on the back panels of Edel armor and a separating seam on the male version. Rebuild the package and select the new `surface17` folder in Unity.
+          English · [User guide](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1/docs/README.en.md)　Added desktop jumps and fixed dark lines on legs at a distance. Rebuild with both avatar and animation packages enabled, then open the new avatar in Unity.
 
           BP Character Studio 可读取 BPO 离线模式保存的本地角色 JSON 并导出 Blender 模型。导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/README.md#需要准备什么)。
 
@@ -55,8 +57,8 @@ jobs:
 
           感谢 epstomai 及各位贡献者开发和维护《蓝色协议》离线启动器 BPO。
           NOTES
-          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 修复 Unity 中埃德尔铠甲后摆黑块与接缝开裂" \
+          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --latest \
+            --title "BP Character Studio $tag · 稳定版" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"
@@ -64,6 +66,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
           jq '{html_url,tag_name,draft,prerelease,assets:[.assets[] | {name,size,digest,browser_download_url}]}' "$RUNNER_TEMP/release.json"
           jq -e --arg name "$asset" --arg commit "$GITHUB_SHA" --arg digest "sha256:$(sha256sum "../$asset" | cut -d' ' -f1)" '
-            .draft == false and .prerelease == true and .target_commitish == $commit and
+            .draft == false and .prerelease == false and .target_commitish == $commit and
             any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)
           ' "$RUNNER_TEMP/release.json"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"

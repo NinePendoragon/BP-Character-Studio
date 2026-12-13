@@ -19,6 +19,7 @@ from face_surface import load
 from eyelid_fit import orbital_layers
 from game_motion import curve_samples, continuous, inverse, product, read_psa, sequence_curves, sequence_settings, translation_modes, facial_events
 from game_motion import M01_TRANSITIONS, creation_transition
+from vrc.emotes import jump_sources, jump_actions
 from paths import run_umodel, warn
 
 ASSET_ERRORS = (OSError, ValueError, KeyError, IndexError, struct.error, configparser.Error)
@@ -213,6 +214,7 @@ def game_packages(folder, family, face_type, run, report):
                 "SM_Em*", "SM_Qem*", "BS_EMO_*", "BS_FEMO_*", "AST_C000_HoldHand"]
     gaits = {f"AS_{family}000_FFF_LOC_{gait}_N" for gait in ("Walk","Run","WalkL","WalkR","RunL","RunR")}
     gaits.update(f"AS_{family}000_BLS_LOC_{gait}_B" for gait in ("AimRunTL", "AimRunTR", "AimWalkBC", "AimRunBC"))
+    gaits.update(jump_sources(family).values())
     patterns.extend(sorted(gaits))
     if face_type:
         patterns.append(f"AS_CH_{face_type}_fac_*")
@@ -485,12 +487,7 @@ def activate_preview(controls, report):
     print(f"时间轴已绑定 {name}，第 {scene.frame_start}–{scene.frame_end} 帧，按空格播放", flush=True)
 
 
-def export_library(controls, parts, packages, appearance, nodes, adjustments, neutral, cache, exe, pak):
-    report = {"actions": [], "skipped": {}, "unmapped_tracks": {}, "events": {}}
-    controls.animation_data_create()
-    face, library = facial_library(controls, packages, appearance, nodes, adjustments, neutral, cache, exe, pak, report) if nodes else ({}, {})
-    if not nodes:
-        report["skipped"]["face"] = "当前角色没有重建脸部骨架"
+def body_targets(controls, parts):
     body = {}
     grip_axes = {}
     rigs = sorted((r for r in bpy.context.scene.objects if r.type == "ARMATURE" and r.get("bp_slot") in parts),
@@ -502,9 +499,10 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
         doc, _ = load(parts[slot])
         for name, target in target_bones(rig, controls, doc["nodes"], grip_axes).items():
             body.setdefault(name, target)
-    gender = appearance.get("gender")
-    family = {0: "M", 1: "F"}.get(gender)
-    face_id = re.search(r"_([FM]\d{3})_", parts.get("eye", ""))
+    return body, grip_axes
+
+
+def motion_tools(exe, cache, pak, report):
     def run(mode, destination, packages_to_open):
         args = [str(exe), mode, "-game=ue4.27", "-path="+str(pak), "-out="+str(destination)]
         if mode == "-export":
@@ -531,6 +529,49 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
         report["skipped"].setdefault(name, "缺少骨架位移规则，沿用动画位移")
         return None, {}
 
+    return run, skeletons
+
+
+def add_missing_jump(controls, parts, appearance, cache, exe, pak):
+    """Upgrade an older action-enabled .blend in memory, without touching the saved file."""
+    family = {0: "M", 1: "F"}.get(appearance.get("gender"))
+    if not family or jump_actions(family, bpy.data.actions):
+        return
+    report = {"actions": [], "skipped": {}, "unmapped_tracks": {}, "events": {}}
+    run, skeletons = motion_tools(exe, cache, pak, report)
+    scene = bpy.context.scene
+    try:
+        # Gloves and shoes can supply the only finger and foot tracks.
+        from player_parts import SECONDARY_BONE_SLOTS
+        refs = {slot: parts[slot] for slot in parts.keys() & SECONDARY_BONE_SLOTS}
+        body, axes = body_targets(controls, refs)
+        names = [name for name in jump_sources(family).values() if name not in bpy.data.actions]
+        if body and names:
+            with tempfile.TemporaryDirectory(prefix="bp-jump-") as temp:
+                folder = Path(temp)
+                run("-save", folder, names)
+                assets = {p.stem: ("/Game/Animations/Player/" + p.parent.name + "/" + p.stem, False, p)
+                          for p in folder.rglob("*.uasset") if p.stem in names}
+                if assets:
+                    import_batch(sorted(assets), assets, folder, run, controls, {}, body,
+                                 scene.render.fps / scene.render.fps_base, report, skeletons, {}, axes)
+    except ASSET_ERRORS as exc:
+        warn(f"无法补充本机跳跃动作：{exc}")
+    if not jump_actions(family, bpy.data.actions):
+        warn("缺少完整的起跳、下落和落地动作，保留 VRChat 默认跳跃。")
+
+
+def export_library(controls, parts, packages, appearance, nodes, adjustments, neutral, cache, exe, pak):
+    report = {"actions": [], "skipped": {}, "unmapped_tracks": {}, "events": {}}
+    controls.animation_data_create()
+    face, library = facial_library(controls, packages, appearance, nodes, adjustments, neutral, cache, exe, pak, report) if nodes else ({}, {})
+    if not nodes:
+        report["skipped"]["face"] = "当前角色没有重建脸部骨架"
+    body, grip_axes = body_targets(controls, parts)
+    gender = appearance.get("gender")
+    family = {0: "M", 1: "F"}.get(gender)
+    face_id = re.search(r"_([FM]\d{3})_", parts.get("eye", ""))
+    run, skeletons = motion_tools(exe, cache, pak, report)
     scene = bpy.context.scene
     fps = scene.render.fps / scene.render.fps_base
     if family:

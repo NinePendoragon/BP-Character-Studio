@@ -16,6 +16,31 @@ CHANNELS = {"location": (0, 0, 0), "rotation_quaternion": (1, 0, 0, 0), "scale":
 PATH = re.compile(r'pose\.bones\["([^"]+)"\]\.(location|rotation_quaternion|scale)$')
 
 
+# Airborne locomotion is separate from the EMO_Jump menu command.
+AIR_PHASES = ("Jump", "JumpF", "JumpDashF", "Fall", "FallF", "FallDashF")
+LANDING = "LandingToWait"
+
+
+def jump_sources(family):
+    # The common C000 set supplies the standard rig. F000 has its own overrides.
+    prefix = "AS_F000_FFF_" if family == "F" else "AS_C000_FFF_"
+    return {**{phase: prefix + "AIR_" + phase + "_N" for phase in AIR_PHASES},
+            LANDING: prefix + "LOC_" + LANDING + "_N"}
+
+
+def jump_actions(family, available):
+    """Only install a usable set. A missing fast variant can use the slower one."""
+    sources = jump_sources(family)
+    common = jump_sources("C")
+    result = {}
+    for phase, preferred in sources.items():
+        for name in (preferred, common[phase]):
+            if name in available:
+                result[phase] = available[name]
+                break
+    return result if {"Jump", "Fall", LANDING} <= result.keys() else {}
+
+
 def read_library(controls, human_names, selected=None, *, arrays=False):
     import bpy
     linear = bpy.types.Keyframe.bl_rna.properties["interpolation"].enum_items["LINEAR"].value
@@ -25,11 +50,16 @@ def read_library(controls, human_names, selected=None, *, arrays=False):
     result = {}
     actions = selected
     if actions is None:
+        gender = json.loads(bpy.context.scene.get("bp_appearance", "{}")).get("gender")
+        family = {0: "M", 1: "F"}.get(gender)
         actions = {key: bpy.data.actions.get("AS_C000_FFF_EMO_" + key) for key in STATES}
         for key in GAITS:
             suffix = f"BLS_LOC_{key}_B" if key in ARCHER_GAITS else f"FFF_LOC_{key}_N"
             actions[key] = next((a for a in bpy.data.actions if a.name in
                                 {f"AS_{sex}000_{suffix}" for sex in ("F", "M")}), None)
+        if family:
+            available = {a.name: a for a in bpy.data.actions if a.layers and a.frame_end > a.frame_start}
+            actions.update(jump_actions(family, available))
     for key, action in actions.items():
         if not action or not action.layers:
             continue
@@ -124,7 +154,8 @@ def install(body, rig, rename, stage, command_actions=None, extra_clips=None, co
         steps = max(1,math.ceil(seconds*fps-1e-5))
         frames = np.linspace(record["start"],record["end"],steps+1)
         sampled = sample(record["tracks"],frames)
-        if key in GAITS:
+        airborne = key in AIR_PHASES or key == LANDING
+        if key in GAITS or airborne:
             # VRChat drives displacement. Keep pelvis motion relative to the root.
             root_location = sampled.get("Root_J", {}).get("location")
             if root_location is not None:
@@ -203,7 +234,8 @@ def install(body, rig, rename, stage, command_actions=None, extra_clips=None, co
                 bends.append(math.degrees((b-a).angle(c-b)))
         clips.append(dict(referenceIndexGapMm=reference, referenceFingerBendDegrees=bends,
                           take=strip.name, state=STATES.get(key, ""), gait=key if key in GAITS else "", source=record["source"],
-                          seconds=seconds, frames=steps+1, loop=key in GAITS or key in ("Applause","Dance")))
+                          jump=key if airborne else "", seconds=seconds, frames=steps+1,
+                          loop=key in GAITS or key in ("Applause", "Dance", "Fall", "FallF", "FallDashF")))
     if commands:
         return clips
     (stage/"Emotes.json").write_text(json.dumps({"clips":clips}),encoding="utf-8")
