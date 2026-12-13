@@ -1,5 +1,7 @@
 # BP Character Studio
 
+**简体中文** · [日本語](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/docs/README.ja.md) · [English](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/docs/README.en.md)
+
 BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源，生成可编辑的 Blender 模型。每个角色生成一个 `.blend`，内含网格、骨架、材质和打包贴图。可以按存档穿戴配饰、加入游戏动作，也可以同时生成 VRChat PC 试穿包。
 
 **本工具由 Codex 在项目维护者监督下完成。** 原创代码以 [GPL-3.0-only](LICENSE) 开源（仅第 3 版），不提供担保。详见[三语许可声明](NOTICE.txt)。
@@ -13,10 +15,6 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - **存档头像**。优先读取角色记录或其 characreate 中的 PNG / JPEG Base64 图片（如 avatar、portrait、thumbnail）。只有头像姿势编号的存档无法直接还原游戏截图。
 - **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
 - **模型预览**。选中角色或「全部角色」后点击「生成头像」。使用已配置的 Blender、UModel 和游戏资源在本机渲染，无需制作动作包或 VRChat 包。新预览保存在 `.c/p`，兼容旧目录 `character-cache/portraits`，按存档内容和角色编号区分。修改存档后需重新生成。预览光照和表情可能与游戏不同。
-
-日本語 · 右上で日本語を選択できます。画像がない場合は、キャラクターを選んで「プレビューを生成」を押してください。
-
-English · Select English in the top right. If a portrait is missing, select a character and click **Generate previews**.
 
 ## 服装与发型 MOD
 
@@ -40,10 +38,6 @@ English · Select English in the top right. If a portrait is missing, select a c
 **兼容范围**　适用于 UModel 可读取的同路径模型、材质实例和贴图替换包。模型应保留兼容的骨架、蒙皮和材质槽。自定义着色器、新装备槽、脚本、散装 FBX / PNG、IoStore 包不在本版支持范围内。只使用可信来源的包，并确认作者允许导出和后续使用。
 
 **缓存与空间**　更换 MOD 后首次导出会建立独立缓存。需要读取资源时，程序临时复制候选 MOD，使用目录连接读取原版包，不改写游戏文件。临时目录需有足够空间并支持目录连接。正常结束会清理临时副本。若提示 UModel 未确认加载，请检查包名、格式和 UModel 版本。导出期间请勿移动或替换包。
-
-日本語 · 置換用の .pak を `Paks\~mods` に入れ、「MOD を有効にする」をオンにして「MOD を再確認」を押し、JSON セーブから再出力します。オフにすると元の素材を使用します。対象の装備を着用したキャラクターを選んでください。
-
-English · Put replacement .pak files in `Paks\~mods`, turn on **Enable mods**, click **Refresh mods**, and export from a JSON save with the target part equipped. Turn off **Enable mods** for the original assets. Existing .blend files retain their saved appearance.
 
 ## 已发布版本
 
@@ -82,10 +76,6 @@ English · Put replacement .pak files in `Paks\~mods`, turn on **Enable mods**, 
 ## 第一次导出
 
 使用 BPO 离线存档时，在 `BPLocalRun.exe` 所在目录的 `data\state` 文件夹中找到角色 JSON。已有本地文件时无需启动 BPO。BP Character Studio 负责读取存档并导出 Blender 模型，无法直接读取在线云存档。
-
-日本語 · BPO のオフラインセーブを使う場合は、`data\state` 内のキャラクター JSON を選択してください。Blender への書き出しは BP Character Studio が行います。
-
-English · For an offline BPO save, select the character JSON in `data\state`. BP Character Studio handles the Blender export.
 
 1. 双击 `BP-Character-Studio.exe`，点「选择存档」，打开角色 JSON，在「从存档选择角色」中点击单个角色或「全部角色」卡片。也可以把 JSON 拖到 EXE 上。
 2. 展开「依赖与路径」，核对 Blender、UModel 和游戏包目录。第一次建议先选一个角色，保留默认选项。
