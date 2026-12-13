@@ -44,6 +44,9 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
         "BPGlasses.shader": HERE / "BPGlasses.shader",
         "BPToon.shader": HERE / "BPToon.shader",
+        "BPSurface.cginc": HERE / "BPSurface.cginc",
+        "BPDaylight.lilcontainer": HERE / "BPDaylight.lilcontainer",
+        "lilCustomShaderDatas.lilblock": HERE / "lilCustomShaderDatas.lilblock",
     }
     with model.open("rb") as stream:
         if stream.read(7) != b"BLENDER":
@@ -133,7 +136,11 @@ def write_assets(files, target):
                         elif path.lower().endswith(".fbx"):
                             meta += "ModelImporter:\n  serializedVersion: 22200\n  externalObjects: {}\n"
                         else:
-                            importer = "ShaderImporter" if path.endswith(".shader") else "TextScriptImporter"
+                            # Let Unity choose the importer for optional lilToon assets.
+                            # Hard-coding a ScriptedImporter GUID would require lilToon on every PC.
+                            importer = {".shader": "ShaderImporter", ".cginc": "ShaderIncludeImporter",
+                                        ".lilcontainer": "DefaultImporter", ".lilblock": "DefaultImporter"}.get(
+                                            Path(path).suffix, "TextScriptImporter")
                             meta += f"{importer}:\n  externalObjects: {{}}\n"
                         with source.open("rb") as stream:
                             entry = tarfile.TarInfo(guid + "/asset")

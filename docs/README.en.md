@@ -47,6 +47,8 @@ The download excludes game assets, saves, keys and third-party software. **Blend
 - The reference project uses **Unity 2022.3.22f1** with the Avatars and Base SDKs at **3.10.6**. These versions may help diagnose compatibility issues. Check [VRChat’s supported Unity version](https://creators.vrchat.com/sdk/upgrade/current-unity-version/) before setting up your project.
 - Install the VRChat PC client for local testing. Desktop mode works without a headset. Quest and Android have not been tested.
 - Keep the PC Toon shader and Unity Editor scripts included in the generated package when importing it.
+- **Optional character creator daylight**. Install [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) (tested with 2.4.1) in the VCC Avatars project before importing the full package. New avatars use `BP Character Studio/lilToon Daylight` when available and PC Toon otherwise. The package includes only the BP extension.
+- Existing scenes keep their materials. After importing the new package, select the avatar root in the Hierarchy and choose **Tools → BP Character Studio → 着色 → lilToon 捏脸日光**. Use the same menu to switch back to PC Toon. This affects all instances sharing those materials. Lenses and native outlines retain their dedicated shaders. World lighting, fog and post-processing affect the final colors.
 
 ## First export
 
@@ -84,7 +86,9 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.5
+## Wardrobe · v0.1.3-beta.6
+
+This build adds optional lilToon daylight shading for VRChat PC and fixes gaps at the top of some thigh-high stockings. Existing Unity avatars can use the shader update package. Refit and export the outfit to apply the stocking fix.
 
 Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Studio looks for BPO data near the save and game folders. If you only see category icons, click **Item data** and select your BPO installation or its `data\pack` folder. Studio remembers the folder after a successful load. Unlisted parts show a numbered category label and remain searchable by their original ID. Separate socks use the source garment’s name and icon with a **Socks** badge. Studio checks and caches local models on first use and after game package or MOD changes. Items with missing models are left out of the try-on list. Search by part ID to see why.
 

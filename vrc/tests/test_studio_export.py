@@ -205,6 +205,40 @@ class StudioExportTests(unittest.TestCase):
                         paths = [archive.extractfile(n).read() for n in archive.getnames() if n.endswith("/pathname")]
                     self.assertEqual(any(p.endswith(b"-surface13/Accessories.json") for p in paths), fresh)
 
+    def test_daylight_extension_is_complete_in_both_package_modes(self):
+        from vrc.package_tryon import ROOT
+        release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
+        files = ("BPToon.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+        for name in files:
+            self.assertIn("vrc/" + name, release)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            for actions in (False, True):
+                if actions:
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                studio.pack_scene(stage, target, "Daylight", "abc")
+                with tarfile.open(target) as archive:
+                    paths = {archive.extractfile(n).read().decode(): n.rsplit("/", 1)[0]
+                             for n in archive.getnames() if n.endswith("/pathname")}
+                    for name in files:
+                        key = paths[ROOT + "/" + name]
+                        self.assertEqual(archive.extractfile(key + "/asset").read(),
+                                         (studio.HERE / name).read_bytes())
+                    self.assertFalse(any("jp.lilxyzw.liltoon" in name for name in paths))
+
+    def test_daylight_uses_liltoon_and_retains_native_shader_contract(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        original = (studio.HERE / "BPToon.shader").read_text()
+        properties = lambda text: set(re.findall(r"\b(_\w+)\s*\(\s*\"", text.split("SubShader")[0]))
+        self.assertFalse(properties(original) - properties(source))
+        self.assertIn('_lilToonVersion ("Version", Int) = 0', source)
+        self.assertIn('#include "Includes/lil_pass_forward.hlsl"', source)
+        for name in ("BODY_CONTOUR", "SHADOWCASTER"):
+            self.assertIn('UsePass "BP Character Studio/PC Toon/' + name + '"', source)
+            self.assertIn('Name "' + name + '"', original)
+
     def test_coverage_manifest_round_trips_in_both_package_modes(self):
         coverage = {"masks": {"shoes": .6}, "removed_faces": {"lower": {"socks": 808}}}
         with tempfile.TemporaryDirectory() as tmp:

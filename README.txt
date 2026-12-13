@@ -1,6 +1,7 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.3-beta.5 试衣与染色
+v0.1.3-beta.6 试衣与染色
+- 新增 VRChat PC 的 lilToon 捏脸日光着色。修复「轻盈下装 F」等部分长袜在大腿根部露出皮肤的问题，需重新试穿并导出。
 - 打开单个角色的存档或 Studio .blend 后点击「试衣与染色」。如需 MOD，在主窗口先启用。可更换服装、分左右耳和袜子、选择戒指的手指，再用右侧预览检查。
 - 若衣橱缺少名称或图标，点击「物品数据」选择本机 BPO 安装目录或 data\pack。分体袜使用来源服装的图标和名称，并标注「袜子」。首次进入衣橱或更换游戏包、MOD 后，会核对本机模型并缓存结果，跳过确认缺少模型的款式。
 - 部分 NPC 服装 MOD 没有染色遮罩，默认保留贴图原色，选色后对整块材质着色。点击 ↺ 恢复原色。
@@ -65,6 +66,8 @@ VRChat PC 试穿包会为匹配的物理骨链生成 PhysBone，无需勾选动�
 VRChat PC 试穿（测试功能）
 生成试穿包只需下方的 Blender、UModel、游戏资源和角色存档或已有的 Studio 角色 .blend。导入试穿时再准备 VRChat Creator Companion（VCC）、Windows PC Avatars 项目、Unity 2022.3.22f1 和 VRChat PC 客户端。参考工程使用 VRChat SDK - Avatars 3.10.6。可使用桌面模式。Unity 版本参见 https://creators.vrchat.com/sdk/upgrade/current-unity-version/
 导入 .unitypackage 时请保留 PC Toon 着色器及编辑器脚本。若有多个导出，在 Unity Project 的 Assets/BPCharacterStudio/Exports 下选中本次导出的文件夹。
+可选捏脸日光着色。先在 VCC 的 Avatars 项目安装 lilToon（测试版本 2.4.1），再完整导入试穿包。首次创建角色自动启用，未安装时使用 PC Toon。
+已有场景请在 Hierarchy 选中角色根对象，点击 Tools → BP Character Studio → 着色 → lilToon 捏脸日光。同一菜单可切回 PC Toon。共享材质的实例会一起变化。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。
 
 桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 本次导出的角色目录（日常连衣裙F 为 surface22，其他带新版动作包的角色为 surface21）。VR 模式或缺少关键片段时沿用默认跳跃。

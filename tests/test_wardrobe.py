@@ -95,6 +95,60 @@ class WardrobeTest(unittest.TestCase):
         self.assertIsNone(sock_kind("upper", "bdu_drs_002_02", "F000", False))
         self.assertIsNone(sock_kind("shoes", "sho_socks", "F000", False))
 
+    def test_lower_native_stocking_extends_only_on_its_long_side(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock
+        from wardrobe_fit import dress_legs
+
+        class Identity:
+            def __matmul__(self, point):
+                return point
+
+        class Point(tuple):
+            x = property(lambda self: self[0])
+            z = property(lambda self: self[2])
+
+        # One long side with an angular shorts seam and one ankle sock.
+        verts, faces = [], []
+        for sign, top in [(1, .816), (-1, .303)]:
+            for mat, heights in [(0, (.2, top, top)), (1, (top, .914, .967))]:
+                start = len(verts)
+                verts.extend(NS(co=Point((sign * x, 0., z))) for x, z in zip((.06, .09, .11), heights))
+                faces.append(NS(index=len(faces), material_index=mat,
+                                vertices=range(start, start+3), loop_indices=range(start, start+3)))
+        mesh = NS(vertices=verts, polygons=faces, uv_layers=NS(active=NS(data=[])),
+                  materials=[NS(name="pair"), NS(name="skin")], update=Mock())
+        obj = NS(type="MESH", matrix_world=Identity(), data=mesh, get={"bp_slot": "lower"}.get)
+        app = {"lower": item("bdl_off_008_03"), "studio_extend_socks": False}
+        with patch.dict("sys.modules", bpy=Mock()), patch("wardrobe_fit._sections", return_value={0:"sock", 1:"skin"}), \
+                patch("wardrobe_fit.donor", return_value="pair"), \
+                patch("wardrobe_fit.surface", return_value=NS(material="pair", top=.816)), \
+                patch("wardrobe_fit._project") as project:
+            dress_legs(NS(objects=[obj]), app, None, None, None)
+            self.assertEqual([f.material_index for f in faces], [0, 1, 0, 1])
+            app["studio_extend_socks"] = True
+            dress_legs(NS(objects=[obj]), app, None, None, None)
+            self.assertEqual([f.material_index for f in faces], [0, 0, 0, 1])
+            project.assert_called_once()
+            self.assertTrue(project.call_args.kwargs["fill"])
+
+    def test_extension_follows_thigh_to_shorts_without_coloring_waist(self):
+        from wardrobe_fit import _leg_panels
+        a, b = (.05, 0, .755), (.08, 0, .812)
+        c, d = (.08, .03, .914), (.12, .04, .967)
+        panels = {0: (a, b, c), 1: (b, c, d), 2: (c, d, (.13, .05, 1.063)),
+                  3: ((.1, 0, .92), (.1, .03, .91), (.12, .04, .99))}
+        self.assertEqual(_leg_panels(panels), {0, 1})
+        self.assertEqual(_leg_panels({}), set())
+
+    def test_thigh_insert_requires_matching_leg_edge(self):
+        from wardrobe_fit import _leg_panels
+        a, b = (.06, .02, .863), (.11, 0, .884)
+        panels = {0: (a, b, (.1, .02, .92)), 1: (b, (.1, .02, .92), (.11, 0, 1.014))}
+        self.assertEqual(_leg_panels(panels, {a, b}), {0, 1})
+        self.assertEqual(_leg_panels(panels, {b}), set())
+        self.assertEqual(_leg_panels(panels, {(-.06, .02, .863), (-.11, 0, .884)}), set())
+
     def test_hem_extension_only_applies_to_long_stockings(self):
         from wardrobe_fit import stocking_height
         self.assertEqual(stocking_height(.508, True), .508)

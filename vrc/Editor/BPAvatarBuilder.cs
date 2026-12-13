@@ -9,6 +9,80 @@ using VRC.SDK3.Avatars.Components;
 
 public static class BPAvatarBuilder
 {
+    const string PcName = "BP Character Studio/PC Toon";
+    const string DaylightName = "BP Character Studio/lilToon Daylight";
+
+    // A .lilcontainer is just data until lilToon's importer is installed in the project.
+    static Shader DaylightShader(Shader pc)
+    {
+        if (!pc || !Shader.Find("lilToon")) return null;
+        string path = Path.GetDirectoryName(AssetDatabase.GetAssetPath(pc)).Replace('\\', '/') + "/BPDaylight.lilcontainer";
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+        if (shader && shader.name == DaylightName && shader.isSupported && !ShaderUtil.ShaderHasError(shader))
+            return shader;
+        Debug.LogWarning("无法加载 " + path + "，请检查 lilToon 版本和 Unity Console。");
+        return null;
+    }
+
+    static float AvatarHeight(Animator animator)
+    {
+        var head = animator.GetBoneTransform(HumanBodyBones.Head);
+        // Use the standing FBX proportions, independent of the avatar's world scale.
+        return Mathf.Max(.1f, animator.transform.InverseTransformPoint(head.position).y * 1.17f);
+    }
+
+    [MenuItem("Tools/BP Character Studio/着色/lilToon 捏脸日光")]
+    static void UseDaylight() => SwitchLighting(true);
+
+    [MenuItem("Tools/BP Character Studio/着色/PC Toon")]
+    static void UsePC() => SwitchLighting(false);
+
+    static void SwitchLighting(bool daylight)
+    {
+        var avatar = Selection.activeGameObject ? Selection.activeGameObject.GetComponentInParent<VRCAvatarDescriptor>() : null;
+        var animator = avatar ? avatar.GetComponent<Animator>() : null;
+        if (!animator || !animator.isHuman)
+        {
+            EditorUtility.DisplayDialog("BP Character Studio", "请在 Hierarchy 选中要更换着色的 BP 角色。", "确定");
+            return;
+        }
+        var pc = Shader.Find(PcName);
+        var shader = daylight ? DaylightShader(pc) : pc;
+        if (!shader)
+        {
+            EditorUtility.DisplayDialog("BP Character Studio", "请完整导入新版试穿包。捏脸日光还需要在当前项目中安装 lilToon。", "确定");
+            return;
+        }
+        var materials = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .SelectMany(s => s.sharedMaterials).Where(m => m && m.shader &&
+                m.shader.name == (daylight ? PcName : DaylightName)).Distinct().ToArray();
+        if (materials.Length == 0)
+        {
+            Debug.Log("所选角色没有需要转换的 BP 材质。");
+            return;
+        }
+        Undo.RecordObjects(materials, "BP 着色");
+        float height = AvatarHeight(animator);
+        AssetDatabase.StartAssetEditing();
+        try
+        {
+            foreach (var material in materials)
+            {
+                // Preserve BP variants and the custom queue for transparent accessories.
+                var keywords = material.shaderKeywords;
+                int queue = material.renderQueue == material.shader.renderQueue ? -1 : material.renderQueue;
+                material.shader = shader;
+                material.shaderKeywords = keywords;
+                material.renderQueue = queue;
+                if (daylight) material.SetFloat("_BPHeight", height);
+                EditorUtility.SetDirty(material);
+                AssetDatabase.SaveAssetIfDirty(material);
+            }
+        }
+        finally { AssetDatabase.StopAssetEditing(); }
+        Debug.Log($"BP 已将 {materials.Length} 个共享材质切换至 {shader.name}。");
+    }
+
     [MenuItem("Assets/BP Character Studio/Create PC Avatar")]
     static void CreateSelected()
     {
@@ -768,7 +842,10 @@ public static class BPAvatarBuilder
                     HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
                 if (!animator.GetBoneTransform(bone))
                     throw new InvalidOperationException("Unity 人形映射缺少 " + bone);
-            var mat = new Material(shader) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) };
+            var daylight = DaylightShader(shader);
+            var mat = new Material(daylight ? daylight : shader) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) };
+            if (daylight) mat.SetFloat("_BPHeight", AvatarHeight(animator));
+            Debug.Log("BP 角色着色 " + mat.shader.name);
             var shadowPath = dir + "/AvatarShadow.png";
             var shadow = AssetImporter.GetAtPath(shadowPath) as TextureImporter;
             if (shadow)

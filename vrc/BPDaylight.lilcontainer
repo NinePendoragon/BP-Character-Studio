@@ -1,0 +1,268 @@
+Shader "BP Character Studio/lilToon Daylight" {
+    Properties {
+        [HideInInspector] _lilToonVersion ("Version", Int) = 0
+        _Color ("Tint", Color) = (1,1,1,1)
+        _LightMinLimit ("Minimum light", Range(0,1)) = .72
+        _LightMaxLimit ("Maximum light", Range(0,2)) = 1
+        _MonochromeLighting ("Reduce world tint", Range(0,1)) = .85
+        _AsUnlit ("Unlit mix", Range(0,1)) = .12
+        _LightDirectionOverride ("Fallback key (XYZ), local (W)", Vector) = (-.22,.26,.092,0)
+        _ShadowBorder ("Shadow border", Range(0,1)) = .5
+        _ShadowBlur ("Transition", Range(.001,.2)) = .012
+        _ShadowStrength ("Palette strength", Range(0,1)) = 1
+        _AAStrength ("Band antialiasing", Range(0,2)) = 1
+        [HideInInspector] _BPHeight ("Rest height", Float) = 1.6
+        _MainTex ("Appearance", 2D) = "white" {}
+        _ShadowTex ("Game shadow palette", 2D) = "white" {}
+        [Toggle] _UseShadowPalette ("Use game shadow palette", Float) = 0
+        _Shade ("Shadow brightness", Range(0,1)) = 0.78
+        _HairDI ("Original strand texture", 2D) = "white" {}
+        _HairHI ("Original highlight atlas", 2D) = "black" {}
+        _HairUseDI ("Use native DI", Float) = 0
+        _HairDISRGB ("DI is sRGB", Float) = 1
+        _HairUseHI ("Use native HI2", Float) = 0
+        _HairFresnel ("Exponent, base reflection, power, contraction", Vector) = (3,0.01,15,1)
+        _HairIntensity ("Highlight intensity", Float) = 1
+        _LashCoverage ("Filtered eyelash coverage", 2D) = "white" {}
+        _IrisDiffuse ("Iris dye", 2D) = "white" {}
+        _IrisSpec ("Eye glint (A)", 2D) = "black" {}
+        _IrisEmission ("Eye glint color and strength", Vector) = (0,0,0,0)
+        _AccessoryMask ("Accessory SP", 2D) = "black" {}
+        _AccessoryGlow ("Accessory emission", Vector) = (0,0,0,0)
+        _AccessoryGlow2 ("Accessory emission 2", Vector) = (0,0,0,0)
+        _AccessoryOpacity ("Accessory opacity", Range(0,1)) = 1
+        [HideInInspector] _SrcBlend ("Source", Float) = 1
+        [HideInInspector] _DstBlend ("Destination", Float) = 0
+        [HideInInspector] _DepthWrite ("Depth write", Float) = 1
+        [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
+        [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
+        [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
+        _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
+        [HideInInspector] _BrowDI ("Face line control (alpha)", 2D) = "white" {}
+        [HideInInspector] _BrowInk ("Face line color", Vector) = (0,0,0,1)
+        _EarInkDI ("Ear line control (alpha)", 2D) = "white" {}
+        _EarDistances ("Ear near, middle and far (m)", Vector) = (0.005,3,60,0)
+        _EarWidths ("Ear widths", Vector) = (1,0.4,0.2,0)
+        _EarInk ("Ear ink in linear RGB", Vector) = (.04,.02,.022,1)
+        _Cutoff ("Coverage cutoff", Range(0,1)) = 0.5
+        [HideInInspector] _AtlasOpaque ("Opaque source material", Float) = 0
+    }
+    SubShader {
+        Tags { "Queue"="AlphaTest" "RenderType"="TransparentCutout" }
+        Pass {
+            Name "FORWARD"
+            Tags { "LightMode"="ForwardBase" }
+            AlphaToMask [_DepthWrite]
+            ZWrite [_DepthWrite]
+            Blend [_SrcBlend] [_DstBlend]
+
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma shader_feature_local _ BP_NATIVE_HAIR BP_NATIVE_IRIS BP_NATIVE_LASH BP_SURFACE_INK BP_NATIVE_ACCESSORY
+            #pragma multi_compile_fwdbase
+            #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
+            #pragma multi_compile_instancing
+            #define LIL_RENDER 1
+            #define LIL_FEATURE_SHADOW
+            #define LIL_REQUIRE_APP_TANGENT
+            #define LIL_V2F_FORCE_TANGENT
+            #include "Includes/lil_pipeline_brp.hlsl"
+            #include "Includes/lil_common.hlsl"
+            #include "BPSurface.cginc"
+
+            float _Shade, _UseShadowPalette, _NativeCostumeUV, _AtlasOpaque, _UseCostumeShadowDetail, _BPHeight;
+            float4 _MainTex_TexelSize;
+            sampler2D _ShadowTex;
+            #if defined(BP_NATIVE_IRIS)
+                sampler2D _IrisDiffuse, _IrisSpec;
+                float4 _IrisEmission;
+            #elif defined(BP_NATIVE_LASH)
+                sampler2D _LashCoverage;
+            #elif defined(BP_NATIVE_ACCESSORY)
+                sampler2D _AccessoryMask;
+                float4 _AccessoryGlow, _AccessoryGlow2;
+                float _AccessoryOpacity;
+            #elif !defined(BP_NATIVE_HAIR) && !defined(BP_SURFACE_INK)
+                #define BP_FACE_ATLAS
+                sampler2D _BrowDI;
+                float4 _BrowInk;
+            #endif
+
+            // Linear-light piecewise interpolation of toon_lighting.DAYLIGHT_CURVES.
+            float3 bpRamp(float3 x, float2 a, float2 b) {
+                return saturate((x-a.x)/(b.x-a.x))*(b.y-a.y);
+            }
+            float3 bpHair(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.1, 0.05))
+                    + bpRamp(x, float2(0.1, 0.05), float2(0.27, 0.182))
+                    + bpRamp(x, float2(0.27, 0.182), float2(0.34, 0.297))
+                    + bpRamp(x, float2(0.34, 0.297), float2(0.5, 0.555))
+                    + bpRamp(x, float2(0.5, 0.555), float2(0.58, 0.617))
+                    + bpRamp(x, float2(0.58, 0.617), float2(0.8, 0.742))
+                    + bpRamp(x, float2(0.8, 0.742), float2(1.0, 0.86));
+            }
+            float3 bpSkin(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.12, 0.1))
+                    + bpRamp(x, float2(0.12, 0.1), float2(0.42, 0.39))
+                    + bpRamp(x, float2(0.42, 0.39), float2(0.58, 0.565))
+                    + bpRamp(x, float2(0.58, 0.565), float2(0.68, 0.639))
+                    + bpRamp(x, float2(0.68, 0.639), float2(0.87, 0.72))
+                    + bpRamp(x, float2(0.87, 0.72), float2(1.0, 0.81));
+            }
+            float3 bpCostume(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.002))
+                    + bpRamp(x, float2(0.06, 0.002), float2(0.11, 0.01))
+                    + bpRamp(x, float2(0.11, 0.01), float2(0.14, 0.024))
+                    + bpRamp(x, float2(0.14, 0.024), float2(0.2, 0.063))
+                    + bpRamp(x, float2(0.2, 0.063), float2(0.26, 0.115))
+                    + bpRamp(x, float2(0.26, 0.115), float2(0.36, 0.22))
+                    + bpRamp(x, float2(0.36, 0.22), float2(0.53, 0.486))
+                    + bpRamp(x, float2(0.53, 0.486), float2(0.68, 0.61))
+                    + bpRamp(x, float2(0.68, 0.61), float2(0.84, 0.745))
+                    + bpRamp(x, float2(0.84, 0.745), float2(1.0, 0.83));
+            }
+
+            float4 bpSample(float2 uv, float4 uv01, float4 uv23, out float4 shade) {
+                #if defined(BP_SURFACE_INK)
+                    if (_NativeCostumeUV > .5) uv = uv23.xy;
+                #endif
+                float4 col = LIL_SAMPLE_2D(_MainTex,sampler_MainTex,uv);
+                shade = tex2D(_ShadowTex,uv);
+                #if defined(BP_NATIVE_IRIS)
+                    col = float4(tex2D(_IrisDiffuse,uv01.zw).rgb,1);
+                    shade = col;
+                #elif defined(BP_NATIVE_LASH)
+                    col.a = tex2D(_LashCoverage,uv01.zw).r;
+                #elif defined(BP_NATIVE_ACCESSORY)
+                    col.a = 1;
+                #elif defined(BP_FACE_ATLAS)
+                    if (uv23.w < -3) col.a = 1;
+                    if (uv23.w < -3 && uv23.w >= -7.5) {
+                        float2 px = uv * _MainTex_TexelSize.zw;
+                        float fade = smoothstep(2,8,max(length(ddx(px)),length(ddy(px))));
+                        float3 lit = float3(uv01.zw,uv23.x);
+                        float3 dark = float3(uv23.yz,-4-uv23.w);
+                        #if defined(UNITY_COLORSPACE_GAMMA)
+                            lit = LinearToGammaSpace(lit);
+                            dark = LinearToGammaSpace(dark);
+                        #endif
+                        col.rgb = lerp(col.rgb,lit,fade);
+                        shade.rgb = lerp(shade.rgb,dark,fade);
+                    }
+                #else
+                    if (_AtlasOpaque > .5) col.a = 1;
+                #endif
+                shade.rgb = lerp(col.rgb*_Shade,shade.rgb,_UseShadowPalette);
+                return col;
+            }
+
+            float3 bpLight(float3 lit, float4 shade, float4 uv01, float4 uv23, float3 pos,
+                           float3 n, float4 tangent, float3 view, float3 key, float3 lightColor) {
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    lit = GammaToLinearSpace(lit);
+                    shade.rgb = GammaToLinearSpace(shade.rgb);
+                #endif
+                float border = _ShadowBorder;
+                #if defined(BP_NATIVE_HAIR)
+                    border -= .1075;
+                #endif
+                float sun = lilTooningScale(_AAStrength, .5+.5*dot(n,key), border, max(.001,_ShadowBlur));
+                float weight = lerp(1,sun,_ShadowStrength);
+                #if defined(BP_SURFACE_INK) || defined(BP_NATIVE_ACCESSORY) || defined(BP_FACE_ATLAS)
+                    if (_UseCostumeShadowDetail > .5) weight *= shade.a;
+                #endif
+                float3 baseColor = lerp(shade.rgb,lit,weight);
+                float3 col;
+                #if defined(BP_NATIVE_HAIR)
+                    float strands = 1;
+                    if (_HairUseDI > .5)
+                        strands = .25*(strandTap(uv01.zw,float2(-.375,-.125)) +
+                                       strandTap(uv01.zw,float2(.125,-.375)) +
+                                       strandTap(uv01.zw,float2(.375,.125)) +
+                                       strandTap(uv01.zw,float2(-.125,.375)));
+                    col = bpHair(lerp(shade.rgb,baseColor,strands));
+                    // Cool skylight in pale hair. Keep saturated dye and deep tones intact.
+                    float sky = smoothstep(.10,.55,min(col.r,min(col.g,col.b)));
+                    col *= 1 + float3(-.012,.030,.036)*sky;
+                    if (_HairUseHI > .5)
+                        col = lerp(col,1,saturate(highlightCoverage(uv23.xy,dot(n,view))));
+                #elif defined(BP_NATIVE_IRIS)
+                    col = bpSkin(lit);
+                #elif defined(BP_NATIVE_LASH)
+                    col = bpCostume(lit);
+                #else
+                    float height = mul(unity_WorldToObject,float4(pos,1)).y / max(_BPHeight,.001);
+                    float h = saturate((height-.025)/.795);
+                    #if defined(BP_FACE_ATLAS)
+                        h = 1;
+                    #endif
+                    #if defined(BP_SURFACE_INK) || defined(BP_NATIVE_ACCESSORY)
+                    if (_UseCostumeShadowDetail > .5) {
+                        col = bpCostume(baseColor)*lerp(float3(.50,.555,.67),float3(.99,1.08,1.04),h);
+                        col += min(col,float3(.010,.014,.019))*h*h*weight;
+                        float bounce = saturate((lilLuminance(lit)-.14)/.68)*.32*h*h;
+                        col = lerp(lerp(col*float3(.57,.57,.695),lit,bounce),col,weight);
+                        // Retain dark blue fabric folds without lifting black ink or clipping trim.
+                        float reflectance = lilLuminance(lit);
+                        col += float3(.0025,.003,.004) * smoothstep(.0,.06,reflectance)
+                             * (1-smoothstep(.06,.20,lilLuminance(col)));
+                    } else
+                    #endif
+                    {
+                        col = bpSkin(baseColor)*lerp(float3(.78,.82,.90),float3(1.045,1.05,1.05),h);
+                        col *= lerp(float3(.945,.93,.95),1,weight);
+                    }
+                #endif
+                col *= lightColor * _Color.rgb;
+                #if defined(BP_NATIVE_IRIS)
+                    col += tex2D(_IrisSpec,uv01.zw).a * _IrisEmission.rgb * _IrisEmission.w;
+                #elif defined(BP_NATIVE_ACCESSORY)
+                    float2 masks = tex2D(_AccessoryMask,uv01.zw).ba;
+                    col += masks.x*_AccessoryGlow.rgb + masks.y*_AccessoryGlow2.rgb;
+                #endif
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    col = LinearToGammaSpace(col);
+                    lit = LinearToGammaSpace(lit);
+                #endif
+                #if defined(BP_SURFACE_INK)
+                    float3 normal = n;
+                    if (uv23.w < -.5) {
+                        float3 ts = earNormal(uv01.zw);
+                        normal = tangent.xyz*ts.x + cross(n,tangent.xyz)*tangent.w*ts.y + n*ts.z;
+                    }
+                    col = bpSurfaceInk(col,lit,uv23,normal,length(UnityWorldSpaceViewDir(pos)),1-sun);
+                #elif defined(BP_FACE_ATLAS)
+                    if (uv23.w < -7.5) {
+                        float alpha = tex2Dbias(_BrowDI,float4(uv01.zw,0,-1)).a;
+                        float3 ink = _BrowInk.rgb;
+                        #if defined(UNITY_COLORSPACE_GAMMA)
+                            ink = LinearToGammaSpace(ink);
+                        #endif
+                        if (alpha <= .5) col = ink;
+                    }
+                #endif
+                return col;
+            }
+
+            // Use lilToon's BRP vertex, probe lighting, cutout, fog and stereo paths.
+            // BP supplies two full palettes instead of a multiplicative shadow mask.
+            #define OVERRIDE_MAIN float4 bpShade; fd.col = bpSample(fd.uvMain,input.uv01,input.uv23,bpShade);
+            // Limit the world light once. A second albedo clamp would erase glints
+            // and extra vertex lights would wash out the authored shadow colors.
+            #define OVERRIDE_SHADOW \
+                fd.col.rgb = bpLight(fd.col.rgb,bpShade,input.uv01,input.uv23,fd.positionWS, \
+                                     fd.N,input.tangentWS,fd.V,fd.L,fd.lightColor); \
+                fd.albedo = 1; \
+                fd.addLightColor = 0;
+            #if defined(BP_NATIVE_ACCESSORY)
+                #define BEFORE_FOG fd.col.a = _AccessoryOpacity;
+            #endif
+            #include "Includes/lil_pass_forward.hlsl"
+            ENDHLSL
+        }
+        UsePass "BP Character Studio/PC Toon/BODY_CONTOUR"
+        UsePass "BP Character Studio/PC Toon/SHADOWCASTER"
+    }
+}

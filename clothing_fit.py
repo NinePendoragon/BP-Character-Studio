@@ -428,7 +428,7 @@ def covered_underwear(scene, replacement):
         mesh = obj.data
         attr = mesh.attributes.get("bp_covered_inner_cloth")
         cloth_slots = {i for i, mat in enumerate(mesh.materials)
-                       if mat and "_skin_" not in mat.name.lower()}
+                       if mat and "_skin_" not in mat.name.lower() and not re.search(r"_socks(?:\.\d+)?$", mat.name, re.I)}
         if not cloth_slots:
             continue
         if attr is None:

@@ -16,7 +16,9 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
 - **模型预览**。选中角色或「全部角色」后点击「生成头像」。使用已配置的 Blender、UModel 和游戏资源在本机渲染，无需制作动作包或 VRChat 包。新预览保存在 `.c/p`，兼容旧目录 `character-cache/portraits`，按存档内容和角色编号区分。修改存档后需重新生成。预览光照和表情可能与游戏不同。
 
-## 试衣与染色 · v0.1.3-beta.5
+## 试衣与染色 · v0.1.3-beta.6
+
+本次新增 VRChat PC 的 [lilToon 捏脸日光着色](#仅在-vrchat-pc-试穿时追加)，并修复「轻盈下装 F」等部分长袜在大腿根部露出皮肤的问题。已有 Unity 角色可以单独导入着色更新包。长袜修复需重新试穿并导出。
 
 1. 选择 JSON 存档中的单个角色，或选择 Studio 导出的 `.blend`。如需替换服装，先勾选「启用 MOD」。点击 **试衣与染色**。
 2. 左侧按部位选款，可以输入名称或部件编号。衣橱会在存档和游戏目录附近查找 BPO 数据。若只看到分类图标，点击「物品数据」选择 BPO 安装目录或 `data\pack`，读取成功后会记住路径。未收录的部件显示分类名称和编号，仍可按原始代码搜索。分体袜沿用来源服装的图标和名称，并标注「袜子」。首次打开衣橱或更换游戏包、MOD 后，会核对本机模型并缓存结果。确认缺少模型的款式不列入试穿列表，输入部件编号可查看提示。MOD 分类列出当前生效且能匹配到部件表的替换项。同一部件只有优先级最高的替换生效。
@@ -84,6 +86,8 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - 本项目使用 **Unity 2022.3.22f1**，参考工程的 Avatars SDK 和 Base SDK 均为 **3.10.6**。Unity 版本请核对 [VRChat 官方版本说明](https://creators.vrchat.com/sdk/upgrade/current-unity-version/)。SDK 版本号供排查兼容问题参考。
 - 本地试穿需要 VRChat PC 客户端。支持桌面模式，无需 VR 头显。当前试穿包面向 PC，未验证 Quest 或 Android。
 - 工具生成的包已带 PC Toon 着色器和 Unity 编辑器脚本。导入时保留这些文件。
+- **可选的捏脸日光着色**。先在 VCC 的 Avatars 项目安装 [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)（测试版本 2.4.1），再完整导入试穿包。首次创建角色时自动使用 `BP Character Studio/lilToon Daylight`，未安装时使用 PC Toon。包内仅带 BP 扩展，不含 lilToon 本体。
+- 已有试穿场景会保留原材质。导入新版包后，在 Hierarchy 选中角色根对象，通过 **Tools → BP Character Studio → 着色 → lilToon 捏脸日光** 切换，同一菜单可切回 PC Toon。共享这些材质的实例会一起变化。眼镜和原生描边仍用专用着色器。世界灯光、雾效和后处理会影响最终颜色。
 
 ## 第一次导出
 

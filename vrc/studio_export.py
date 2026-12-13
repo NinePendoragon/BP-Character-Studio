@@ -277,7 +277,8 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     # Use the same script GUIDs as the earlier trial, with independent model data.
     assets = {ROOT + "/Editor/" + p.name: p for p in (HERE / "Editor").glob("*.cs")
               if p.name not in {"BPCharacterOneTryOn.cs", "BPRefreshLegacyAssets.cs"}}
-    assets.update({ROOT + "/" + p.name: p for p in HERE.glob("*.shader")})
+    for pattern in ("*.shader", "*.cginc", "*.lilcontainer", "*.lilblock"):
+        assets.update({ROOT + "/" + p.name: p for p in HERE.glob(pattern)})
     label = "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
     mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
     # Unity reopens an existing TryOn scene without rebuilding its mesh or Cloth.
