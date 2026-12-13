@@ -41,17 +41,18 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 测试版 v0.1.2-beta.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2-beta.1/BP-Character-Studio-v0.1.2-beta.1.zip) · [测试版说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2-beta.1) · [稳定版 v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip)
+[下载 Windows x64 稳定版 v0.1.2](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2/BP-Character-Studio-v0.1.2.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2)
 
-稳定版的「检查更新」只接收正式版。试用测试版时，请将 ZIP 完整解压到单独的文件夹，运行 `BP-Character-Studio.exe`，然后从 JSON 存档重新导出。旧 `.blend` 不会自动更新。
+旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
-**测试版更新**
+**本版更新**
 
+- 新增 VRChat 蹲姿与趴姿选择，调整手掌和手指的动作转换，改善「成长」动作双手交叠。
 - 按游戏捏脸界面的日光效果调整 Blender EEVEE 着色，改善发丝高光、肤色、眼镜反光和服装明暗层次。
 - 选中 `Character`，在「修改器 → 角色控制」中拖动「旋转 °」即可查看不同角度。输入 `0` 复位。转为 VRChat 模型时自动忽略这一角度。
 - 修复女款埃德尔铠甲「卡瓦莱里斯特」裙摆没有跟随上装染色的问题。
 
-已在 Blender 4.4.1 中检查导出、旋转和 VRChat 骨架转换。日光效果根据游戏截图和录像校准。此次着色调整面向 Blender，尚未在 VRChat 客户端试穿。
+已在 Blender 4.4.1 检查导出，在 Unity 2022.3.22f1 检查动作切换。尚未在 VRChat 客户端试穿。要使用新版 Blender 着色，请从 JSON 存档重新导出。
 
 ## 需要准备什么
 
@@ -153,7 +154,9 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 同时勾选试穿包和动作包后，可使用眼睛、嘴巴、站姿、坐姿、跳舞和「未实装」菜单。菜单仅收录当前角色能配齐所需片段的动作。跳舞按可用的开始、循环和结束片段组合。
 
-**桌面跳跃**　勾选试穿包和游戏动作包后，按平常的跳跃键即可。导出器按前进速度混合原地跳、前跳和冲刺跳。VRChat 控制高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请在 Unity 中打开新生成的 surface19 目录。VR 模式或缺少关键片段时沿用默认跳跃。
+**蹲姿与趴姿**　同时勾选 VRChat PC 试穿包和「包含游戏动作包」，重新导出并在 Unity 中打开新生成的角色目录。在 VRChat 的「动作切换」中，分别进入「蹲下」和「趴下」选择静止姿势。两项选择独立保存，移动时自动切回蹲走或爬行，停下后恢复所选姿势。选「VRC 默认」即可重置该项。可选姿势取决于角色动作包。
+
+**桌面跳跃**　勾选试穿包和游戏动作包后，按平常的跳跃键即可。导出器按前进速度混合原地跳、前跳和冲刺跳。VRChat 控制高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请在 Unity 中打开新生成的 surface21 目录。VR 模式或缺少关键片段时沿用默认跳跃。
 
 「站姿」里的「创角姿势 M01」和「创角姿势 F01」可以分别选择，男女角色均可使用。M01 的开始和结束片段从本机游戏资源读取。若 UModel 没有返回这两段的 PSA，导出器会尝试直接解析本机动画包。若仍缺少片段，试穿包会跳过 M01，F01 仍可独立导出。
 

@@ -89,6 +89,7 @@ vrc/Editor/BPCommandLibrary.cs
 vrc/Editor/BPFaceMenu.cs
 vrc/Editor/BPFaceNormals.cs
 vrc/Editor/BPGameEmotes.cs
+vrc/Editor/BPStances.cs
 vrc/Editor/BPGroundMotion.cs
 vrc/Editor/BPGarmentChains.cs
 vrc/Editor/BPGarmentPhysics.cs

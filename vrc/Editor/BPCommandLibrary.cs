@@ -227,7 +227,7 @@ internal sealed class BPCommandLibrary
             EditorUtility.CopySerialized(behaviour, dest.AddStateMachineBehaviour(behaviour.GetType()));
     }
 
-    internal void InstallActions(AnimatorController controller, GameObject model, string dir)
+    internal Dictionary<string, AnimationClip> InstallActions(AnimatorController controller, GameObject model, string dir)
     {
         var imported = ImportClips(model, dir);
         BPGroundMotion.Fit(model, dir, commands, imported);
@@ -292,5 +292,6 @@ internal sealed class BPCommandLibrary
             Go(clear, idle).AddCondition(AnimatorConditionMode.NotEqual, c.id, Selection);
         }
         Debug.Log($"游戏表情指令 {commands.Length} 项，已验证人形片段 {clips.Length} 段。");
+        return imported;
     }
 }

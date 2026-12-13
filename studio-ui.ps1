@@ -145,10 +145,71 @@ $ui.Rollback.Add_Click({
     } catch { Show-Problem $_.Exception.Message }
 })
 
+# The startup check never owns the export controls or triggers installation.
+$notice = @{ job=$null; started=$false }
+$noticeFile = if ($localData) { Join-Path $localData 'BP Character Studio\update-notifications.txt' }
+$ui.UpdateNotifications.IsChecked = $true
+if ($noticeFile -and [IO.File]::Exists($noticeFile)) {
+    try { $ui.UpdateNotifications.IsChecked = [IO.File]::ReadAllText($noticeFile).Trim() -ne '0' }
+    catch { Write-Verbose $_ }
+}
+$noticeTimer = New-Object Windows.Threading.DispatcherTimer
+$noticeTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+function Stop-StudioNotice {
+    $noticeTimer.Stop()
+    if ($notice.job) {
+        Remove-Job -Job $notice.job -Force -ErrorAction SilentlyContinue
+        $notice.job = $null
+    }
+}
+function Start-StudioNotice {
+    if (!$ui.UpdateNotifications.IsChecked -or $notice.job -or $update.job -or $update.release -or $update.installed) { return }
+    try {
+        $notice.job = Start-Job -ArgumentList (Join-Path $studioScripts 'studio-update.ps1'),$version -ScriptBlock {
+            param($worker, $installedTag)
+            $ErrorActionPreference = 'Stop'
+            . $worker
+            Find-StudioRelease $installedTag
+        }
+        $noticeTimer.Start()
+    } catch { Write-Verbose $_ }
+}
+$noticeTimer.Add_Tick({
+    if (!$notice.job -or $notice.job.State -notin 'Completed','Stopped','Failed') { return }
+    try {
+        $result = Receive-Job -Job $notice.job -ErrorAction Stop
+        if ($notice.job.State -eq 'Completed' -and $result -and $ui.UpdateNotifications.IsChecked -and
+            !$update.job -and !$update.installed -and !$update.release) {
+            $update.release = $result
+            $ui.UpdateStatus.Text = (Tr 'Available') -f $version,$result.Tag
+            $ui.UpdateStatus.Visibility = 'Visible'
+            $ui.CheckUpdate.Content = Tr 'Install'
+        }
+    } catch { Write-Verbose $_ }
+    finally { Stop-StudioNotice }
+})
+$window.Add_ContentRendered({
+    if (!$notice.started) {
+        $notice.started = $true
+        Start-StudioNotice
+    }
+})
+$ui.UpdateNotifications.Add_Click({
+    if ($noticeFile) {
+        try {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($noticeFile))
+            [IO.File]::WriteAllText($noticeFile, [string][int][bool]$ui.UpdateNotifications.IsChecked)
+        } catch { Show-Problem $_.Exception.Message }
+    }
+    if ($ui.UpdateNotifications.IsChecked) { Start-StudioNotice } else { Stop-StudioNotice }
+})
+$window.Add_Closed({ Stop-StudioNotice })
+
 $ui.CheckUpdate.Add_Click({
     if ($jobState.process -or $update.job) { return }
     try {
         if ($update.installed) { Restart-Studio; return }
+        Stop-StudioNotice
         $action = if ($update.release) { 'install' } else { 'check' }
         $worker = Join-Path $studioScripts 'studio-update.ps1'
         $update.job = Start-Job -ArgumentList $worker,$action,$env:BP_STUDIO_HOME,$version,$update.release -ScriptBlock {

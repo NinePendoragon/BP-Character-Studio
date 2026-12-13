@@ -195,17 +195,22 @@ internal static class BPGameEmotes
         idle.exitTime = Mathf.Clamp01(1f - idle.duration / landing.seconds);
     }
 
-    static void InstallDesktopGaits(VRCAvatarDescriptor descriptor, Take[] takes,
+    static AnimatorController CopyLocomotion(string dir)
+    {
+        var sdk = Path.GetDirectoryName(SdkAction).Replace('\\','/') + "/vrc_AvatarV3LocomotionLayer.controller";
+        var dest = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Desktop Locomotion.controller");
+        if (!AssetDatabase.CopyAsset(sdk, dest)) throw new IOException("无法复制 SDK 移动控制器");
+        return AssetDatabase.LoadAssetAtPath<AnimatorController>(dest);
+    }
+
+    static AnimatorController InstallDesktopGaits(VRCAvatarDescriptor descriptor, Take[] takes,
         Dictionary<string, AnimationClip> clips, string dir)
     {
         var gaits = takes.Where(t => !string.IsNullOrEmpty(t.gait)).ToDictionary(t => t.gait);
         var jumps = takes.Where(t => !string.IsNullOrEmpty(t.jump)).ToDictionary(t => t.jump);
         bool hasJump = new[] { "Jump", "Fall", "LandingToWait" }.All(jumps.ContainsKey);
-        if (gaits.Count == 0 && !hasJump) return;
-        var sdk = Path.GetDirectoryName(SdkAction).Replace('\\','/') + "/vrc_AvatarV3LocomotionLayer.controller";
-        var dest = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Desktop Locomotion.controller");
-        if (!AssetDatabase.CopyAsset(sdk, dest)) throw new IOException("无法复制 SDK 移动控制器");
-        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(dest);
+        if (gaits.Count == 0 && !hasJump) return null;
+        var controller = CopyLocomotion(dir);
         var machine = controller.layers[0].stateMachine;
         var standing = machine.states.Single(s => s.state.name == "Standing").state;
         if (!(standing.motion is BlendTree original) || original.blendParameter != "VelocityX" ||
@@ -295,6 +300,7 @@ internal static class BPGameEmotes
         SetPlayableLayer(descriptor, Layer.Base, controller);
         EditorUtility.SetDirty(tree);
         EditorUtility.SetDirty(controller);
+        return controller;
     }
 
     public static void Install(VRCAvatarDescriptor descriptor, GameObject model, Mesh bodyMesh, string path, string dir)
@@ -328,8 +334,18 @@ internal static class BPGameEmotes
                 !string.IsNullOrEmpty(t.gait)).Select(t => t.take).ToArray();
             BPGroundMotion.FitJumpContacts(model, dir, contacts, clips);
         }
-        InstallDesktopGaits(descriptor, takes, clips, dir);
-        BPCommandLibrary.Load(dir)?.InstallActions(controller, model, dir);
+        var locomotion = InstallDesktopGaits(descriptor, takes, clips, dir);
+        var library = BPCommandLibrary.Load(dir);
+        if (library != null)
+        {
+            var actions = library.InstallActions(controller, model, dir);
+            if (!locomotion && BPStances.Available(library).Any())
+            {
+                locomotion = CopyLocomotion(dir);
+                SetPlayableLayer(descriptor, Layer.Base, locomotion);
+            }
+            if (locomotion) BPStances.Install(locomotion, library, actions);
+        }
         SetPlayableLayer(descriptor, Layer.Action, controller);
         EditorUtility.SetDirty(controller);
         AssetDatabase.SaveAssets();

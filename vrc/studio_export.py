@@ -85,7 +85,7 @@ def motion_context(controls, rig, rename, rest, scene):
         chains.append((name, source.parent.name if source.parent else None, rest[name],
                        target.name, target.parent.name if target.parent else None, matrix(local)))
     code = [hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-            for name in ("studio_export.py", "emotes.py", "motion_cache.py")]
+            for name in ("studio_export.py", "emotes.py", "motion_cache.py", "../hand_contact.py")]
     humanoid = signature(code, str(bpy.app.build_hash), bpy.app.version, scene.render.fps,
                          scene.render.fps_base, chains)
     bones = [(b.name, b.parent.name if b.parent else None, matrix(b.matrix_local), b.length,
@@ -238,6 +238,7 @@ def export_commands(body, rig, stage):
         bone.matrix_basis = Matrix.Identity(4)
     bpy.context.view_layer.update()
     progress("写入 VRChat 模型与动作")
+    catalog["palmMotion"] = 1
     write(folder / "Commands.json", catalog)
     if skipped:
         write(stage / "SkippedCommands.json", skipped)
@@ -283,7 +284,10 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if mode == "actions" and (stage / "Emotes.json").is_file() and any(
+    if mode == "actions" and read(stage / "Editor/Commands.json").get("palmMotion"):
+        # Rebuild the posture menus, Base layer and ground-fitted wrist poses.
+        surface = "surface21"
+    elif mode == "actions" and (stage / "Emotes.json").is_file() and any(
             take.get("jump") for take in read(stage / "Emotes.json")["clips"]):
         # Rebuild the Base layer even when reusing the same saved .blend.
         surface = "surface19"

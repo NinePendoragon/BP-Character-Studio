@@ -12,17 +12,18 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 beta v0.1.2-beta.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2-beta.1/BP-Character-Studio-v0.1.2-beta.1.zip) · [Beta release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2-beta.1) · [Stable v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip)
+[Windows x64 stable v0.1.2](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2/BP-Character-Studio-v0.1.2.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2)
 
-The stable updater only offers stable releases. To try the beta, extract the entire ZIP into a separate folder, run `BP-Character-Studio.exe` and export again from your JSON save. Existing `.blend` files do not update automatically.
+In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
-**Beta changes**
+**Changes**
 
+- Choose crouching and prone poses independently in VRChat. Improved palm and finger motion conversion and reduced hand overlap in the Growth animation.
 - Adjusted Blender EEVEE shading to match daylight in the character creator more closely, including hair highlights, skin tones, lens reflections and clothing shadows.
 - Select `Character` and drag `旋转 °` under Modifiers → `角色控制`. Enter `0` to reset. VRChat conversion ignores this preview angle.
 - Fixed the rear panels of the female Edel armor variant `bdu_pkt_001_06` so they follow the upper armor dye.
 
-Export, rotation and VRChat rig conversion were checked in Blender 4.4.1. The daylight changes target Blender and were calibrated using screenshots and video. In-client VRChat testing is pending.
+Export was checked in Blender 4.4.1 and pose switching in Unity 2022.3.22f1. In-client VRChat testing is pending. Export again from JSON for the Blender shading changes.
 
 ## Requirements
 
@@ -160,7 +161,9 @@ For an imported avatar, update the Editor scripts and exit Play Mode and animati
 
 Enable both the VRChat package and the animation pack for the eye, mouth, standing, seated, dance and `未实装` (unused) menus. Only actions with the required clips for this avatar appear. Dances combine available intro, loop and ending clips.
 
-**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. Open the new surface19 folder in Unity. VR mode and avatars missing a required phase keep the default jump.
+**Crouching and prone poses** — Export again with both the VRChat PC package and the animation pack enabled. Open the new avatar folder in Unity. In the VRChat menu, use **动作切换 → 蹲下** for crouching or **动作切换 → 趴下** for prone. Each choice is saved separately. Moving switches to crouch walking or crawling. Stopping restores your pose. Choose **VRC 默认** to reset one choice. Available poses depend on the exported clips.
+
+**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. Open the new surface21 folder in Unity. VR mode and avatars missing a required phase keep the default jump.
 
 Under `站姿` (standing), `创角姿势 M01` and `创角姿势 F01` are separate options available to both male and female characters. The M01 intro and ending come from local game assets. If UModel returns no PSA files, Studio tries to read the local animation packages directly. If those clips remain unavailable, Studio skips M01. F01 can still be exported.
 

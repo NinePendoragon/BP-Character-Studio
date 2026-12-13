@@ -29,6 +29,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/EmoteConverter.txt": HERE / "emotes.py",
         "Editor/BPCommandLibrary.cs": HERE / "Editor/BPCommandLibrary.cs",
         "Editor/BPGameEmotes.cs": HERE / "Editor/BPGameEmotes.cs",
+        "Editor/BPStances.cs": HERE / "Editor/BPStances.cs",
         "Editor/BPGroundMotion.cs": HERE / "Editor/BPGroundMotion.cs",
         "Editor/SurfaceInk.txt": HERE / "surface_ink.py",
         "Editor/EarPost.txt": HERE.parent / "ear_post.py",

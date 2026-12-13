@@ -2,6 +2,8 @@
   "Byline": ["由 Codex 完成", "Codex が開発", "Built by Codex"],
   "License": ["开源许可 · GPL-3.0-only ↗", "ライセンス · GPL-3.0-only ↗", "Open source · GPL-3.0-only ↗"],
   "LicenseHelp": ["查看许可全文。仅适用于本工具的原创代码，游戏资源与第三方软件另行授权。", "ライセンス全文を表示します。対象は本ツールの独自コードのみです。ゲーム素材や他社製ソフトには適用されません。", "View the license for the original tool code. Game assets and third-party software have separate terms."],
+  "UpdateNotifications": ["启动时检查更新", "起動時に更新を確認", "Check for updates on startup"],
+  "UpdateNotificationsHelp": ["在后台向 GitHub 查询版本。手动确认后才会下载并安装。", "GitHub で更新を確認します。ダウンロードとインストールには確認が必要です。", "Check GitHub in the background. Downloads and installation require your confirmation."],
   "Update": ["检查更新", "更新を確認", "Check for updates"],
   "Rollback": ["回滚到上一版", "前のバージョンに戻す", "Roll back to previous version"],
   "RollbackConfirm": ["从 {0} 回滚到 {1} 并重启？已有模型、缓存和设置会保留。", "{0} から {1} に戻して再起動しますか？モデル、キャッシュ、設定は保持されます。", "Roll back from {0} to {1} and restart? Your models, cache and settings will be kept."],

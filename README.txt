@@ -1,7 +1,9 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.2-beta.1 测试版
-请完整解压到独立文件夹，运行 BP-Character-Studio.exe，从 JSON 存档重新导出。旧 .blend 不会自动更新。
+v0.1.2 稳定版
+旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
+- 同时勾选 VRChat PC 试穿包和「包含游戏动作包」，重新导出并在 Unity 中打开新生成的角色目录。在 VRChat 的「动作切换」中，分别进入「蹲下」和「趴下」选择静止姿势。两项选择独立保存，移动时自动切回蹲走或爬行，停下后恢复所选姿势。选「VRC 默认」即可重置该项。可选姿势取决于角色动作包。
+- 改善手掌和手指的动作转换。要更新 Blender 着色，请从 JSON 存档重新导出。
 - 按游戏捏脸界面的日光效果调整 Blender EEVEE 着色，改善发丝高光、肤色、眼镜反光和服装明暗层次。
 - 选中 Character，在「修改器 → 角色控制」中拖动「旋转 °」即可查看不同角度。输入 0 复位。转为 VRChat 模型时自动忽略这一角度。
 - 修复女款埃德尔铠甲「卡瓦莱里斯特」裙摆没有跟随上装染色的问题。
@@ -57,7 +59,7 @@ VRChat PC 试穿（测试功能）
 导入 .unitypackage 时请保留 PC Toon 着色器及编辑器脚本。若有多个导出，在 Unity Project 的 Assets/BPCharacterStudio/Exports 下选中本次导出的文件夹。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。
 
-桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 新生成的 surface19 目录。VR 模式或缺少关键片段时沿用默认跳跃。
+桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 新生成的 surface21 目录。VR 模式或缺少关键片段时沿用默认跳跃。
 
 本地角色存档
 使用 BPO（BPLocalRun）离线存档时，可在 BPLocalRun.exe 所在目录的 data\state 文件夹中找到角色 JSON。已有本地文件时无需启动 BPO。BP Character Studio 负责读取存档并导出 Blender 模型，无法直接读取在线云存档。

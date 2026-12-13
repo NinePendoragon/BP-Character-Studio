@@ -1,5 +1,7 @@
+import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import re
 import shutil
 import subprocess
@@ -10,6 +12,62 @@ import xml.etree.ElementTree as ET
 
 from vrc import studio_export as studio
 from vrc.emotes import jump_actions, jump_sources
+
+
+@unittest.skipUnless(importlib.util.find_spec("mathutils"), "Blender mathutils required")
+class PalmMotionTests(unittest.TestCase):
+    def test_palm_basis_composes_in_wrist_space_once(self):
+        import numpy as np
+        from mathutils import Matrix, Quaternion
+        from vrc.emotes import fold_palms
+
+        wrist, palm = "L_Wrist_J", "L_Hand_J"
+        bones = {wrist: object()}
+        bones[palm] = SimpleNamespace(parent=bones[wrist])
+        basis = Quaternion((1, 0, 0), .3)
+        rest = {wrist: Matrix.Identity(4), palm: basis.to_matrix().to_4x4()}
+        a, b = Quaternion((0, 1, 0), .7), Quaternion((0, 0, 1), -.5)
+        data = {wrist: {"rotation_quaternion": np.array([a])},
+                palm: {"rotation_quaternion": np.array([b])}}
+        fold_palms(data, rest, bones)
+        fold_palms(data, rest, bones)
+        self.assertNotIn("rotation_quaternion", data[palm])
+        actual = Quaternion(data[wrist]["rotation_quaternion"][0]) @ basis
+        self.assertAlmostEqual(abs(actual.dot(a @ basis @ b)), 1., places=5)
+
+    def test_growth_moves_only_close_hands_and_preserves_wrist_orientation(self):
+        import numpy as np
+        from mathutils import Matrix, Quaternion
+        from vrc.emotes import fit_growth_palms
+
+        bones, rest, data = {}, {}, {}
+
+        def joint(name, parent, offset):
+            bones[name] = SimpleNamespace(name=name, parent=bones.get(parent))
+            rest[name] = Matrix.Translation(offset)
+            return name
+
+        root = joint("Root_J", None, (0, 0, 0))
+        for side, sign in (("L", 1), ("R", -1)):
+            arm = joint(side+"_Arm_J", root, (.1*sign, 0, 0))
+            fore = joint(side+"_ForeArm_J", arm, (.06*sign, .14, 0))
+            wrist = joint(side+"_Wrist_J", fore, (-.17*sign, .08, 0))
+            for digit in ("Thumb", "Index", "Middle", "Ring", "Pinky"):
+                parent = wrist
+                for i in range(1, 4):
+                    parent = joint(f"{side}_{digit}{i}_J", parent, (0, .05 if i == 1 else .02, 0))
+            data[arm] = {"rotation_quaternion": np.array([Quaternion(), Quaternion((0, 0, 1), -sign * 1.2)])}
+        fit_growth_palms(data, rest, bones, 2)
+        for side, sign in (("L", 1), ("R", -1)):
+            pose = Matrix.Identity(4)
+            for joint_name in ("Arm", "ForeArm", "Wrist"):
+                name = f"{side}_{joint_name}_J"
+                q = data[name]["rotation_quaternion"]
+                pose = pose @ rest[name] @ Quaternion(q[0]).to_matrix().to_4x4()
+                expected = Quaternion((0, 0, 1), -sign * 1.2) if joint_name == "Arm" else Quaternion()
+                np.testing.assert_allclose(q[1], expected, atol=1e-6)
+            self.assertGreater(sign * pose.translation.x, .015)
+            self.assertAlmostEqual(abs(pose.to_quaternion().w), 1., places=5)
 
 
 class StudioExportTests(unittest.TestCase):
@@ -37,10 +95,10 @@ class StudioExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"
             (stage / "Editor").mkdir(parents=True)
-            studio.write(stage / "Editor/Commands.json", {"commands": []})
             studio.write(stage / "Atlas.json", {"continuousLegUV": ["socks"]})
             target = Path(tmp) / "jump.unitypackage"
-            for jump, version in ((False, 18), (True, 19)):
+            for jump, palms, version in ((False, False, 18), (True, False, 19), (True, True, 21), (False, True, 21)):
+                studio.write(stage / "Editor/Commands.json", {"commands": [], "palmMotion": int(palms)})
                 clips = [{"gait": "Run"}]
                 if jump:
                     clips += [{"jump": k} for k in jump_sources("F")]
@@ -432,6 +490,7 @@ class StudioExportTests(unittest.TestCase):
                 self.assertIn('-actions-surface10/' if actions else '-model-surface7/', folder)
                 scripts = {p: guid for p, guid in paths.items() if p.endswith(('.shader', '.cs'))}
                 self.assertTrue(any(p.endswith('/Editor/BPGroundMotion.cs') for p in scripts))
+                self.assertTrue(any(p.endswith('/Editor/BPStances.cs') for p in scripts))
                 self.assertIn(folder.replace('/Avatar.fbx', '/FaceNormals.json'), paths)
                 self.assertIn(folder.replace('/Avatar.fbx', '/BrowInk.json'), paths)
                 self.assertTrue(any(p.endswith('/Editor/BPFaceNormals.cs') for p in scripts))

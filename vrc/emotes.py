@@ -104,6 +104,100 @@ def sample(tracks, frames):
     return result
 
 
+def fold_palms(sampled, rest, bones):
+    """Mecanim drops the palm helper between the human wrist and knuckles."""
+    from mathutils import Quaternion
+
+    for side in ("L", "R"):
+        wrist, palm = side + "_Wrist_J", side + "_Hand_J"
+        rotations = sampled.get(palm, {}).get("rotation_quaternion")
+        if rotations is None or wrist not in rest or bones[palm].parent != bones[wrist]:
+            continue
+        # Only a co-located pivot can be collapsed without translating the fingers.
+        bind = rest[palm]
+        if bind.translation.length > 1e-5:
+            continue
+        basis = bind.to_quaternion()
+        inverse = basis.inverted()
+        channels = sampled.setdefault(wrist, {})
+        previous = channels.get("rotation_quaternion")
+        out = np.empty_like(rotations)
+        for i, row in enumerate(rotations):
+            q = Quaternion(previous[i]).normalized() if previous is not None else Quaternion()
+            out[i] = q @ basis @ Quaternion(row).normalized() @ inverse
+        channels["rotation_quaternion"] = out
+        del sampled[palm]["rotation_quaternion"]
+
+
+def fit_growth_palms(sampled, rest, bones, count):
+    """Keep the two facing palms on their own sides during Growth's closing beat."""
+    from mathutils import Matrix, Quaternion, Vector
+    from hand_contact import arm_turns
+
+    sides = ("L", "R")
+    chains = [[side + "_" + part + "_J" for part in ("Arm", "ForeArm", "Wrist")] for side in sides]
+    digits = [[f"{side}_{digit}{i}_J" for digit in ("Thumb", "Index", "Middle", "Ring", "Pinky")
+               for i in (1, 2, 3)] for side in sides]
+    if any(n not in rest for group in chains + digits for n in group):
+        return
+    for arm, fore, wrist in chains:
+        if bones[fore].parent != bones[arm] or bones[wrist].parent != bones[fore]:
+            return
+    frames = {}
+    shifts = np.zeros(count + 2)
+    for i in range(count):
+        matrices = {}
+
+        def world(n):
+            if n not in matrices:
+                channels = sampled.get(n, {})
+                loc, q, scale = (channels[k][i] if k in channels else d for k, d in CHANNELS.items())
+                m = rest[n] @ Matrix.LocRotScale(Vector(loc), Quaternion(q).normalized(), Vector(scale))
+                parent = bones[n].parent
+                matrices[n] = world(parent.name) @ m if parent else m
+            return matrices[n]
+
+        joints = [[world(n).translation for n in chain] for chain in chains]
+        axis = (joints[0][0] - joints[1][0]).normalized()
+        wrists = [row[2] for row in joints]
+        size = sum((world(row[6]).translation - w).length for row, w in zip(digits, wrists)) / 2
+        if size < 1e-6 or (wrists[0] - wrists[1]).length > 3 * size:
+            continue
+        # Use the actual pose and hand size. Distal joints need clearance for
+        # tips, and the wrist carries more flesh than the phalanges.
+        def extent(side):
+            sign = 1 if side == 0 else -1
+            points = [wrists[side]] + [world(n).translation for n in digits[side]]
+            return min(sign * axis.dot(p) - size * radius for p, radius in
+                       zip(points, [0.32] + [0.22, 0.18, 0.19] * 5))
+
+        frames[i] = (matrices, joints, axis, size)
+        shifts[i+1] = max(0., -(extent(0) + extent(1)) / 2)
+
+    for i, (matrices, joints, axis, size) in frames.items():
+        # Unity interpolates between baked keys. Reserve a little extra room
+        # on rapid approach/release, without holding the hands apart at rest.
+        before, shift, after = shifts[i:i+3]
+        travel = max(abs(shift - before), abs(shift - after))
+        shift += min(0.11 * size, 0.20 * travel)
+        if shift <= 0:
+            continue
+        for side, (chain, points) in enumerate(zip(chains, joints)):
+            goal = points[2] + axis * (shift if side == 0 else -shift)
+            first, second = arm_turns(*(np.asarray(p) for p in (*points, goal)))
+            upper, lower = [Quaternion(np.roll(q, 1)) for q in (first, second)]
+            # Counter-rotate the wrist to preserve the authored palm orientation.
+            parent_world = matrices[bones[chain[0]].parent.name].to_quaternion()
+            for n, turn in zip(chain, (upper, lower @ upper, Quaternion())):
+                target = turn @ matrices[n].to_quaternion()
+                local = rest[n].to_quaternion().inverted() @ parent_world.inverted() @ target
+                channels = sampled.setdefault(n, {})
+                if "rotation_quaternion" not in channels:
+                    channels["rotation_quaternion"] = np.tile(np.array(CHANNELS["rotation_quaternion"], float), (count, 1))
+                channels["rotation_quaternion"][i] = local.normalized()
+                parent_world = target
+
+
 def attach_action(rig, action, slot, strip_name, frame):
     track = rig.animation_data_create().nla_tracks.new()
     track.name = action.name
@@ -154,6 +248,9 @@ def install(body, rig, rename, stage, command_actions=None, extra_clips=None, co
         steps = max(1,math.ceil(seconds*fps-1e-5))
         frames = np.linspace(record["start"],record["end"],steps+1)
         sampled = sample(record["tracks"],frames)
+        fold_palms(sampled, rest, controls.data.bones)
+        if record["source"].endswith("_QST_EMO_Growth"):
+            fit_growth_palms(sampled, rest, controls.data.bones, steps + 1)
         airborne = key in AIR_PHASES or key == LANDING
         if key in GAITS or airborne:
             # VRChat drives displacement. Keep pelvis motion relative to the root.

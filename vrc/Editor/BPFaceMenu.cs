@@ -152,6 +152,7 @@ internal static class BPFaceMenu
         void AddParameter(string name) => fields.Add(new VRCExpressionParameters.Parameter {
             name = name, valueType = VRCExpressionParameters.ValueType.Int, defaultValue = 0, saved = false, networkSynced = true });
         if (library != null || sdkMenu) AddParameter(sdkMenu ? "VRCEmote" : BPCommandLibrary.Selection);
+        BPStances.AddMenus(library, root, dir, fields);
         var fx = AnimatorController.CreateAnimatorControllerAtPath(AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Face FX.controller"));
         if (library != null)
         {

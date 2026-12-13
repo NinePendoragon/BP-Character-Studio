@@ -1133,6 +1133,7 @@ def main(destination=None, command_pack=False):
             copy2(scripts / "Editor" / "BPWinterHem.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGarmentChains.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGameEmotes.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPStances.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPGroundMotion.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPFaceMenu.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPCommandLibrary.cs", stage / "Editor")
