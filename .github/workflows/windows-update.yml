@@ -39,18 +39,19 @@ jobs:
           - 已经生成 Studio `.blend` 时，可以在新版中直接选择该文件重新转包，原文件保持不变。
           - 如果需要更新 Blender 模型本身，或已更换 MOD，请从 JSON 存档重新导出。
 
-          ### 存档来源与致谢
-          从存档导出时，请选择 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 离线模式生成的本地角色 JSON，通常位于 `data\state`。已有兼容存档时无需启动 BPO。感谢 epstomai 和 BPO 项目贡献者开发和维护《蓝色协议》离线启动器。
-
           **验证范围**　已在 Blender 4.4.1 验证重新导出和旧模型转包，在 Unity 2022.3.22f1 验证人形骨架、蒙皮和材质。尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
 
-          日本語 · 衣装 MOD の追加ルートによる VRChat 変換エラーを修正しました。保存済みの Studio .blend から再変換できます。BPO の開発・保守に携わる皆さんに感謝します。
+          日本語 · 衣装 MOD の追加ルートによる VRChat 変換エラーを修正しました。保存済みの Studio .blend から再変換できます。
 
-          English · Fixed VRChat conversion failures caused by extra skeleton roots in clothing mods. You can retry with an existing Studio .blend or export from a local BPO save. Thanks to epstomai and the BPO contributors.
+          English · Fixed VRChat conversion failures caused by extra skeleton roots in clothing mods. You can retry with an existing Studio .blend or re-export from a local JSON save.
 
-          导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.14/README.md)。
+          BP Character Studio 可读取 BPO 离线模式保存的本地角色 JSON 并导出 Blender 模型。导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/README.md#需要准备什么)。
 
           本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，游戏资源与第三方软件另行授权。
+
+          ### 致谢
+
+          感谢 epstomai 及各位贡献者开发和维护《蓝色协议》离线启动器 BPO。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "BP Character Studio $tag · 修复服装 MOD 转 VRChat 时的骨架问题" \
