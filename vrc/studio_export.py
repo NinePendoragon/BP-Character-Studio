@@ -284,7 +284,11 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if mode == "actions" and read(stage / "Editor/Commands.json").get("palmMotion"):
+    if any(g.get("asset") in {"SK_CH_F000_bdu_mdn_001_02_Clothing_1",
+                              "SK_CH_F000_bdu_mdn_001_05_Clothing_1"} for g in garments):
+        # Existing TryOn scenes keep the previous world-space Cloth inertia.
+        surface = "surface22"
+    elif mode == "actions" and read(stage / "Editor/Commands.json").get("palmMotion"):
         # Rebuild the posture menus, Base layer and ground-fitted wrist poses.
         surface = "surface21"
     elif mode == "actions" and (stage / "Emotes.json").is_file() and any(

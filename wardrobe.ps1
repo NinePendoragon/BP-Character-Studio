@@ -15,6 +15,11 @@ if ($ui.FromBlend.IsChecked) {
 $folder = Join-Path $env:BP_STUDIO_HOME ('.c\room\' + [guid]::NewGuid().ToString('N'))
 $start = New-StudioProcessInfo $source (Join-Path $studioScripts 'wardrobe.py') $false
 $start.Arguments += ' "' + $folder + '" ' + $index + ' "' + $digest + '" ' + $lang.index
+$packFile = Join-Path $env:BP_STUDIO_HOME '.c\wardrobe-pack.txt'
+if ([IO.File]::Exists($packFile)) {
+    try { $start.EnvironmentVariables['BP_WARDROBE_PACK'] = [IO.File]::ReadAllText($packFile).Trim() }
+    catch { Write-Warning $_.Exception.Message }
+}
 $start.EnvironmentVariables['BP_ACCESSORIES'] = '1'
 $start.EnvironmentVariables['BP_EXPORT_VRC'] = '0'
 [xml]$xml = [IO.File]::ReadAllText((Join-Path $studioScripts 'wardrobe.xaml'))
@@ -33,7 +38,7 @@ foreach ($node in $xml.SelectNodes('//*[@*[local-name()="Name"]]')) {
     $c[$id] = $room.FindName($id)
 }
 $s = @{ tab='upper'; slot='upper'; page=0; light=2; changes=@{}; info=$null; loading=$true
-        hand='R'; finger='Ring'; busy='init'; pending=$false; zoom=1; valid=$false; hidden=@{}; file=''; byKey=@{}; groups=@{} }
+        hand='R'; finger='Ring'; busy='init'; pending=$false; zoom=1; valid=$false; hidden=@{}; file=''; byKey=@{}; byVariant=@{}; groups=@{} }
 $digits = @('Thumb','Index','Middle','Ring','Pinky')
 function Room-Status($message, $tip='') {
     $c.Status.Text = $message
@@ -43,6 +48,7 @@ function Room-Buttons {
     $saving = $s.busy -in 'blend','vrc'
     $c.Controls.IsEnabled = $c.Stage.IsEnabled = $c.Actions.IsEnabled = ($null -ne $s.info -and !$saving)
     $c.Save.IsEnabled = $c.Vrc.IsEnabled = (!$s.busy -and !$s.pending -and $s.valid)
+    $c.Pack.IsEnabled = !$s.busy -and !$s.pending
     $c.Busy.IsIndeterminate = [bool]($s.busy -or $s.pending)
     $c.Busy.Value = 0
 }
@@ -94,8 +100,11 @@ function Room-Edit {
     $c.UndoItem.IsEnabled = $s.changes.ContainsKey($s.slot)
     $c.ClearItem.IsEnabled = ($active -or $s.slot -like 'sock*') -and $s.slot -notin 'hair','underwear','underwear_upper'
     $label = if ($active) {
-        $row = $s.byKey[$part.parts_name]
+        $variant = '{0}|{1}|{2}' -f $part.parts_name, [int]$part.parts_color_id, [int]$part.parts_material_id
+        $row = $s.byVariant[$variant]
+        if (!$row -or $s.slot -like 'sock*') { $row = $s.byKey[$part.parts_name] }
         if ($s.slot -like 'sock*' -and $part.parts_name -eq $s.sock.parts_name) { (Tr 'RoomPair') + ' · ' + $row.name }
+        elseif ($row -and $s.slot -like 'sock*') { (Tr 'RoomSock') + ' · ' + $row.name }
         elseif ($row) { $row.name } else { $part.parts_name }
     } elseif (!$part -and $s.slot -like 'sock*') { Tr 'RoomAuto' } else { Tr 'RoomNone' }
     $c.Wearing.Text = (Tr ('Room'+$s.slot)) + '   /   ' + $label
@@ -107,6 +116,55 @@ function Room-Edit {
         $b.BorderBrush = if ($b.Tag -eq [int]$part.parts_color_id) {'#EBFF6F'} else {'Transparent'}
     }
     $s.loading = $false
+}
+# A category silhouette is used only when no local thumbnail can be decoded.
+$shapes = @{
+    upper='M2,9 L10,4 Q16,12 22,4 L30,9 L26,16 L23,14 L23,28 L9,28 L9,14 L6,16 Z'
+    lower='M8,4 L24,4 L26,28 L18,28 L16,13 L14,28 L6,28 Z'
+    hat='M5,18 Q6,5 16,5 Q26,5 27,18 L30,21 Q16,25 2,21 Z M6,18 L26,18'
+    shoes='M6,4 L17,4 L18,18 L28,22 L29,27 L5,27 Z M6,22 L28,25'
+    gloves='M9,28 L3,16 Q3,11 9,16 V6 Q10,3 13,6 V14 V4 Q15,1 17,4 V14 V5 Q20,2 21,6 V15 V9 Q25,5 25,10 V19 L22,28 Z'
+    ring='M9,8 L13,3 H19 L23,8 L16,14 Z M10,11 A10,10 0 1 0 22,11'
+    glasses='M14,15 A6,6 0 1 1 2,15 A6,6 0 1 1 14,15 L18,15 A6,6 0 1 0 30,15 A6,6 0 1 0 18,15'
+    ear='M16,4 A3,3 0 1 0 16,10 A3,3 0 1 0 16,4 M16,10 L10,21 L16,28 L22,21 Z'
+    back='M6,27 V13 Q6,7 12,7 V4 H20 V7 Q26,7 26,13 V27 Z M10,25 V17 H22 V25 Z'
+    facewear='M3,9 L16,6 L29,9 V20 L16,26 L3,20 Z M8,14 H24 M10,18 H22'
+    top='M4,24 L2,8 L10,15 L16,4 L22,15 L30,8 L28,24 Z M4,20 H28'
+    tail='M5,28 C25,27 10,10 28,4 C29,22 25,28 5,28 Z'
+    underwear='M3,8 H29 L19,23 H13 Z M6,12 H26'
+    underwear_upper='M9,4 V10 M23,4 V10 M3,10 H12 L16,16 L20,10 H29 L26,23 H6 Z'
+    hair='M6,26 Q0,3 16,3 Q32,3 26,26 L21,18 L19,10 Q15,18 9,19 Z'
+}
+function Room-Thumbnail($t) {
+    $box = [Windows.Controls.Grid]::new()
+    $box.Height = 50
+    $icon = [Windows.Controls.Image]::new()
+    if ($t.icon) { $icon.Source = Read-LocalPortrait $t.icon }
+    $sock = $t.slot -like 'sock*'
+    if ($icon.Source) {
+        [void]$box.Children.Add($icon)
+    } else {
+        $kind = if ($sock) { 'lower' } elseif ($t.slot -like 'ear*') { 'ear' } else { $t.slot }
+        $shape = [Windows.Shapes.Path]::new()
+        $shape.Data = [Windows.Media.Geometry]::Parse($shapes[$kind])
+        $shape.Stroke = '#CEC6E5'
+        $shape.StrokeThickness = 1.7
+        $shape.Stretch = 'Uniform'
+        $shape.Width = $shape.Height = 31
+        [void]$box.Children.Add($shape)
+    }
+    if ($sock) {
+        $badge = [Windows.Controls.TextBlock]::new()
+        $badge.Text = Tr 'RoomSock'
+        $badge.HorizontalAlignment = 'Left'
+        $badge.VerticalAlignment = 'Bottom'
+        $badge.Background = '#292733'
+        $badge.Foreground = '#DBF259'
+        $badge.Padding = [Windows.Thickness]::new(3,0,3,1)
+        $badge.FontSize = 11
+        [void]$box.Children.Add($badge)
+    }
+    return $box
 }
 function Room-Tiles {
     $c.Tiles.Children.Clear()
@@ -132,16 +190,15 @@ function Room-Tiles {
     for ($i=$s.page*15; $i -lt [math]::Min($rows.Count,$s.page*15+15); $i++) {
         $t = $rows[$i]
         $panel = [Windows.Controls.StackPanel]::new()
-        $icon = [Windows.Controls.Image]::new()
-        $icon.Height = 57
-        if ($t.icon) { $icon.Source = Read-LocalPortrait $t.icon }
-        if ($icon.Source) { [void]$panel.Children.Add($icon) }
+        [void]$panel.Children.Add((Room-Thumbnail $t))
         $label = [Windows.Controls.TextBlock]::new()
-        $label.Text = $t.name
+        $label.Text = if ($t.sourceName) { $t.sourceName } else { $t.name }
         $label.TextAlignment = 'Center'
         $label.Width = 80
         $label.FontSize = 12
-        if ($icon.Source) { $label.TextTrimming = 'CharacterEllipsis' } else { $label.TextWrapping = 'Wrap' }
+        $label.TextWrapping = 'Wrap'
+        $label.TextTrimming = 'CharacterEllipsis'
+        $label.Height = 33
         [void]$panel.Children.Add($label)
         $b = Room-Button $panel $t
         $b.Padding = [Windows.Thickness]::new(2)
@@ -209,12 +266,25 @@ function Room-Light($id) {
     $c.Stage.Background = [Windows.Media.RadialGradientBrush]::new([Windows.Media.ColorConverter]::ConvertFromString($inner),[Windows.Media.ColorConverter]::ConvertFromString($outer))
     $c.Stage.Background.RadiusX = $c.Stage.Background.RadiusY = .85
 }
-function Room-Init {
+function Room-Catalog {
     $s.info = $rosterJson.DeserializeObject([IO.File]::ReadAllText((Join-Path $folder 'catalog.json')))
-    $c.Extend.IsChecked = $s.info.extend
-    $ring = $s.info.current['ring']
-    if ($ring.hand) { $s.hand = $ring.hand }
-    if ($ring.finger) { $s.finger = $ring.finger }
+    $s.byKey.Clear()
+    $s.byVariant.Clear()
+    foreach ($group in $s.groups.Values) { $group.Clear() }
+    $hasMetadata = $s.info.hasNames -and $s.info.hasIcons
+    $c.Pack.Content = if ($hasMetadata) { Tr 'RoomPack' } else { Tr 'RoomSelectPack' }
+    $c.Pack.Foreground = if ($hasMetadata) { 'White' } else { '#FFCB88' }
+    $c.Pack.ToolTip = ((Tr 'RoomPickPack') + [Environment]::NewLine + $s.info.pack).Trim()
+    foreach ($t in $s.info.items) {
+        if ($t.slot -notlike 'sock*') {
+            $s.byVariant[('{0}|{1}|{2}' -f $t.key, $t.color, $t.material)] = $t
+            if (!$s.byKey.ContainsKey($t.key) -or (!$t.color -and !$t.material)) { $s.byKey[$t.key] = $t }
+        }
+        [void]$s.groups[$t.slot].Add($t)
+        if ($t.mod -and $t.slot -notlike 'sock*') { [void]$s.groups.MOD.Add($t) }
+    }
+}
+function Room-Init {
     foreach ($key in 'upper','lower','hat','gloves','shoes','sockL','sockR','underwear_upper','underwear','top','glasses','facewear','earL','earR','ring','back','tail','MOD','hair') {
         $s.groups[$key] = [Collections.ArrayList]::new()
         if ($key -eq 'hair') { continue }
@@ -223,11 +293,11 @@ function Room-Init {
         $b.Add_Click({param($button,$event) Room-Tab $button.Tag})
         [void]$c.Tabs.Children.Add($b)
     }
-    foreach ($t in $s.info.items) {
-        if (!$s.byKey.ContainsKey($t.key)) { $s.byKey[$t.key] = $t }
-        [void]$s.groups[$t.slot].Add($t)
-        if ($t.mod -and $t.slot -notlike 'sock*') { [void]$s.groups.MOD.Add($t) }
-    }
+    Room-Catalog
+    $c.Extend.IsChecked = $s.info.extend
+    $ring = $s.info.current['ring']
+    if ($ring.hand) { $s.hand = $ring.hand }
+    if ($ring.finger) { $s.finger = $ring.finger }
     foreach ($hex in $s.info.palette) {
         $id = $c.Swatches.Children.Count
         $b = Room-Button $(if (!$id) {'↺'} else {''}) $id
@@ -315,12 +385,27 @@ $c.Actions.IsChecked = if ($ui.FromBlend.IsChecked) { $ui.BlendActions.IsChecked
 $c.Open.Add_Click({ Start-Process explorer.exe -ArgumentList ('/select,"'+$s.file+'"') })
 $c.Vrc.Add_Click({ Room-Send 'vrc' })
 $c.Save.Add_Click({ Room-Send 'blend' })
-function Room-Send($action) {
-    if ($s.busy -or ($action -ne 'preview' -and (!$s.valid -or $s.pending))) { return }
+$c.Pack.Add_Click({
+    $choose = [Windows.Forms.FolderBrowserDialog]::new()
+    try {
+        $choose.Description = Tr 'RoomPickPack'
+        $choose.ShowNewFolderButton = $false
+        if ($s.info.pack) { $choose.SelectedPath = $s.info.pack }
+        if ($choose.ShowDialog() -eq 'OK') {
+            Room-Send 'metadata' $choose.SelectedPath
+        }
+    } finally { $choose.Dispose() }
+})
+function Room-Send($action, $packPath='') {
+    if ($s.busy -or ($action -in 'vrc','blend' -and (!$s.valid -or $s.pending))) { return }
     $s.busy = $action
     $s.pending = $false
     Room-Buttons
     $packet = @{action=$action;changes=$s.changes;extend=[bool]$c.Extend.IsChecked;light=$s.light;angle=[int]$c.Angle.Value;actions=[bool]$c.Actions.IsChecked}
+    if ($action -eq 'metadata') {
+        $packet.folder = [Uri]::EscapeDataString($packPath)
+        Room-Status (Tr 'RoomLoading')
+    }
     try {
         $proc.StandardInput.WriteLine($rosterJson.Serialize($packet))
         $proc.StandardInput.Flush()
@@ -347,6 +432,17 @@ function Room-Read($line) {
     $msg = $rosterJson.DeserializeObject($line.Substring(8))
     $s.busy = ''
     if ($msg.type -eq 'ready') { Room-Init; return }
+    if ($msg.type -eq 'metadata') {
+        if ($msg.loaded) {
+            Room-Catalog
+            Room-Edit
+            Room-Tiles
+            try { [IO.File]::WriteAllText($packFile, $s.info.pack) } catch { Write-Warning $_.Exception.Message }
+            Room-Status (Tr 'RoomHint')
+        } else { Room-Status (Tr 'RoomBadPack') }
+        Room-Buttons
+        return
+    }
     if ($msg.type -eq 'error') { Room-Fail $msg.message; return }
     if ($msg.type -eq 'preview' -and $null -ne $msg.turn -and !$msg.turn) {
         $c.Figure.Content = $null

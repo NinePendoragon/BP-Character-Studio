@@ -84,9 +84,9 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.3
+## Wardrobe · v0.1.3-beta.4
 
-Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Names and icons come from local BPO data when available.
+Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Studio looks for BPO data near the save and game folders. If you only see category icons, click **Item data** and select your BPO installation or its `data\pack` folder. Studio remembers the folder after a successful load. Unlisted parts show a numbered category label and remain searchable by their original ID. Separate socks use the source garment’s name and icon with a **Socks** badge.
 
 Pick a swatch, adjust saturation and brightness, or click ↺ for the original color. The selected hand and finger carry over when switching rings. Earrings and separate stockings can differ by side. Dress stockings can be tinted while worn. The separate sock tabs let you turn off the default extension of long stockings to the upper thigh. Additional 3D trim does not transfer. Change one-piece tights with their outfit. Fixed colors may resist dye and maskless MODs use approximate tinting.
 
@@ -171,7 +171,7 @@ Enable both the VRChat package and the animation pack for the eye, mouth, standi
 
 **Crouching and prone poses** — Export again with both the VRChat PC package and the animation pack enabled. Open the new avatar folder in Unity. In the VRChat menu, use **动作切换 → 蹲下** for crouching or **动作切换 → 趴下** for prone. Each choice is saved separately. Moving switches to crouch walking or crawling. Stopping restores your pose. Choose **VRC 默认** to reset one choice. Available poses depend on the exported clips.
 
-**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. Open the new surface21 folder in Unity. VR mode and avatars missing a required phase keep the default jump.
+**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. In Unity, open the new surface22 folder for Everyday Dress F or surface21 for other avatars with the current motion pack. VR mode and avatars missing a required phase keep the default jump.
 
 Under `站姿` (standing), `创角姿势 M01` and `创角姿势 F01` are separate options available to both male and female characters. The M01 intro and ending come from local game assets. If UModel returns no PSA files, Studio tries to read the local animation packages directly. If those clips remain unavailable, Studio skips M01. F01 can still be exported.
 

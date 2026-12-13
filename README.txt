@@ -1,7 +1,8 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.3-beta.3 试衣与染色
+v0.1.3-beta.4 试衣与染色
 - 打开单个角色的存档或 Studio .blend 后点击「试衣与染色」。如需 MOD，在主窗口先启用。可更换服装、分左右耳和袜子、选择戒指的手指，再用右侧预览检查。
+- 若衣橱缺少名称或图标，点击「物品数据」选择本机 BPO 安装目录或 data\pack。分体袜使用来源服装的图标和名称，并标注「袜子」。
 - 试衣时自动降低预览分辨率。保存和转包时使用原分辨率生成贴图。
 - 拖动角色或滑条实时旋转，停止后刷新精细渲染，滚轮缩放。换戒指保留指位。长袜默认延伸到大腿根部，袜子页可关闭。染色和试穿结果可另存 .blend 或导出 VRChat 试穿包。新文件在 output。
 - 试衣会按外观重建并包含配饰，不继承 Blender 手工修改。直接转换请用主窗口原入口。分体袜转移材质与 UV，不附加立体装饰。其他限制请看 README.md。
@@ -65,7 +66,7 @@ VRChat PC 试穿（测试功能）
 导入 .unitypackage 时请保留 PC Toon 着色器及编辑器脚本。若有多个导出，在 Unity Project 的 Assets/BPCharacterStudio/Exports 下选中本次导出的文件夹。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。
 
-桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 新生成的 surface21 目录。VR 模式或缺少关键片段时沿用默认跳跃。
+桌面跳跃　同时勾选试穿包和游戏动作包后，按平常的跳跃键即可。原地跳、前跳和冲刺跳按前进速度混合。VRChat 控制跳跃高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请打开 Unity 本次导出的角色目录（日常连衣裙F 为 surface22，其他带新版动作包的角色为 surface21）。VR 模式或缺少关键片段时沿用默认跳跃。
 
 本地角色存档
 使用 BPO（BPLocalRun）离线存档时，可在 BPLocalRun.exe 所在目录的 data\state 文件夹中找到角色 JSON。已有本地文件时无需启动 BPO。BP Character Studio 负责读取存档并导出 Blender 模型，无法直接读取在线云存档。

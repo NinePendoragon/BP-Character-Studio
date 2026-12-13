@@ -25,41 +25,129 @@ def item(name, color=0, material=0):
     return dict(DEFAULT, parts_name=name, parts_color_id=color, parts_material_id=material)
 
 
-def local_items(pak, gender, language):
-    """Optional BPO item names, thumbnails and variant IDs. A plain game install needs no BPO."""
-    for parent in (pak, *pak.parents[:4]):
-        pack = parent / "data" / "pack"
-        if (pack / "DecryptedData/BF88559D.json").is_file():
-            break
-    else:
-        return []
-    def read(rel):
-        return json.loads((pack / rel).read_text(encoding="utf-8-sig"))
+ITEM_TABLE = "DecryptedData/BF88559D.json"
+ICON_FOLDERS = {1: "Hat", 2: "Upper", 3: "Glove", 4: "Lower", 5: "Shoes", 6: "AccessoryHeadTop",
+                7: "AccessoryHeadMid", 8: "AccessoryHeadLow", 9: "AccessoryHeadEar",
+                10: "AccessoryFinger", 12: "AccessoryBodyBack", 13: "AccessoryHipBack", 14: "Underwear"}
+
+
+def pack_candidates(pak, source=None, explicit=None):
+    """A save may live under BPO/data/state on a different drive from Paks."""
+    if explicit:
+        root = Path(explicit)
+        yield from (root, root / "pack", root / "data/pack")
+        return
+    seen = set()
+    for start in (source.parent if source else None, pak, HERE, Path(os.getenv("BP_STUDIO_HOME", HERE))):
+        if not start:
+            continue
+        for parent in (start, *start.parents[:4]):
+            if parent not in seen:
+                seen.add(parent)
+                yield parent / "data/pack"
+                yield parent / "pack"
+
+
+def optional_json(path, kind):
     try:
-        locale = ("zh", "ja", "en")[language]
-        if not (pack / f"{locale}_texts.json").exists():
-            locale = "en"
-        names = {t["id"]: t["text"] for group in read(locale + "_texts.json")
-                 if group["name"] == "costume_text" for t in group["texts"]}
-        icons = read("item_icons/index.json")
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if isinstance(data, kind):
+            return data
+    except (ValueError, OSError) as exc:
+        if not isinstance(exc, FileNotFoundError):
+            print("Wardrobe metadata:", exc, flush=True)
+    return kind()
+
+
+def item_icon(folder, icons, row):
+    # Some installations have all of the PNGs but no index. Try the actual
+    # item icon in its category, never a path supplied by a save.
+    indexed = icons.get("3:" + str(row.get("id")))
+    try:
+        category = ICON_FOLDERS.get(int(row.get("protector_category")))
+    except (ValueError, TypeError, OverflowError):
+        category = None
+    stem = row.get("icon_name")
+    paths = [indexed] if isinstance(indexed, str) else []
+    if category and isinstance(stem, str) and re.fullmatch(r"[A-Za-z0-9_]+", stem):
+        paths.append(f"UI/Icon/Costume/{category}/{stem}.png")
+    for rel in dict.fromkeys(paths):
+        path = Path(rel.replace("\\", "/"))
+        if path.anchor or ".." in path.parts or path.suffix.lower() != ".png":
+            continue
+        try:
+            target = folder / path
+            if target.is_file() and target.resolve().is_relative_to(folder):
+                return str(target)
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return ""
+
+
+def read_items(pack, gender, language):
+    raw = optional_json(pack / ITEM_TABLE, list)
+    if not raw:
+        return []
+    names = {}
+    for locale in dict.fromkeys((("zh", "ja", "en")[language], "en", "zh", "ja")):
+        groups = optional_json(pack / f"{locale}_texts.json", list)
+        for group in groups:
+            if not isinstance(group, dict) or group.get("name") != "costume_text":
+                continue
+            if not isinstance(group.get("texts"), list):
+                continue
+            for entry in group["texts"]:
+                if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"].strip():
+                    names.setdefault(str(entry.get("id")), entry["text"].strip())
+        if all(str(row.get("name")) in names for row in raw if isinstance(row, dict)):
+            break
+    try:
         folder = (pack / "item_icons").resolve()
-        rows = []
-        for row in read("DecryptedData/BF88559D.json"):
-            if row["equipable_gender"] != 2 + gender:
+    except (OSError, RuntimeError):
+        folder = None
+    icons = optional_json(folder / "index.json", dict) if folder else {}
+    rows = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        try:
+            if int(row["equipable_gender"]) != 2 + gender:
                 continue
             key = row["costume_parts_name"]
-            path = Path(icons.get("3:" + str(row["id"]), ""))
-            icon = ""
-            if not path.anchor and ".." not in path.parts and path.suffix.lower() == ".png":
-                target = folder / path
-                if target.is_file() and target.resolve().is_relative_to(folder):
-                    icon = str(target)
-            rows.append((key, names.get(row["name"], key), icon, row["costume_parts_color_id"],
-                         row["material_id"], row["occupies_slots"]))
-        return rows
-    except (ValueError, KeyError, OSError, TypeError) as exc:
-        print("Wardrobe metadata unavailable:", exc, flush=True)
-        return []
+            if not isinstance(key, str) or not key:
+                continue
+            dye, mat = int(row.get("costume_parts_color_id", 0)), int(row.get("material_id", 0))
+            if not (0 <= dye <= 13 and 0 <= mat <= 255):
+                continue
+            occupied = row.get("occupies_slots")
+            rows.append((key, names.get(str(row.get("name")), ""), item_icon(folder, icons, row) if folder else "",
+                         dye, mat, occupied if isinstance(occupied, list) else []))
+        except (ValueError, TypeError, KeyError, OverflowError):
+            continue  # A malformed record must not discard the rest of the catalogue.
+    return rows
+
+
+def local_items(pak, gender, language, source=None, explicit=None):
+    preferred = os.getenv("BP_WARDROBE_PACK")
+    if not explicit and preferred:
+        saved = read_items(Path(preferred), gender, language)
+        if any(row[1] or row[2] for row in saved):
+            return saved, preferred
+    best, directory, score = [], "", 0
+    seen = set()
+    for pack in pack_candidates(pak, source, explicit):
+        if pack in seen:
+            continue
+        seen.add(pack)
+        if not (pack / ITEM_TABLE).is_file():
+            continue
+        rows = read_items(pack, gender, language)
+        found = sum(bool(row[1]) + bool(row[2]) for row in rows)
+        if found > score or (rows and not best and not explicit):
+            best, directory, score = rows, str(pack), found
+            if found == 2 * len(rows):
+                break
+    return best, directory
 
 
 def mod_owners(package, owners):
@@ -129,7 +217,65 @@ def equipped(a, categories):
     return selections
 
 
-def catalogue(a, language=0):
+def wardrobe_items(packages, categories, metadata, variant, stockings, owners, language):
+    """Use only display metadata for aliases. Keep the actual part, material and dye intact."""
+    from collections import Counter
+    labels = json.loads((HERE / "studio-text.json").read_text(encoding="utf-8-sig"))
+    entries, references = {}, {}
+    keys = {k.casefold(): k for k in packages}
+    for raw, name, icon, dye, mat, occupied in metadata:
+        key = raw.casefold()
+        if key.startswith("udw_") and key not in keys:
+            key = "udp_" + key[4:]
+        if key not in keys:
+            continue
+        key = keys[key]
+        ident = key, dye, mat
+        old_name, old_icon, _ = entries.get(ident, ("", "", []))
+        entries[ident] = (old_name or name, old_icon or icon, occupied)
+        cp = packages[key]
+        old_name, old_icon = references.get((cp, dye, mat), ("", ""))
+        references[cp, dye, mat] = (old_name or name, old_icon or icon)
+        if key.startswith("udp_") and not dye and not mat:
+            other = keys.get("udu_" + key[4:])
+            if other:
+                references.setdefault((packages[other], 0, 0), (name, icon))
+    for key in sorted(packages):
+        entries.setdefault((key, 0, 0), ("", "", []))
+
+    items, attached, counts = [], [], Counter()
+    for (key, dye, mat), (name, icon, occupied) in entries.items():
+        slot, cp = categories[key], packages[key]
+        mods = mod_owners(cp, owners)
+        if slot == "hair" and not mods:
+            continue
+        base_name, base_icon = references.get((cp, dye, mat), ("", ""))
+        counts[slot] += 1
+        if not name:
+            label = "RoomEar" if slot == "ear" else "Room" + slot
+            name = base_name or f"{labels[label][language]} {counts[slot]:03d}"
+            if key.endswith("_naked") and not mods:
+                name = labels["RoomNone"][language]
+        garment = dict(key=key, name=name, icon=icon or base_icon, color=dye, material=mat,
+                       mod=" / ".join(mods), occupies=occupied)
+        if slot == "ear":
+            items.extend(dict(garment, slot="ear"+side) for side in SIDES)
+        else:
+            items.append(dict(garment, slot=slot))
+        if slot in ("upper", "lower") and cp.casefold().removeprefix("cp_ch_") in stockings and not mat and not dye:
+            # Worn one-piece stockings stay dye-only. Independent pairs
+            # display the source garment without equipping the garment itself.
+            kind = sock_kind(slot, key, variant, mods)
+            if kind:
+                attached.append(key)
+            if kind == "separate":
+                for side in SIDES:
+                    items.append(dict(garment, slot="sock"+side, occupies=[], sourceName=name,
+                                      name=labels["RoomSock"][language] + " · " + name))
+    return items, attached
+
+
+def catalogue(a, language=0, source=None, explicit=None):
     import character
     import player_parts as p
     import save_colors
@@ -151,41 +297,16 @@ def catalogue(a, language=0):
         if loc in SLOTS and cp:
             packages[key], categories[key] = cp, SLOTS[loc]
     selected = equipped(a, categories)
-    metadata = local_items(pak, a["gender"], language)
+    metadata, pack = local_items(pak, a["gender"], language, source, explicit)
     stockings = sock_sources(exe, cache, pak, variant[0])
     (cache / "part-presets").mkdir(exist_ok=True)
     save_colors.load_game_palette(cache, exe, pak)
     def srgb(c):
         return round(255 * max(0., min(1., 12.92*c if c <= .0031308 else 1.055*c**(1/2.4)-.055)))
     swatches = ["#%02X%02X%02X" % tuple(map(srgb, rgb)) for rgb in save_colors.PALETTE["costume"].values()]
-    items, seen, attached = [], set(), []
-    for key, name, icon, dye, mat, occupied in metadata + [(k, k, "", 0, 0, []) for k in sorted(packages)]:
-        if key.startswith("udw_") and key not in packages:
-            key = "udp_" + key[4:]
-        if key not in packages or (key, dye, mat) in seen:
-            continue
-        seen.add((key, dye, mat))
-        slot, cp = categories[key], packages[key]
-        mods = mod_owners(cp, MODS.owners)
-        if slot == "hair" and not mods:
-            continue
-        garment = dict(key=key, name=name, icon=icon, color=dye, material=mat,
-                       mod=" / ".join(mods), occupies=occupied)
-        if slot == "ear":
-            items.extend(dict(garment, slot="ear"+side) for side in SIDES)
-        else:
-            items.append(dict(garment, slot=slot))
-        if slot in ("upper", "lower") and cp.casefold().removeprefix("cp_ch_") in stockings and not mat and not dye:
-            # Attached pairs can be tinted while worn. Never offer a one-piece
-            # outfit as a stand-alone stocking, or reuse a garment thumbnail.
-            kind = sock_kind(slot, key, variant, mods)
-            if kind:
-                attached.append(key)
-            if kind == "separate":
-                for side in SIDES:
-                    items.append(dict(garment, slot="sock"+side, occupies=[], icon="",
-                                      name=("配套袜", "セット靴下", "Socks")[language] + " · " + name))
-    return dict(items=items, current=selected, palette=swatches, variant=variant,
+    items, attached = wardrobe_items(packages, categories, metadata, variant, stockings, MODS.owners, language)
+    return dict(items=items, pack=pack, hasNames=any(row[1] for row in metadata),
+                hasIcons=any(row["icon"] for row in items), current=selected, palette=swatches, variant=variant,
                 attached=attached, extend=a.get("studio_extend_socks", True),
                 unindexed=MODS.unindexed), categories
 
@@ -376,11 +497,18 @@ def worker(source, folder, index, digest, language):
     from save_colors import refresh_fabric
     recipes = {}
     original = read_character(source, index, digest)
-    info, categories = catalogue(original, language)
-    allowed = {(i["slot"], i["key"], i["material"]) for i in info["items"]}
-    allowed.update(("sock"+side, key, 0) for side in SIDES for key in info["attached"])
-    allowed.update((k, v["parts_name"], v.get("parts_material_id", 0)) for k, v in info["current"].items())
-    (folder/"catalog.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
+
+    def load_catalog(explicit=None):
+        data, categories = catalogue(original, language, source, explicit)
+        if explicit and not data["pack"]:
+            return None
+        allowed = {(i["slot"], i["key"], i["material"]) for i in data["items"]}
+        allowed.update(("sock"+side, key, 0) for side in SIDES for key in data["attached"])
+        allowed.update((k, v["parts_name"], v.get("parts_material_id", 0)) for k, v in data["current"].items())
+        (folder/"catalog.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+        return data, categories, allowed
+
+    info, categories, allowed = load_catalog()
     event("ready")
     last, body = None, None
     for line in sys.stdin:
@@ -389,6 +517,14 @@ def worker(source, folder, index, digest, language):
             action = request["action"]
             if action == "close":
                 return
+            if action == "metadata":
+                from urllib.parse import unquote
+                updated = load_catalog(unquote(request["folder"]))
+                if updated:
+                    info, categories, choices = updated
+                    allowed.update(choices)  # Keep already tried-on variants selectable.
+                event("metadata", loaded=bool(updated))
+                continue
             appearance = compose(original, request["changes"], categories, allowed)
             appearance["studio_extend_socks"] = request.get("extend", info["extend"]) is True
             base = source.stem.split("-wardrobe")[0].split("-outline")[0]

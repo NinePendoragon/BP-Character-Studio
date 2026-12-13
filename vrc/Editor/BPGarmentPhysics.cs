@@ -18,7 +18,7 @@ internal static class BPGarmentPhysics
         public float maximumDistanceMeters, selfDistanceMeters;
         public int limitedParticles, alignedSeamVertices;
         public float contourClearance;
-        public bool denseCoat;
+        public bool denseCoat, localMotion;
     }
     [Serializable] class Garment
     {
@@ -187,6 +187,14 @@ internal static class BPGarmentPhysics
         if (editing) PrefabUtility.RecordPrefabInstancePropertyModifications(cloth);
         return limited;
     }
+
+    // Both Everyday Dress F colours currently reference the _02 cage.
+    // Match the cooked cage and render section as well as the name so a
+    // replacement mesh does not inherit this tuning by filename alone.
+    static bool EverydayDress(Garment g) =>
+        (g.asset == "SK_CH_F000_bdu_mdn_001_02_Clothing_1" ||
+         g.asset == "SK_CH_F000_bdu_mdn_001_05_Clothing_1") &&
+        g.nativeParticles == 409 && g.nativePinned == 145 && g.faces == 2055;
 
     // Restrict the adjustment to the two lined Edel panel meshes. Other
     // variants use different cages, including some that have no Cloth at all.
@@ -391,8 +399,12 @@ internal static class BPGarmentPhysics
             cloth.friction = Mathf.Clamp01(garment.friction);
             cloth.clothSolverFrequency = garment.frequency;
             cloth.stiffnessFrequency = garment.stiffnessFrequency;
-            cloth.worldAccelerationScale = garment.inertia;
-            cloth.worldVelocityScale = garment.inertia;
+            // A discontinuous avatar transform can throw this loose hem past
+            // the hips. Keep gravity, skinning and all six moving colliders.
+            result.localMotion = EverydayDress(garment);
+            float inertia = result.localMotion ? 0f : garment.inertia;
+            cloth.worldAccelerationScale = inertia;
+            cloth.worldVelocityScale = inertia;
             cloth.useGravity = true;
             cloth.externalAcceleration = Physics.gravity * (garment.gravity - 1f);
             cloth.useTethers = garment.tethers;

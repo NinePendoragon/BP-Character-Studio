@@ -1,10 +1,13 @@
 """Fitting room state must round-trip without changing the source save."""
 import json
 import re
+import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from xml.etree import ElementTree
 
+from wardrobe import ITEM_TABLE, local_items, read_items, wardrobe_items
 from wardrobe import FINGERS, SIDES, compose, dye_changes, equipped, finger_anchor, item, mod_owners, outfit_sock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,3 +156,78 @@ class WardrobeTest(unittest.TestCase):
         files = set((ROOT/"release-files.txt").read_text().splitlines())
         self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "wardrobe_fit.py",
                          "wardrobe_turn.py", "WardrobeTurn.cs"} <= files)
+
+
+class WardrobeMetadataTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pack = self.root / "独立安装" / "data" / "pack"
+        self.save = self.pack.parent / "state" / "test.json"
+        self.paks = self.root / "game" / "Content" / "Paks"
+        self.row = dict(equipable_gender=3, costume_parts_name="skirt", name=7, id=21,
+                        icon_name="UI_Icon_21", protector_category=4)
+        self.write(ITEM_TABLE, [None, {}, dict(self.row, equipable_gender=2), self.row])
+        self.write("zh_texts.json", [{"name": "costume_text", "texts": [{"id": "7", "text": "短裙"}]}])
+
+    def write(self, name, rows):
+        path = self.pack / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rows), encoding="utf-8-sig")
+
+    def test_pack_beside_save_and_manual_root(self):
+        with patch.dict("os.environ", {"BP_WARDROBE_PACK": str(self.root / "gone")}):
+            rows, folder = local_items(self.paks, 1, 0, self.save)
+        self.assertEqual(folder, str(self.pack))
+        self.assertEqual(rows, [("skirt", "短裙", "", 0, 0, [])])
+        for path in (self.pack, self.pack.parent, self.pack.parent.parent):
+            self.assertEqual(local_items(self.paks, 1, 0, explicit=path), (rows, folder))
+        self.assertEqual(local_items(self.paks, 1, 0, self.save, self.paks), ([], ""))
+        with patch.dict("os.environ", {"BP_WARDROBE_PACK": folder}):
+            self.assertEqual(local_items(self.paks, 1, 0), (rows, folder))
+
+    def test_text_and_icon_fallbacks_are_independent(self):
+        self.write("ja_texts.json", [{"name": "costume_text", "texts": 1},
+                                     {"name": "costume_text", "texts": [{"id": 8, "text": "別"}]}])
+        icon = self.pack / "item_icons/UI/Icon/Costume/Lower/UI_Icon_21.png"
+        icon.parent.mkdir(parents=True)
+        icon.touch()
+        for index in (None, {"3:21": "lost.png"}, []):
+            if index is not None:
+                self.write("item_icons/index.json", index)
+            self.assertEqual(read_items(self.pack, 1, 1)[0][1:3], ("短裙", str(icon.resolve())))
+        (self.pack / "zh_texts.json").unlink()
+        self.assertEqual(read_items(self.pack, 1, 0)[0][1:3], ("", str(icon.resolve())))
+        icon.unlink()
+        (self.pack / "outside.png").touch()
+        self.write("item_icons/index.json", {"3:21": r"..\outside.png"})
+        self.assertEqual(read_items(self.pack, 1, 0)[0][2], "")
+        self.assertEqual(local_items(self.paks, 1, 0, explicit=self.pack), ([], ""))
+
+    def test_socks_display_garment_without_equipping_it(self):
+        for language, badge in enumerate(("袜子", "靴下", "Socks")):
+            items, attached = wardrobe_items(
+                {"skirt": "CP_CH_Skirt", "dress": "CP_CH_Dress"},
+                {"skirt": "lower", "dress": "upper"},
+                [("SKIRT", "短裙", "skirt.png", 0, 0, ["Shoes"])],
+                "F100", {"skirt", "dress"}, {}, language)
+            self.assertCountEqual(attached, ["skirt", "dress"])
+            socks = [r for r in items if r["slot"].startswith("sock")]
+            self.assertEqual([r["slot"] for r in socks], ["sockL", "sockR"])
+            for row in socks:
+                self.assertEqual((row["key"], row["sourceName"], row["name"], row["icon"], row["occupies"]),
+                                 ("skirt", "短裙", badge + " · 短裙", "skirt.png", []))
+
+    def test_alias_uses_same_variant_and_preserves_real_ids(self):
+        items, _ = wardrobe_items(
+            {"a": "winter", "b": "winter", "udp_c": "pants", "udu_c": "top", "none": "missing"},
+            {"a": "lower", "b": "lower", "udp_c": "underwear", "udu_c": "underwear_upper", "none": "hat"},
+            [("a", "染色", "red.png", 2, 5, []), ("b", "", "", 2, 5, []),
+             ("a", "冬装", "winter.png", 0, 0, []), ("udw_c", "内搭", "set.png", 0, 0, [])],
+            "F100", set(), {}, 0)
+        rows = {(i["key"], i["color"], i["material"]): (i["name"], i["icon"]) for i in items}
+        self.assertEqual(rows["b", 0, 0], ("冬装", "winter.png"))
+        self.assertEqual(rows["b", 2, 5], ("染色", "red.png"))
+        self.assertEqual(rows["udu_c", 0, 0], ("内搭", "set.png"))
+        self.assertEqual(rows["none", 0, 0], ("帽子 001", ""))

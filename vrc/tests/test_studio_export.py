@@ -126,6 +126,25 @@ class StudioExportTests(unittest.TestCase):
                                  if n.endswith("/pathname")]
                     self.assertTrue(any(p.endswith(f"-{mode}-fixed-surface{version}/Atlas.json") for p in paths))
 
+    def test_everyday_dress_rebuilds_cloth_even_with_actions_and_socks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            studio.write(stage / "Atlas.json", {"continuousLegUV": ["socks"]})
+            target = Path(tmp) / "dress.unitypackage"
+            for mode, fallback in (("model", 18), ("actions", 21)):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"palmMotion": 1})
+                for variant, version in (("02", 22), ("05", 22), ("03", fallback)):
+                    asset = f"SK_CH_F000_bdu_mdn_001_{variant}_Clothing_1"
+                    studio.write(stage / "Garments.json", {"garments": [{"asset": asset}]})
+                    studio.pack_scene(stage, target, "Dress", "abcd", fixed_gaze=True)
+                    with tarfile.open(target) as archive:
+                        paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                                 if n.endswith("/pathname")]
+                    self.assertTrue(any(p.endswith(f"-{mode}-fixed-surface{version}/Garments.json")
+                                        for p in paths), asset)
+
     def test_lined_edel_panels_rebuild_even_with_accessories(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"
