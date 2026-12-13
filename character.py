@@ -54,7 +54,7 @@ def mod_mesh(asset):
         return package
 
 
-def restore_mod_materials(asset, model, export):
+def restore_mod_materials(asset, model, export, hidden_helpers=None):
     """Some MODs reference material instances as Material, which UModel drops."""
     import struct
     from pak_mods import skeletal_materials
@@ -75,14 +75,87 @@ def restore_mod_materials(asset, model, export):
     except (ValueError, KeyError, IndexError, OSError, struct.error) as exc:
         warn(f"{asset.stem}：无法核对 MOD 原始材质槽，保留原导入结果（{exc}）")
         return {}
+    return bind_mod_slots(asset, model, slots, export, hidden_helpers)
+
+
+def npc_cloth_sections(asset, model, package):
+    """Verify a repacked NPC's dummy sections against the original physical mesh."""
+    import struct
+    from garment_asset import read_clothing
+    from garment_binding import helper_sections
+    from part_presets import extract
+    if package.lstrip("/").casefold() in MODS.owners:
+        return set()
+    try:
+        folder = CACHE / "mod-npc"
+        folder.mkdir(exist_ok=True)
+        original = extract([package], folder, umodel(), PAK_DIR).get(package)
+        garments = read_clothing(original) if original else []
+        if garments:
+            raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
+            return helper_sections(model, raw, garments, allow_resize=True)
+    except (KeyError, ValueError, IndexError, OSError, struct.error, TypeError) as exc:
+        warn(f"{asset.stem}：无法核对 NPC 布料 {package}（{exc}）")
+    return set()
+
+
+def bind_mod_slots(asset, model, slots, export, hidden_helpers=None):
+    """Keep the exact UE reference even when only a UModel diffuse map is usable."""
+    from materials import diffuse_texture
     bindings = {}
+    npc_matches = {}
+    sections = model["meshes"][0]["primitives"] if hidden_helpers is not None else ()
     for index, ref in slots.items():
-        target = CACHE / ref.lstrip("/")
-        if not target.with_suffix(".props.txt").is_file():
-            export(ref)
-        if not target.with_suffix(".props.txt").is_file():
-            warn(f"{asset.stem}：未找到 MOD 引用的材质 {ref}")
+        used = {i for i, p in enumerate(sections) if p.get("material") == index}
+        if used and used <= hidden_helpers:
             continue
+        target = CACHE / ref.lstrip("/")
+        props = target.with_suffix(".props.txt")
+        mat = target.with_suffix(".mat")
+        if not props.is_file() and not mat.is_file():
+            export(ref)
+        if not props.is_file():
+            # Some cooked materials have a .mat file but no .props.txt. Only
+            # accept an unambiguous, available texture from that exact .mat.
+            label = f"{asset.stem} [材质槽 {index}] {ref}"
+            if mat.is_file():
+                try:
+                    image = diffuse_texture(mat, CACHE)
+                except ValueError as exc:
+                    warn(f"{label}：{exc}，保留占位材质")
+                    continue
+                if not image:
+                    warn(f"{label}：已找到 .mat，但无法确定对应的漫反射贴图，保留占位材质")
+                    continue
+                warn(f"{label}：缺少材质参数，已恢复漫反射贴图 {image.name}，染色和光泽可能有差异")
+            else:
+                source = MODS.owners.get(ref.lstrip("/").casefold())
+                # An NPC costume port can retain its simulation cage as a
+                # separate dummy slot. The path only identifies a candidate.
+                npc = re.fullmatch(r"/Game/Character/Enpc/([A-Za-z0-9_]+)/Material/material_\d+", ref, re.I)
+                if used and npc and not source and not MODS.unindexed:
+                    name = npc[1]
+                    package = f"/Game/Character/Enpc/{name}/Model/SK_CH_{name}_body"
+                    if package not in npc_matches:
+                        npc_matches[package] = npc_cloth_sections(asset, model, package)
+                    helpers = (used & npc_matches[package]) - hidden_helpers
+                    if helpers and len(hidden_helpers | helpers) < len(sections):
+                        hidden_helpers.update(helpers)
+                        print(f"{label}：与 {package} 原版布料网格一致，排除辅助分区 {sorted(helpers)}", flush=True)
+                        if used <= hidden_helpers:
+                            continue
+                if source:
+                    reason = f"MOD 索引已匹配 {source}，但 UModel 未导出材质，请检查资源格式或依赖"
+                elif MODS.unindexed:
+                    reason = "UModel 未导出材质，部分 MOD 索引不可读，请检查依赖包和加载日志"
+                elif used and npc:
+                    counts = [model["accessors"][sections[i]["indices"]]["count"] // 3
+                              for i in sorted(used - hidden_helpers)]
+                    reason = f"未找到 NPC 材质，分区三角面数 {counts}，无法确认是原版布料辅助网格"
+                else:
+                    reason = "已识别的 MOD 中无此路径，游戏包也未导出该材质，请核对前置包和游戏版本"
+                warn(f"{label}：{reason}，保留占位材质")
+                continue
         model["materials"][index]["name"] = target.name
         bindings[target.name] = target
         print(f"MOD {asset.stem} [{index}] → {ref}", flush=True)
@@ -124,7 +197,9 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
                     hidden_helpers = helper_sections(model,raw,garments)
             except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
                 warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
-    recovered = restore_mod_materials(asset, model, export) if export and mod_bindings is not None else {}
+    recovered = {}
+    if export and mod_bindings is not None:
+        recovered = restore_mod_materials(asset, model, export, hidden_helpers if slot in COSTUME else None)
     if recovered:
         mod_bindings.update(recovered)
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
@@ -289,9 +364,10 @@ def export_character(appearance, stem, *, portrait=None):
     from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
-        locations, mounts = {}, {}
+        locations, mounts, part_sources = {}, {}, {}
         parts, packages = resolve_parts(appearance, cache, exe, pak,
-                                        accessory_locations=locations if accessories else None)
+                                        accessory_locations=locations if accessories else None,
+                                        part_sources=part_sources if MODS.detected else None)
     except (OSError, ValueError) as exc:
         raise CharacterResourceError(f"{stem}：{exc}") from exc
     if accessories:
@@ -502,7 +578,7 @@ def export_character(appearance, stem, *, portrait=None):
     restore_materials(export_texture, skin_mask_space=skin_mask_space)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
-    from clothing_fit import bind_shoe_stockings, covered_stockings, covered_underwear, mask_covered_cloth
+    from clothing_fit import bind_shoe_stockings, covered_leg_skin, covered_stockings, covered_underwear, mask_covered_cloth
     from assemble import add_pose_controls, join_character
     from hair_shader import bind_coordinates
     for obj in bpy.context.scene.objects:
@@ -517,6 +593,11 @@ def export_character(appearance, stem, *, portrait=None):
     from makeup import apply as apply_makeup
     makeup_layers = apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
+    duplicate_legs = 0
+    if "lower" in parts and MODS.owners and any(
+            part_sources.get(slot, "").partition(".")[0].casefold() in MODS.owners
+            for slot in ("upper", "lower")):
+        duplicate_legs = covered_leg_skin(bpy.context.scene)
     covered_socks = covered_stockings(bpy.context.scene, limb_cuts)
     bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
@@ -530,6 +611,9 @@ def export_character(appearance, stem, *, portrait=None):
     body = join_character()
     link_character_shadows(bpy.context.scene, preview_sun, body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
+    if duplicate_legs:
+        mask_covered_cloth(body, "bp_duplicate_leg_skin", "下装遮挡重复腿部")
+        print(f"MOD 下装与上衣内置腿部重合，隐藏 {duplicate_legs} 个重复面", flush=True)
     if covered_socks:
         mask_covered_cloth(body, "bp_covered_sock", "鞋筒遮挡袜子")
         print(f"Shoe-covered stocking faces: {covered_socks}", flush=True)
@@ -651,7 +735,8 @@ def export_character(appearance, stem, *, portrait=None):
                       if m and "bp_color_record" in m}
     report = {"pose_controls": controls.name, "pose_bones": len(controls.data.bones),
               "limb_coverage": {"masks": limb_masks, "occupied_slots": occupied,
-                                "removed_faces": limb_cuts, "stocking_fallback_faces": covered_socks},
+                                "removed_faces": limb_cuts, "duplicate_leg_faces": duplicate_legs,
+                                "stocking_fallback_faces": covered_socks},
               "pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,
               "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
                            "evaluated_faces": visible_outlines, "body_post_enabled": body_post_enabled,
@@ -671,6 +756,7 @@ def export_character(appearance, stem, *, portrait=None):
     if MODS.detected:
         # Static accessories use synthetic filenames outside Game/.
         sources = [mesh_refs.get(parts[slot], relative) for slot, relative in mesh_paths.items()]
+        sources.extend(part_sources.values())
         sources.extend(path.relative_to(cache).as_posix() for (base, _), path in material_dirs.items()
                        if base == cache and path.is_relative_to(cache))
         for image in bpy.data.images:
@@ -679,7 +765,7 @@ def export_character(appearance, stem, *, portrait=None):
                 if source.is_relative_to(cache):
                     sources.append(source.relative_to(cache).as_posix())
         mods = report["mods"] = MODS.report(sources)
-        print(f"MOD 匹配到 {len(mods['matched'])} 项模型、材质或贴图路径", flush=True)
+        print(f"MOD 匹配到 {len(mods['matched'])} 项部件配置、模型、材质或贴图路径", flush=True)
         for resource, owner in sorted(mods["matched"].items()):
             print(f"MOD {owner} → /{resource}", flush=True)
             if providers := mods["conflicts"].get(resource.casefold()):

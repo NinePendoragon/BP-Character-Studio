@@ -196,3 +196,176 @@ class ModMeshTests(unittest.TestCase):
                     self.resolve(*self.fixture(tmp, **options))
             with self.assertRaises(ValueError):
                 self.resolve(*self.fixture(tmp), path="/Game/../M_Flower")
+
+
+class ModMaterialTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = Path(folder.name)
+        self.mods = ModSet(self.cache / "Paks")
+        self.ref = "/Game/Character/Enpc/Test/Material/material_9"
+        self.target = self.cache / self.ref[1:]
+        self.target.parent.mkdir(parents=True)
+        self.asset = self.cache / "SK_Test.gltf"
+        self.model = {"materials": [{"name": "dummy_material_0"}]}
+        self.calls = []
+        self.notes = []
+        self.addCleanup(paths.asset_index.cache_clear)
+
+    def bind(self, export=None, hidden=None):
+        import character
+        with patch.object(character, "CACHE", self.cache), patch.object(character, "MODS", self.mods), \
+             patch.object(character, "warn", self.notes.append):
+            return character.bind_mod_slots(self.asset, self.model, {0:self.ref}, export or self.calls.append, hidden)
+
+    def test_mod_mat_only_cold_and_warm(self):
+        from materials import textures
+        def export(ref):
+            self.calls.append(ref)
+            self.target.with_suffix(".mat").write_text("Diffuse=Weave\n")
+            (self.cache / "Weave.tga").write_bytes(b"texture")
+            paths.asset_index.cache_clear()
+        self.assertEqual(self.bind(export), {"material_9":self.target})
+        self.assertEqual(self.bind(), {"material_9":self.target})
+        self.assertEqual(self.calls, [self.ref])
+        self.assertEqual(self.model["materials"][0]["name"], "material_9")
+        with patch.dict(paths.material_dirs, {(self.cache,"material_9"):self.target}), \
+             patch("materials.CACHE", self.cache):
+            self.assertEqual(textures("material_9"), {"Base Color":self.cache/"Weave.tga"})
+        self.assertIn("Weave.tga", self.notes[0])
+
+    def test_missing_material_distinguishes_index_absence_from_export_failure(self):
+        (self.cache / "material_9.props.txt").write_text("unrelated")
+        self.assertFalse(self.bind())
+        self.assertIn("无此路径", self.notes[-1])
+        self.mods.unindexed.append("unknown.pak")
+        self.assertFalse(self.bind())
+        self.assertIn("不可读", self.notes[-1])
+        self.mods.owners[self.ref[1:].lower()] = "test.pak"
+        self.assertFalse(self.bind())
+        self.assertIn("test.pak", self.notes[-1])
+        self.assertEqual(self.model["materials"][0]["name"], "dummy_material_0")
+
+    def test_no_guess_for_missing_or_duplicate_texture(self):
+        self.target.with_suffix(".mat").write_text("Diffuse=Weave\n")
+        self.assertFalse(self.bind())
+        for folder in (self.cache, self.target.parent):
+            (folder/"Weave.tga").write_bytes(b"texture")
+        paths.asset_index.cache_clear()
+        self.assertFalse(self.bind())
+        self.assertIn("重名", self.notes[-1])
+        self.assertEqual(self.model["materials"][0]["name"], "dummy_material_0")
+
+    def npc_fixture(self):
+        import numpy as np
+        self.asset.with_suffix(".bin").write_bytes(struct.pack("<9f3H", 0,0,0, 1,0,0, 0,1,0, 0,1,2))
+        self.model.update(
+            meshes=[dict(primitives=[dict(material=1), dict(material=0, indices=1, attributes={"POSITION":0})])],
+            buffers=[dict(uri="SK_Test.bin")],
+            bufferViews=[{},dict(byteOffset=36)],
+            accessors=[dict(bufferView=0, count=3, componentType=5126, type="VEC3"),
+                       dict(bufferView=1, count=3, componentType=5123, type="SCALAR")])
+        self.model["materials"].append(dict(name="M_Cape"))
+        return SimpleNamespace(xyz=np.array([[0.,0.,0.], [1.,0.,0.], [0.,0.,1.]]), triangles=np.array([[0,1,2]]))
+
+    def test_npc_cloth_requires_matching_vertices_and_faces(self):
+        cloth = self.npc_fixture()
+        package = "/Game/Character/Enpc/Test/Model/SK_CH_Test_body"
+        with patch("part_presets.extract", return_value={package:"body"}) as extract, \
+             patch("garment_asset.read_clothing", return_value=[cloth]):
+            hidden = set()
+            self.bind(hidden=hidden)
+            self.assertEqual(extract.call_args.args[0], [package])
+            self.assertEqual(hidden, {1})
+            self.assertFalse(self.notes)
+            cloth.xyz[0,0] += .002
+            hidden.clear()
+            self.bind(hidden=hidden)
+            self.assertFalse(hidden)
+            self.assertIn("分区三角面数 [1]", self.notes[-1])
+            cloth.xyz[0,0] = 0
+            cloth.triangles[0,2] = 0
+            self.bind(hidden=hidden)
+            self.assertFalse(hidden)
+            self.assertEqual(len(self.notes), 2)
+
+    def test_shared_material_keeps_visible_sections_and_warning(self):
+        self.npc_fixture()
+        with patch("character.npc_cloth_sections", return_value={1}):
+            hidden = set()
+            self.model["meshes"][0]["primitives"].append(dict(material=0, indices=1))
+            self.bind(hidden=hidden)
+            self.assertEqual(hidden, {1})
+            self.assertEqual(len(self.notes), 1)
+            self.bind(hidden={1,2})
+            self.assertEqual(len(self.notes), 1)
+            self.assertEqual(self.calls, [self.ref])
+
+    def test_npc_real_or_indexed_material_takes_priority(self):
+        self.npc_fixture()
+        hidden = set()
+        with patch("character.npc_cloth_sections") as check:
+            self.mods.owners[self.ref[1:].lower()] = "test.pak"
+            self.bind(hidden=hidden)
+            self.mods.owners.clear()
+            self.target.with_suffix(".props.txt").write_text("real")
+            self.assertEqual(self.bind(hidden=hidden), {"material_9":self.target})
+            check.assert_not_called()
+            self.assertFalse(hidden)
+
+    def test_resized_npc_cage_needs_full_correspondence(self):
+        import numpy as np
+        from garment_binding import helper_sections
+        xyz = np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1],[.3,.2,.1]], dtype="<f4")
+        triangles = np.array([[0,1,4],[1,2,4],[2,3,4],[3,0,4]])
+        cloth = SimpleNamespace(xyz=xyz, triangles=triangles)
+        # Reordered vertices, one duplicated seam, per-axis resize and translation.
+        points = xyz[[3,1,2,0,4,4]] * [1.14,1,1.14] + [0,-.001,0]
+        faces = np.array([[0,3,5],[2,0,4],[1,2,4],[3,1,5]], dtype="<u2")
+        self.npc_fixture()
+        self.model["accessors"][0]["count"] = 6
+        self.model["accessors"][1]["count"] = 12
+        self.model["bufferViews"][1]["byteOffset"] = 72
+        def match(resize=True):
+            gltf = points[:,[0,2,1]].astype("<f4")
+            gltf[:,2] *= -1
+            return helper_sections(self.model, gltf.tobytes()+faces.tobytes(), [cloth], allow_resize=resize)
+        self.assertFalse(match(False))
+        self.assertEqual(match(), {1})
+        points[4,1] += .002
+        self.assertFalse(match())
+        points[4,1] -= .002
+        faces[0,0] = 1
+        self.assertFalse(match())
+
+    def test_config_only_mod_reports_selected_package(self):
+        from player_parts import Part, resolve_parts
+        rows = {"top": ("Upper", {"F000":"CP_top"}), "bhd_000": ("BackOfHead", {"F000":"CP_back"})}
+        appearance = {"gender":1, "upper":{"parts_name":"top"}}
+        self.mods.owners["game/character/upper/cp_top"] = "unlock.pak"
+        def extract(names, folder, *args):
+            return {name: folder/"UmodelSaved/Game/Character/Upper"/(name+".uasset") for name in names}
+        sources = {}
+        with patch("player_parts.extract", extract), patch("player_parts.mesh_refs", {}), \
+                patch("player_parts.read_part_table", return_value=rows), \
+                patch("player_parts.read_part", return_value=Part((), (), 0, -1, -1, [])):
+            resolve_parts(appearance, self.cache, None, None, part_sources=sources)
+        self.assertEqual(self.mods.report(sources.values())["matched"], {"Game/Character/Upper/CP_top":"unlock.pak"})
+
+    def test_npc_custom_base_color_only_for_direct_skin_instances(self):
+        from materials import has_upper_shader
+        parent = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarSkin.MI_CH_AvatarSkin'"
+        switch = 'StaticSwitchParameters[0] = { Value = true ParameterInfo = { Name=CustomBaseColor } bOverride = true }'
+        props = self.target.with_suffix(".props.txt")
+        with patch("materials.CACHE", self.cache), patch.dict(paths.material_dirs):
+            paths.material_dirs[self.cache,"test"] = self.target
+            props.write_text(parent + "\n" + switch)
+            self.assertTrue(has_upper_shader("test"))
+            props.write_text(parent + "\n" + switch.replace("Value = true", "Value = false"))
+            self.assertFalse(has_upper_shader("test"))
+            props.write_text(parent.replace("AvatarSkin", "AvatarEyelash") + "\n" + switch)
+            self.assertFalse(has_upper_shader("test"))
+            paths.material_dirs[self.cache,"test"] = self.cache/"player"
+            (self.cache/"player.props.txt").write_text(parent + "\n" + switch)
+            self.assertFalse(has_upper_shader("test"))

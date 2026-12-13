@@ -199,3 +199,15 @@ class LimbCoverageTests(unittest.TestCase):
         np.testing.assert_allclose(fitted[16:24],center+.95*(rim-center)+[0,.0125,0],atol=2e-6)
         np.testing.assert_array_equal(fitted[24:],points[24:])
         np.testing.assert_array_equal(fitted[:,1],points[:,1])
+
+
+class UnlockedLowerTests(unittest.TestCase):
+    def test_only_fully_coincident_leg_faces_are_masked(self):
+        from clothing_fit import coincident_faces
+        tri = np.array([[0.,0.,0.], [1.,0.,0.], [0.,1.,1.]])
+        shifted = tri.copy()
+        shifted[0,1] += .001
+        inner = [tri, tri[::-1], shifted, tri + .01]
+        outer = [np.roll(tri, 1, axis=0) + .000005]
+        self.assertEqual(coincident_faces(inner, outer).tolist(), [True,False,False,False])
+        self.assertFalse(coincident_faces(inner, []).any())

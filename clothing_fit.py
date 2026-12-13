@@ -10,15 +10,11 @@ SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
 def occupied_locations(asset):
     """Only boolean flags inside SubLocation can claim another equipment slot."""
     from part_presets import names_from_header
-    from player_parts import properties
+    from player_parts import properties, sub_locations
 
     names = names_from_header(asset.read_bytes())
     fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
-    kind, data = fields.get("SubLocation", (None, None))
-    if kind != "StructProperty":
-        return set()
-    flags, _ = properties(names, data)
-    return {key for key, value in flags.items() if value == ("BoolProperty", b"\x01")}
+    return sub_locations(names, fields)
 
 
 def equipment_opacity_mask(package, cache):
@@ -442,6 +438,63 @@ def covered_underwear(scene, replacement):
             attr.data[face.index].value = is_cloth
             hidden += is_cloth
     return hidden
+
+
+def coincident_faces(inner, outer, tolerance=0.00002):
+    """Match same-winding triangles despite seam splits and index reordering."""
+    a = np.asarray(inner, dtype=float).reshape(-1, 3, 3)
+    b = np.asarray(outer, dtype=float).reshape(-1, 3, 3)
+    result = np.zeros(len(a), dtype=bool)
+    if not len(a) or not len(b):
+        return result
+    # Narrow candidates by height before testing all three corners.
+    heights = b[:, :, 2].mean(axis=1)
+    order = heights.argsort()
+    z = a[:, :, 2].mean(axis=1)
+    lo, hi = np.searchsorted(heights[order], [z-tolerance, z+tolerance])
+    for i in np.flatnonzero(hi > lo):
+        candidates = b[order[lo[i]:hi[i]]]
+        for offset in range(3):
+            delta = candidates - np.roll(a[i], offset, axis=0)
+            if ((delta * delta).sum(axis=2) <= tolerance**2).all(axis=1).any():
+                result[i] = True
+                break
+    return result
+
+
+def covered_leg_skin(scene):
+    """A MOD can unlock lower clothing on a dress that already contains legs."""
+    legs, lower = [], []
+    for obj in scene.objects:
+        slot = obj.get("bp_slot")
+        if obj.type != "MESH" or slot not in ("upper", "lower"):
+            continue
+        mesh = obj.data
+        indices = set()
+        for i, mat in enumerate(mesh.materials):
+            if not mat:
+                continue
+            name = mat.name.lower()
+            if re.match(r"m_ch_skin_[fm]\d{3}_bdl_", name) or (
+                    slot == "lower" and "_bdl_" in name and "_socks" in name):
+                indices.add(i)
+        if not indices:
+            continue
+        faces = [f for f in mesh.polygons if f.material_index in indices and len(f.vertices) == 3]
+        triangles = [[tuple(obj.matrix_world @ mesh.vertices[i].co) for i in f.vertices] for f in faces]
+        if slot == "upper":
+            legs.append((mesh, faces, triangles))
+        else:
+            lower.extend(triangles)
+    count = 0
+    for mesh, faces, triangles in legs:
+        hidden = coincident_faces(triangles, lower)
+        if hidden.any():
+            attr = mesh.attributes.new("bp_duplicate_leg_skin", "BOOLEAN", "FACE")
+            for i in np.flatnonzero(hidden):
+                attr.data[faces[i].index].value = True
+            count += int(hidden.sum())
+    return count
 
 
 def covered_stockings(scene, cuts=None):

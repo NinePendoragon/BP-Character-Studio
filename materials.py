@@ -48,17 +48,21 @@ def textures(name, fetch_missing=None):
     if fallback and "Base Color" not in result:
         result["Base Color"] = fallback
     if "Base Color" not in result:
-        matches = set()
         mat = material_asset(CACHE, name, ".mat")
-        if mat:
-            for line in mat.read_text(errors="replace").splitlines():
-                if line.startswith("Diffuse="):
-                    image = unique_asset(CACHE, line[8:].strip() + ".tga")
-                    if image:
-                        matches.add(image)
-        if len(matches) == 1:
-            result["Base Color"] = matches.pop()
+        if mat and (image := diffuse_texture(mat, CACHE)):
+            result["Base Color"] = image
     return result
+
+
+def diffuse_texture(mat, root):
+    """Resolve a UModel diffuse texture without guessing between duplicate filenames."""
+    matches = set()
+    for line in mat.read_text(errors="replace").splitlines():
+        if line.startswith("Diffuse="):
+            image = unique_asset(root, line[8:].strip() + ".tga")
+            if image:
+                matches.add(image)
+    return matches.pop() if len(matches) == 1 else None
 
 
 def material_chain(material):
@@ -90,6 +94,13 @@ def material_switch(name, key):
 def has_upper_shader(name):
     families = [match[1] for props in material_chain(name)
                 if (match := re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", props, re.M))]
+    # Repacked NPC apparel sometimes uses AvatarSkin with CustomBaseColor.
+    # Restrict this to explicit NPC instances. Player skin, eyes and lashes
+    # share ancestors but need their own color and lighting paths.
+    if families and families[0] == "Skin":
+        source = material_asset(CACHE, name, ".props.txt")
+        return bool(source and source.is_relative_to(CACHE / "Game/Character/Enpc")
+                    and material_switch(name, "CustomBaseColor"))
     # Keep the established armor variants. For the newly verified Costume
     # shader, exclude specializations with their own compiled pass.
     return bool(families and families[0] == "Costume") or any(

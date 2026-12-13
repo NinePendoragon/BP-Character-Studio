@@ -134,7 +134,7 @@ def legacy_indices(points, indices, vertices):
     return np.asarray(visible,dtype=int),np.asarray(rows,dtype=int)
 
 
-def helper_sections(model, binary, clothing):
+def helper_sections(model, binary, clothing, *, allow_resize=False):
     """Only hide dummy primitives which exactly reproduce a referenced physics mesh."""
     hidden = set()
     for j,p in enumerate(model["meshes"][0]["primitives"]):
@@ -143,15 +143,28 @@ def helper_sections(model, binary, clothing):
         v = array(model,binary,p["attributes"]["POSITION"])[:,[0,2,1]].copy()
         v[:,1] *= -1
         tris = array(model,binary,p["indices"]).reshape(-1,3)
+        used = np.unique(tris)
+        if not len(used):
+            continue
+        positions = v[used]
         for c in clothing:
             if len(tris) not in (len(c.triangles),2*len(c.triangles)):
                 continue
+            points = positions
+            if allow_resize:
+                # NPC ports may apply one axis-aligned scale and translation
+                # to the entire cage. Fit only that transform, then verify
+                # every particle and the triangle multiset as usual.
+                extent = np.ptp(positions, axis=0)
+                original = np.ptp(c.xyz, axis=0)
+                if (extent > 1e-6).all() and (original > 1e-6).all():
+                    scale = original.astype(np.float64) / extent
+                    points = (positions.astype(np.float64) - positions.min(axis=0)) * scale + c.xyz.min(axis=0)
             order = np.argsort(c.xyz[:,0])
             x = c.xyz[order,0]
             indices = []
-            used = np.unique(tris)
             mapping = np.zeros(len(v),dtype=int)
-            for point in v[used]:
+            for point in points:
                 left,right = np.searchsorted(x,[point[0]-1e-6,point[0]+1e-6])
                 candidates = order[left:right]
                 near = candidates[np.linalg.norm(c.xyz[candidates]-point,axis=1)<1e-6]

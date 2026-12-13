@@ -1,4 +1,5 @@
 """Resolve saved parts through the cooked character tables and their mesh lists."""
+import re
 import struct
 from dataclasses import dataclass
 from body_shape import import_name
@@ -154,6 +155,16 @@ class Part:
     hair_type: int
     inner_type: int
     coordinates: list
+    uses_socks: bool = False
+    covers_lower: bool = False
+
+
+def sub_locations(names, fields):
+    kind, data = fields.get("SubLocation", (None, None))
+    if kind != "StructProperty":
+        return set()
+    flags, _ = properties(names, data)
+    return {k for k, value in flags.items() if value == ("BoolProperty", b"\x01")}
 
 
 def read_part(asset, *, accessory=False):
@@ -182,7 +193,28 @@ def read_part(asset, *, accessory=False):
             if pos != len(data):
                 raise ValueError(f"Invalid CoordinateList in {asset.stem}")
     return Part(meshes("MeshList"), meshes("MeshMirrorList"), integer("DefaultMeshID", 0),
-                integer("HairType", -1), integer("UnderwearType", -1), coords)
+                integer("HairType", -1), integer("UnderwearType", -1), coords,
+                fields.get("bIsUsingSocksMaterial") == ("BoolProperty", b"\x01"),
+                "Lower" in sub_locations(names, fields))
+
+
+def stocking_mesh(options, equipped):
+    """Choose only verified sock-foot variants of an otherwise bare foot."""
+    upper, lower = equipped.get("upper"), equipped.get("lower")
+    if upper and upper.covers_lower:
+        lower = None
+    if not any(p and p.uses_socks for p in (lower, upper)):
+        return None
+    if len(options) != 2 or not all(options):
+        return None
+    base, sock = options
+    if base.endswith("_sho_naked") and sock == base.removesuffix("naked") + "socks":
+        return 1
+    # Both heels use the same shoe shell. The A variant has the sock toe
+    # topology and UVs, whereas the default has individual bare toes.
+    if re.search(r"_sho_mdn_001_0[25]_hl_$", base) and sock == base + "A":
+        return 1
+    return None
 
 
 def outfit_mesh(slot, part, equipped, locations, mirrored):
@@ -191,12 +223,22 @@ def outfit_mesh(slot, part, equipped, locations, mirrored):
         return None
     index = part.default
     for location, target, mesh_id in part.coordinates:
+        # The naked shoe has two null targets for Upper/Lower. A missing
+        # equipment key alone must never select socks on bare feet.
+        if (slot == "shoes" and target is None and location in ("Upper", "Lower")
+                and options[0] and options[0].endswith("_sho_naked")):
+            continue
         if locations.get(location) == target:
             if not 0 <= mesh_id < len(options):
                 warn(f"{slot} 与 {location} 的搭配规则指定 MeshID={mesh_id}，列表中没有此项，已跳过该部件")
                 return None
             index = mesh_id
             break
+    else:
+        if slot == "shoes" and index == 0:
+            sock = stocking_mesh(options, equipped)
+            if sock is not None:
+                index = sock
     if len(options) > 1:
         if slot == "hair":
             index = max([index] + [p.hair_type for p in equipped.values()])
@@ -207,7 +249,7 @@ def outfit_mesh(slot, part, equipped, locations, mirrored):
     return options[index]
 
 
-def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None):
+def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None):
     tables_folder = cache / "body-shape"
     presets_folder = cache / "part-presets"
     for folder in (tables_folder, presets_folder):
@@ -235,6 +277,13 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None):
     assets = extract(packages.values(), presets_folder, exe, pak)
     if absent := set(packages.values()) - assets.keys():
         raise ValueError("缺少存档引用的游戏部件 " + ", ".join(sorted(absent)))
+    if part_sources is not None:
+        # Configuration-only mods can change visibility or redirect a part
+        # without replacing the mesh. Report the actual selected package.
+        for slot, name in packages.items():
+            relative = assets[name].relative_to(presets_folder).as_posix().removeprefix("UmodelSaved/")
+            if relative.startswith("Game/"):
+                part_sources[slot] = relative
     equipped = {slot: read_part(assets[name], accessory=slot in ACCESSORY_SLOTS) for slot, name in packages.items()}
     locations = {slot_locations[slot]: name for slot, name in packages.items()}
     parts = {}

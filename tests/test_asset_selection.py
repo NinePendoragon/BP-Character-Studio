@@ -121,6 +121,32 @@ class AssetSelectionTests(unittest.TestCase):
                     alpha = array(doc, buf, skin["attributes"]["COLOR_0"])[:,3]
                     np.testing.assert_array_equal(new, old[(alpha[old] > round(mask*255)).any(1)])
 
+    def test_foot_mesh_follows_visible_hosiery(self):
+        foot = "/Game/Shoes/SK_CH_F000_sho_naked"
+        socks = "/Game/Shoes/SK_CH_F000_sho_socks"
+        shoes = Part((foot, socks), (), 0, -1, -1, [("Upper", None, 1), ("Lower", None, 1)])
+        long_socks = Part(("legs",), (), 0, -1, -1, [], uses_socks=True)
+        full_dress = Part(("dress",), (), 0, -1, -1, [], covers_lower=True)
+        locations = {"Upper": "CP_Dress", "Lower": "CP_Legs"}
+        self.assertEqual(outfit_mesh("shoes", shoes, {}, {}, False), foot)
+        self.assertEqual(outfit_mesh("shoes", shoes, {"lower":long_socks}, locations, False), socks)
+        self.assertEqual(outfit_mesh("shoes", shoes, {"upper":full_dress, "lower":long_socks},
+                                     locations, False), foot)
+        full_dress.uses_socks = True
+        self.assertEqual(outfit_mesh("shoes", shoes, {"upper":full_dress}, locations, False), socks)
+
+    def test_only_verified_heel_variants_switch_and_explicit_rules_win(self):
+        lower = Part(("legs",), (), 0, -1, -1, [], uses_socks=True)
+        for code in ("02", "05", "99"):
+            base = "/Game/Shoes/SK_CH_F000_sho_mdn_001_" + code + "_hl_"
+            shoes = Part((base, base+"A"), (), 0, -1, -1, [])
+            self.assertEqual(outfit_mesh("shoes", shoes, {}, {}, False), base)
+            self.assertEqual(outfit_mesh("shoes", shoes, {"lower":lower}, {}, False),
+                             base if code == "99" else base+"A")
+            shoes.coordinates = [("Lower", "CP_Override", 0)]
+            self.assertEqual(outfit_mesh("shoes", shoes, {"lower":lower},
+                                         {"Lower":"CP_Override"}, False), base)
+
     def test_shoe_sock_sections_follow_only_an_enabled_garment_material(self):
         from types import SimpleNamespace
         from clothing_fit import bind_shoe_stockings
