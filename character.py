@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from save_input import appearances
 from studio_progress import progress
-from paths import (CACHE, PAK_DIR, STUDIO_HOME, asset_index, bind_material, iris_texture_stem,
+from paths import (CACHE, MODS, PAK_DIR, STUDIO_HOME, asset_index, bind_material, iris_texture_stem,
                    material_dirs, mesh_file, mesh_refs, quality_notes, run_umodel, selected_texture, umodel, warn)
 
 
@@ -48,7 +48,49 @@ def static_accessory(cache, name, export):
     return asset
 
 
-def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0., shoe_mask=0., cuts=None, outer_parts=None):
+def mod_mesh(asset):
+    package = mesh_refs.get(asset.stem, "").partition(".")[0]
+    if package.lstrip("/").casefold() in MODS.owners:
+        return package
+
+
+def restore_mod_materials(asset, model, export):
+    """Some MODs reference material instances as Material, which UModel drops."""
+    import struct
+    from pak_mods import skeletal_materials
+    from part_presets import extract
+    if not MODS.files or not any(m.get("name", "").startswith("dummy_material_")
+                                for m in model.get("materials", ())):
+        return {}
+    package = mod_mesh(asset)
+    if not package:
+        return {}
+    folder = CACHE / "mod-meshes"
+    folder.mkdir(exist_ok=True)
+    raw = extract([package], folder, umodel(), PAK_DIR).get(package)
+    if not raw:
+        return {}
+    try:
+        slots = skeletal_materials(raw, model)
+    except (ValueError, KeyError, IndexError, OSError, struct.error) as exc:
+        warn(f"{asset.stem}：无法核对 MOD 原始材质槽，保留原导入结果（{exc}）")
+        return {}
+    bindings = {}
+    for index, ref in slots.items():
+        target = CACHE / ref.lstrip("/")
+        if not target.with_suffix(".props.txt").is_file():
+            export(ref)
+        if not target.with_suffix(".props.txt").is_file():
+            warn(f"{asset.stem}：未找到 MOD 引用的材质 {ref}")
+            continue
+        model["materials"][index]["name"] = target.name
+        bindings[target.name] = target
+        print(f"MOD {asset.stem} [{index}] → {ref}", flush=True)
+    return bindings
+
+
+def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_mask=0., shoe_mask=0., cuts=None, outer_parts=None,
+                mod_bindings=None, export=None):
     """Return False only when equipment coverage removes the entire part."""
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
@@ -82,6 +124,9 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
                     hidden_helpers = helper_sections(model,raw,garments)
             except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
                 warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
+    recovered = restore_mod_materials(asset, model, export) if export and mod_bindings is not None else {}
+    if recovered:
+        mod_bindings.update(recovered)
     has_outline = any(m.get("name", "").lower().startswith("m_ch_outline_") for m in model.get("materials", []))
     if slot != "upper":
         glove_mask = 0.
@@ -120,7 +165,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         if surface:
             removed += len(primitives) - len(surface)
             mesh["primitives"] = surface
-    if not removed and not prepared:
+    if not removed and not prepared and not recovered:
         bpy.ops.import_scene.gltf(filepath=str(asset))
         return True
     # The glTF's relative buffer URIs must resolve next to the original.
@@ -230,6 +275,14 @@ def export_character(appearance, stem, *, portrait=None):
     mesh_refs.clear()
     material_dirs.clear()
     quality_notes.clear()
+    if not MODS.enabled:
+        print("MOD 已关闭，使用原版资源", flush=True)
+    if MODS.detected:
+        print(f"~mods 检测到 {len(MODS.detected)} 个包，跳过纯界面包后有 {len(MODS.files)} 个候选包", flush=True)
+        if MODS.files:
+            print("MOD 优先级（从低到高）：" + " → ".join(MODS.files), flush=True)
+        if MODS.unindexed:
+            warn("以下包交由 UModel 读取，无法列出替换内容：" + "、".join(MODS.unindexed))
     mesh_paths = {}
     missing = []
     exe, cache, pak, key = resource_tools()
@@ -302,7 +355,9 @@ def export_character(appearance, stem, *, portrait=None):
                         f"{stem}：{slot} / {packages[slot]} 缺少游戏网格或 UModel 未能导出 {mesh_refs[name]}")
         mesh_paths[slot] = asset.relative_to(cache).as_posix()
         before = set(bpy.data.objects)
+        mod_bindings = {}
         imported = import_part(asset, slot, rebuilding_face=rebuilding_face,
+                               mod_bindings=mod_bindings, export=export_texture,
                                glove_mask=limb_masks["gloves"], shoe_mask=limb_masks["shoes"],
                                outer_parts=parts,
                                cuts=limb_cuts.setdefault(slot, {}) if slot in ("upper", "lower") else None,
@@ -313,6 +368,9 @@ def export_character(appearance, stem, *, portrait=None):
             continue
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
+        if rig and mod_mesh(asset):
+            from assemble import normalize_mod_root
+            normalize_mod_root(rig, objects, asset.stem)
         if slot in locations:
             from accessory_fit import bind_accessory, mount
             anchor, offset, info = mount(packages[slot], locations[slot], appearance, cache, exe, pak)
@@ -352,7 +410,9 @@ def export_character(appearance, stem, *, portrait=None):
                     continue
                 original = re.sub(r"\.\d{3,}$", "", material.name)
                 variant = material_sets.get(slot, {}).get(original.lower())
-                binding = None
+                binding = mod_bindings.get(original)
+                if slot == "hair" and "_acc_" in original.lower() and mod_mesh(asset):
+                    material["bp_embedded_accessory"] = True
                 if variant:
                     target = cache / variant.lstrip("/")
                     if not target.with_suffix(".props.txt").is_file():
@@ -608,6 +668,22 @@ def export_character(appearance, stem, *, portrait=None):
     from garment_motion import install as install_garment_motion
     install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")),
                            cloth_shape=cloth_shape)
+    if MODS.detected:
+        # Static accessories use synthetic filenames outside Game/.
+        sources = [mesh_refs.get(parts[slot], relative) for slot, relative in mesh_paths.items()]
+        sources.extend(path.relative_to(cache).as_posix() for (base, _), path in material_dirs.items()
+                       if base == cache and path.is_relative_to(cache))
+        for image in bpy.data.images:
+            if image.source == "FILE" and image.filepath and image.users:
+                source = Path(bpy.path.abspath(image.filepath))
+                if source.is_relative_to(cache):
+                    sources.append(source.relative_to(cache).as_posix())
+        mods = report["mods"] = MODS.report(sources)
+        print(f"MOD 匹配到 {len(mods['matched'])} 项模型、材质或贴图路径", flush=True)
+        for resource, owner in sorted(mods["matched"].items()):
+            print(f"MOD {owner} → /{resource}", flush=True)
+            if providers := mods["conflicts"].get(resource.casefold()):
+                warn(f"多个 MOD 替换 /{resource}，优先使用 {providers[-1]}")
     report["warnings"] = sorted(quality_notes)
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
     progress("打包贴图并保存 Blender 模型")
@@ -622,7 +698,9 @@ def export_character(appearance, stem, *, portrait=None):
     if "FINISHED" not in saved or not dest.is_file():
         raise RuntimeError(f"Blender could not save {dest}")
     if os.environ.get("BP_STUDIO_GUI") == "1":
-        print("BP_STUDIO_MODEL " + json.dumps({"path": str(dest.resolve()), "warnings": report["warnings"]}, ensure_ascii=True), flush=True)
+        result = {"path": str(dest.resolve()), "warnings": report["warnings"],
+                  "mod_count": len(report.get("mods", {}).get("matched", {}))}
+        print("BP_STUDIO_MODEL " + json.dumps(result, ensure_ascii=True), flush=True)
 
     if os.environ.get("BP_EXPORT_VRC") == "1":
         package_vrc(dest, want_actions)
@@ -654,6 +732,8 @@ def prepare_blend_references(scene):
     mesh_refs.clear()
     asset_index.cache_clear()
     quality_notes.clear()
+    if (MODS.files or report.get("mods", {}).get("priority")) and report.get("pak_version") != Path(cache).name:
+        warn("当前游戏包或 MOD 与保存模型时不同。转包保留文件内的外观，表情和物理参考可能不匹配。建议从存档重新导出。")
     for slot in sorted((parts.keys() & SECONDARY_BONE_SLOTS) | required):
         if slot.startswith("accessory") and not mounts.get(slot, {}).get("skinned"):
             continue
@@ -709,9 +789,12 @@ if __name__ == "__main__":
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     if args.portraits_only and not args.save_sha256:
         parser.error("--portraits-only requires --save-sha256")
-    if args.from_blend:
-        if args.character is not None or args.save_sha256 or args.portraits_only:
-            parser.error("--from-blend cannot be combined with save or portrait options")
-        convert_blend(args.save)
-    else:
-        run(args.save, args.character, args.save_sha256, portraits_only=args.portraits_only)
+    try:
+        if args.from_blend:
+            if args.character is not None or args.save_sha256 or args.portraits_only:
+                parser.error("--from-blend cannot be combined with save or portrait options")
+            convert_blend(args.save)
+        else:
+            run(args.save, args.character, args.save_sha256, portraits_only=args.portraits_only)
+    finally:
+        MODS.close()

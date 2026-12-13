@@ -26,6 +26,7 @@ $ui.GameActions.IsChecked = $env:BP_GAME_ACTIONS -eq '1'
 $ui.Accessories.IsChecked = if ($env:BP_ACCESSORIES -in '0','1') {
     $env:BP_ACCESSORIES -eq '1'
 } else { $saved.accessories -eq $true }
+$ui.UseMods.IsChecked = $useMods -ne $false
 $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $env:BP_OUTLINE -eq '1'
 } elseif ($saved.outlines -is [bool]) {
@@ -65,6 +66,36 @@ function Tr([string]$id) {
     if (!$entry) { return $id }
     return $entry.Value[$lang.index]
 }
+$modState = @{ suffix='' }
+function Update-ModList {
+    $modState.suffix = ''
+    $ui.ModStatus.Text = Tr 'ModScan'
+    $ui.ModStatus.ToolTip = $null
+    if (!$ui.UseMods.IsChecked) {
+        $ui.ModStatus.Text = Tr 'ModsOff'
+        return
+    }
+    try {
+        $paks = Find-Paks @($ui.PaksPath.Text.Trim().Trim('"'))
+        if (!$paks) { return }
+        $folder = Join-Path $paks '~mods'
+        if (![IO.Directory]::Exists($folder)) { return }
+        $files = @(Get-ChildItem -LiteralPath $folder -Filter '*.pak' -File -Recurse -Force |
+            Where-Object { $_.Extension -eq '.pak' } | Sort-Object FullName)
+        if (!$files.Count) { return }
+        $ui.ModStatus.Text = (Tr 'ModFiles') -f $files.Count
+        $ui.ModStatus.ToolTip = ($files | Select-Object -First 20 | ForEach-Object {
+            $_.FullName.Substring($folder.Length+1)
+        }) -join [Environment]::NewLine
+        # Keep rendered previews apart when mods are installed, changed or removed.
+        $rows = $files | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($rows -join '|')))
+            $modState.suffix = '-' + [BitConverter]::ToString($bytes,0,8).Replace('-','').ToLowerInvariant()
+        } finally { $sha.Dispose() }
+    } catch { $ui.ModStatus.Text = Tr 'ModError' }
+}
 function Set-StudioLanguage([int]$index) {
     $lang.index = $index
     foreach ($entry in $strings.PSObject.Properties) {
@@ -78,11 +109,13 @@ function Set-StudioLanguage([int]$index) {
     foreach ($item in $ui.Models.Items) { $item.Name = Get-ResultName $item }
     $ui.Models.Items.Refresh()
     Update-Result
+    Update-ModList
     Update-CharacterList
 }
 function Get-ResultName($item) {
     $name = [IO.Path]::GetFileName($item.FullName)
     $state = if ($name.EndsWith('.unitypackage')) { Tr 'Package' } elseif ($name -like '*-outline-on.blend') { Tr 'On' } else { Tr 'Off' }
+    if ($item.ModCount -gt 0) { $name += '  ·  ' + ((Tr 'ModHits') -f $item.ModCount) }
     if ($item.Warnings.Count) { $name += '  ·  ' + ((Tr 'Notes') -f $item.Warnings.Count) }
     return "$state  ·  $name"
 }
@@ -226,7 +259,7 @@ function Add-LogLine([string]$line) {
         if ($path -is [string] -and [IO.File]::Exists($path) -and ([IO.Path]::GetExtension($path) -in '.blend','.unitypackage') -and
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -eq $outputFolder) {
             $notes = @($result.warnings | Where-Object { $_ -is [string] })
-            $item = [pscustomobject]@{FullName=$path; Name=''; Warnings=$notes}
+            $item = [pscustomobject]@{FullName=$path; Name=''; Warnings=$notes; ModCount=[int]$result.mod_count}
             $item.Name = Get-ResultName $item
             [void]$ui.Models.Items.Add($item)
             $ui.Models.SelectedItem = $item
@@ -349,7 +382,7 @@ function Get-CharacterCard($row, $path, $digest, $slot) {
     if (!$photo) {
         $source = Tr 'Rendered'
         foreach ($folder in '.c\p','character-cache\portraits') {
-            $photo = Read-LocalPortrait (Join-Path $env:BP_STUDIO_HOME "$folder\$digest-$slot.png")
+            $photo = Read-LocalPortrait (Join-Path $env:BP_STUDIO_HOME "$folder\$digest-$slot$($modState.suffix).png")
             if ($photo) { break }
         }
     }
@@ -468,6 +501,9 @@ function Start-Export([bool]$portraits) {
     $info.RedirectStandardInput = $true
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    Update-ModList
+    $info.EnvironmentVariables['BP_USE_MODS'] = if ($ui.UseMods.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_PREVIEW_MOD_SUFFIX'] = $modState.suffix
     $info.EnvironmentVariables['BP_PAK_DIR'] = $paks
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
     $info.EnvironmentVariables['BP_EXPORT_VRC'] = if ($ui.ExportVRC.IsChecked) { '1' } else { '0' }
@@ -617,11 +653,27 @@ $ui.SavePath.Add_TextChanged({ Update-CharacterList })
 $ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath (Tr 'SelectSave') ((Tr 'Json') + '|*.json') })
 $ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath (Tr 'SelectBlender') 'Blender|blender.exe' })
 $ui.BrowseUModel.Add_Click({ Browse-File $ui.UModelPath (Tr 'SelectUModel') 'UModel|umodel*.exe' })
+$ui.UseMods.Add_Click({
+    if ($modsFile) {
+        try {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($modsFile))
+            [IO.File]::WriteAllText($modsFile, [string][int][bool]$ui.UseMods.IsChecked)
+        } catch { Write-Verbose $_ }
+    }
+    Update-ModList
+    Update-CharacterList
+})
+$ui.RefreshMods.Add_Click({ Update-ModList; Update-CharacterList })
+$ui.PaksPath.Add_LostFocus({ Update-ModList; Update-CharacterList })
 $ui.BrowsePaks.Add_Click({
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
     $dialog.Title = (Tr 'SelectPaks')
     $dialog.Filter = (Tr 'Pak') + '|*.pak'
-    if ($dialog.ShowDialog($window) -eq $true) { $ui.PaksPath.Text = [IO.Path]::GetDirectoryName($dialog.FileName) }
+    if ($dialog.ShowDialog($window) -eq $true) {
+        $ui.PaksPath.Text = Find-Paks @([IO.Path]::GetDirectoryName($dialog.FileName))
+        Update-ModList
+        Update-CharacterList
+    }
 })
 function Invoke-StudioJob([bool]$preview) {
     try { Start-Export $preview } catch {
@@ -652,6 +704,9 @@ $ui.Cancel.Add_Click({
 })
 $ui.OpenModel.Add_Click({ Open-SelectedModel })
 function Format-StudioNote([string]$note) {
+    if ($note -match '^多个 MOD 替换 (.+)，优先使用 (.+)$') {
+        return (Tr 'ModConflict') -f $Matches[1],$Matches[2]
+    }
     if ($note -match '^(.+)：染色饱和度和明度调整尚未验证$') {
         return (Tr 'DyeNote') -f $Matches[1]
     }

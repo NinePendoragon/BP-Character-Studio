@@ -55,6 +55,8 @@
 !/orbital_weights.py
 !/part_presets.py
 !/paths.py
+!/pak_mods.py
+!/tests/test_pak_mods.py
 !/player_parts.py
 !/repair_face.py
 !/save_colors.py

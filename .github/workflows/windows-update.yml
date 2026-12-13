@@ -14,7 +14,7 @@ jobs:
         run: ./tests/test-update.ps1
 
   publish-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.10'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1-beta.12'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
@@ -27,31 +27,34 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1-beta.10
+          test "$tag" = v0.1.1-beta.12
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.10.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载下方的 BP-Character-Studio-v0.1.1-beta.12.zip，完整解压后运行 BP-Character-Studio.exe。
 
           ### 本版更新
-          - 支持把本工具生成的 .blend 直接转成 VRChat PC 试穿包。缩短缓存与更新路径，支持回滚到上一版。
-          - 修复埃德尔铠甲裙摆不随体型缩放的问题。改善铠甲屈膝跳动、长裙回稳和跨部件碰撞。
-          - 调整配饰发色、镜片透明度、镜框颜色和骨链，修复部分服装染色、妆容与眼睑显示问题。
+          - 启动器新增「启用 MOD」开关和「刷新 MOD」按钮，自动识别 Paks\~mods 及其子目录下的 .pak 模型、材质和贴图替换包。导出结果显示匹配数，日志列出资源路径、来源和冲突。
+          - 修复部分自制发型导出后丢失材质的问题。可核对网格分区时，按原始材质引用恢复槽位，让合入发型的花环、贝壳等饰件保留独立配色。
+          - 处理部分 MOD 在 Root_J 上方附加的无权重导入节点，修复转 VRChat PC 试穿包时出现的 Unattached skeleton root 报错。
 
-          **升级提示**　测试版可点「检查更新」。要应用模型修复，请从原始 JSON 重新导出，无需清空缓存。VRChat 用户需要重新导入试穿包并生成场景。直接转换已有 .blend 会保留旧模型。
+          ### 使用方法
+          1. 测试版用户可点击「检查更新」。将有权使用的替换包解压到游戏的 Paks\~mods，保留原版包。
+          2. 在启动器中选择含原版包的 Paks 目录，勾选「启用 MOD」并点击「刷新 MOD」。选择穿戴对应部件的角色，从 JSON 存档重新导出。
+          3. 如果发型没有变化，请检查镜像和帽子选项。不同款式可能使用不同网格。要切回原版，请取消勾选「启用 MOD」并从 JSON 重新导出，无需移动文件。直接转换旧 .blend 会保留旧外观。
 
-          **验证范围**　Blender 4.4.1 测试了 170 款原生布料的实时与烘焙动作，Unity 编辑器检查了 179 个衣物分区和 584 条骨链。11 款仍建议目测，12 条无物品名的引用未取得网格。未在 VRChat 客户端逐款验证。
+          **验证范围**　用一款长发和花环替换包在 Blender 4.4.1 回读验证了 5 个材质分区，在 Unity 2022.3.22f1 复验了人形骨架、头发贴图和 11 条头发物理骨链。未在 VRChat 客户端试穿，其他 MOD 的兼容性与物理效果可能不同。下载包不含游戏资源、存档或 MOD。
 
-          日本語 · 本ツールで作成した .blend から VRChat PC 用パッケージを生成できます。衣装の揺れ、体型への追従、アクセサリー、メイク、更新機能を改善しました。モデルの修正を反映するには JSON から再度書き出してください。
+          日本語 · Paks\~mods の置換用 .pak に対応しました。「MOD を有効にする」をオンにして「MOD を再確認」を押し、対象の装備を着用したキャラクターを JSON セーブから再度書き出してください。
 
-          English · Convert a .blend created by this tool into a VRChat PC package. This release improves garment motion and fit, accessories, makeup and updates. Re-export from the original JSON to apply model fixes.
+          English · Added support for replacement .pak files in Paks\~mods. Turn on Enable mods, click Refresh mods and re-export from a JSON save with the target part equipped. This update also fixes missing hair materials and extra skeleton roots in some mods.
 
-          导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.10/README.md)。
+          导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1-beta.12/README.md)。
 
           本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，游戏资源与第三方软件另行授权。
           NOTES
           gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "BP Character Studio $tag · 服装物理、配饰与已有 Blender 模型转 VRChat" \
+            --title "BP Character Studio $tag · MOD 替换支持、发饰材质与 VRChat 骨架修复" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"

@@ -180,8 +180,10 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 mat["bp_saved_tint"] = True
                 continue
             maps = textures(name)
-            extension = slot.startswith("accessory") and hair_extension(name)
-            hair = slot == "hair" or extension
+            embedded = bool(mat.get("bp_embedded_accessory"))
+            accessory = embedded or slot.startswith("accessory")
+            extension = accessory and hair_extension(name)
+            hair = (slot == "hair" and not embedded) or extension
             part = a.get(slot, {})
             eye = re.search(r"_eye_([lr])_", lower)
             shadow = None
@@ -229,6 +231,11 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                         for channel, color in zip(CHANNELS,shadow):
                             mat[f"bp_hair_shadow_{channel}"] = list(color)
                         source = "game hair LUT and channel adjustments"
+            elif embedded:
+                authored = authored_colors(name)
+                inks = [authored.get(k, (1., 1., 1.)) for k in CHANNELS]
+                source = "embedded accessory material"
+                details["region"] = "fixed"
             elif slot in {"upper","lower","gloves","shoes","underwear","underwear_upper","hat"} or slot.startswith("accessory"):
                 part_name = part.get("parts_name","").lower()
                 region = garment_region(slot, lower, part_name, meshes.get(slot, ""), occupied_by.get(slot, ()))
@@ -289,9 +296,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                         if setting:
                             offset = float(setting[1])
                 from materials import has_upper_shader
-                outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or slot.startswith("accessory")) and "skin" not in lower and not extension
+                outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
                 game_upper = outfit and (({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
-                                         or (slot.startswith("accessory") and mat.get("bp_accessory_family")))
+                                         or (accessory and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      tint_from_mask=hair_mask, gradient=gradient, hair_offset=offset,
                      hair_mesh=meshes.get(slot) if extension else hair_mesh,

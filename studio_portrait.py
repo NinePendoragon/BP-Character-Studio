@@ -31,7 +31,10 @@ def eye_landmarks(mesh_object):
 def portrait_path(home, digest, slot):
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", digest or "") or slot < 1:
         raise ValueError("Invalid portrait key")
-    return Path(home) / ".c" / "p" / f"{digest.lower()}-{slot}.png"
+    suffix = "" if os.environ.get("BP_USE_MODS") == "0" else os.environ.get("BP_PREVIEW_MOD_SUFFIX", "")
+    if not re.fullmatch(r"(?:-[0-9a-f]{16})?", suffix):
+        raise ValueError("Invalid mod preview suffix")
+    return Path(home) / ".c" / "p" / f"{digest.lower()}-{slot}{suffix}.png"
 
 
 def render_portrait(body, target):

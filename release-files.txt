@@ -47,6 +47,7 @@ materials.py
 mesh-names.json
 part_presets.py
 paths.py
+pak_mods.py
 player_parts.py
 release-files.txt
 repair_face.py

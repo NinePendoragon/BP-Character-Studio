@@ -8,17 +8,24 @@ import json
 import re
 import ntpath
 from pathlib import Path
+from pak_mods import ModSet
 
 ROOT = Path(__file__).resolve().parent
 STUDIO_HOME = Path(os.environ.get("BP_STUDIO_HOME", ROOT))
 PAK_DIR = Path(os.environ.get("BP_PAK_DIR", STUDIO_HOME.parent / "BLUEPROTOCOL/Content/Paks"))
 
 
-def version_cache(base, pak, *, compact=None):
+def version_cache(base, pak, *, compact=None, mods=None):
     """Include patch/mod packages and the UE package footer (contains the index hash)."""
     import hashlib
     digest = hashlib.sha256()
-    packages = sorted(pak.rglob("*.pak"), key=lambda p: p.as_posix())
+    mods = mods if mods is not None else ModSet(pak)
+    packages = []
+    for root, dirs, files in os.walk(pak):
+        if not mods.enabled and Path(root) == pak:
+            dirs[:] = [d for d in dirs if d.casefold() != "~mods"]
+        packages.extend(Path(root) / f for f in files if f.lower().endswith(".pak"))
+    packages.sort(key=lambda p: p.as_posix())
     if not packages:
         return base  # Preserve explicitly configured offline caches.
     for package in packages:
@@ -28,6 +35,7 @@ def version_cache(base, pak, *, compact=None):
         with package.open("rb") as stream:
             stream.seek(max(0, stat.st_size - 512))
             digest.update(stream.read(512))
+    mods.fingerprint(digest)
     # Encode the same 96 bits using case-insensitive, filesystem-safe names.
     legacy = base / "pak-versions" / digest.hexdigest()[:24]
     key = base64.b32encode(digest.digest()[:12]).decode("ascii").rstrip("=").lower()
@@ -37,15 +45,20 @@ def version_cache(base, pak, *, compact=None):
     return target
 
 
+MODS = ModSet(PAK_DIR, enabled=os.environ.get("BP_USE_MODS") != "0")
 _override = os.environ.get("BP_ASSET_CACHE")
 CACHE = version_cache(Path(_override) if _override else STUDIO_HOME / "character-cache", PAK_DIR,
-                      compact=None if _override else STUDIO_HOME / ".c")
+                      mods=MODS, compact=None if _override else STUDIO_HOME / ".c")
 
 
 def run_umodel(args, destination):
     """Keep UModel's working directory and output short even in a legacy installation."""
     def invoke(folder):
         command = ["-out=" + str(folder) if arg.startswith("-out=") else arg for arg in args]
+        if MODS.files or not MODS.enabled:
+            command = ["-path=" + MODS.view(args)
+                       if arg.startswith("-path=") and Path(arg[6:]).absolute() == MODS.pak else arg
+                       for arg in command]
         return subprocess.run(command, cwd=folder, stdout=subprocess.DEVNULL, check=False).returncode
 
     # Leave room for UmodelSaved and nested package paths. UModel has a

@@ -3,6 +3,40 @@ import bpy
 from mathutils import Vector
 
 
+def normalize_mod_root(rig, objects, mesh_name):
+    """Drop only unweighted FBX armature wrappers above the game's Root_J."""
+    root = rig.data.bones.get("Root_J")
+    if not root or not root.parent:
+        return
+    parents = root.parent_recursive
+    if any(len(b.children) != 1 or not b.name.startswith(mesh_name) for b in parents):
+        return
+    names = [b.name for b in parents]
+    meshes = [o for o in objects if o.type == "MESH" and o.find_armature() == rig]
+    if not meshes:
+        return
+    for mesh in meshes:
+        indices = {g.index for g in mesh.vertex_groups if g.name in names}
+        if any(g.group in indices and g.weight > 0 for v in mesh.data.vertices for g in v.groups):
+            return
+    # Edit bones use armature space. Keep Root_J's bind frame and every weighted
+    # child unchanged so the pose controls can share the main body's hierarchy.
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        bones = rig.data.edit_bones
+        bones["Root_J"].parent = None
+        for name in names:
+            bones.remove(bones[name])
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for mesh in meshes:
+        for name in names:
+            if group := mesh.vertex_groups.get(name):
+                mesh.vertex_groups.remove(group)
+    print(f"MOD {mesh_name}：合并 Root_J 上方 {len(names)} 个无权重的导入节点", flush=True)
+
+
 def join_character():
     scene = bpy.context.scene
     meshes = []

@@ -25,6 +25,14 @@ if (!$game) { $game = $BaseDirectory }
 $drive = [IO.Path]::GetPathRoot($PSScriptRoot)
 $localData = [Environment]::GetFolderPath('LocalApplicationData')
 $toolPathsFile = if ($localData) { Join-Path $localData 'BP Character Studio\paths.json' }
+$modsFile = if ($localData) { Join-Path $localData 'BP Character Studio\mods.txt' }
+$useMods = $true
+if ($env:BP_USE_MODS -in '0','1') {
+    $useMods = $env:BP_USE_MODS -eq '1'
+} elseif ($modsFile -and [IO.File]::Exists($modsFile)) {
+    try { $useMods = [IO.File]::ReadAllText($modsFile).Trim() -ne '0' }
+    catch { Write-Verbose $_ }
+}
 $saved = $null
 if ($toolPathsFile -and (Test-Path -LiteralPath $toolPathsFile -PathType Leaf)) {
     try { $saved = Get-Content -Raw -LiteralPath $toolPathsFile -Encoding UTF8 | ConvertFrom-Json }
@@ -55,6 +63,10 @@ function Find-Executable($label, $override, $candidates) {
 function Find-Paks($paths) {
     foreach ($p in $paths) {
         if (!$p -or !(Test-Path -LiteralPath $p -PathType Container)) { continue }
+        # Selecting a mod file in the browser should also include the base game.
+        $folder = Get-Item -LiteralPath $p
+        while ($folder -and $folder.Name -ne '~mods') { $folder = $folder.Parent }
+        if ($folder -and $folder.Parent) { $p = $folder.Parent.FullName }
         if (Get-ChildItem -LiteralPath $p -Filter '*.pak' -File | Select-Object -First 1) {
             return (Get-Item -LiteralPath $p).FullName
         }
@@ -109,7 +121,8 @@ try {
     $paks = $paths.paks
     if (!$paks) {
         $file = Select-File '打开蓝色协议的 Content\Paks，任选一个 .pak 来定位整个目录' '蓝色协议游戏包 (*.pak)|*.pak'
-        $paks = Split-Path -Parent $file
+        $paks = Find-Paks @((Split-Path -Parent $file))
+        if (!$paks) { throw '请选择包含原版游戏包的 Paks 目录。' }
     }
     Write-Host "Blender  $blender"
     Write-Host "UModel   $umodel"
@@ -122,6 +135,7 @@ try {
     Save-ToolPaths $blender $umodel $paks
     $env:BP_UMODEL = $umodel
     $env:BP_PAK_DIR = $paks
+    $env:BP_USE_MODS = if ($useMods) { '1' } else { '0' }
     $env:BP_DEPENDENCY_PROMPT = '1'
     & $blender --background --factory-startup --python-exit-code 1 --python (Join-Path $PSScriptRoot 'character.py') -- $save
     exit $LASTEXITCODE

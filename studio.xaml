@@ -179,6 +179,13 @@
                 <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
                 <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
                 </WrapPanel>
+              </StackPanel>
+              <DockPanel Margin="0,3,0,4">
+                  <CheckBox x:Name="UseMods" DockPanel.Dock="Left" Margin="0,5,16,5" Content="{DynamicResource T.UseMods}" ToolTip="{DynamicResource T.ModHelp}"/>
+                  <Button x:Name="RefreshMods" IsEnabled="{Binding IsChecked, ElementName=UseMods}" DockPanel.Dock="Right" Content="{DynamicResource T.RefreshMods}" Padding="10,3" FontSize="12"/>
+                  <TextBlock x:Name="ModStatus" Foreground="#47647B" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" Margin="0,0,10,0"/>
+              </DockPanel>
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromSave, Converter={StaticResource ShowWhenChecked}}">
                 <CheckBox x:Name="ExportVRC" Content="{DynamicResource T.VRC}" ToolTip="{DynamicResource T.VRCHelp}"/>
               </StackPanel>
               <CheckBox x:Name="FixedGaze" Margin="0,6,0,4" IsEnabled="{Binding IsChecked, ElementName=ExportVRC}"

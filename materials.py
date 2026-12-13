@@ -480,12 +480,13 @@ def apply(export_texture=None, *, skin_mask_space=None):
                 export_texture(expected.stem)
 
     accessories = {m for o in bpy.context.scene.objects if o.type == "MESH"
-                   and o.get("bp_slot", "").startswith("accessory")
-                   for m in o.data.materials if m}
+                   for m in o.data.materials if m and
+                   (o.get("bp_slot", "").startswith("accessory") or m.get("bp_embedded_accessory"))}
     costumes = {m for o in bpy.context.scene.objects if o.type == "MESH"
                 and (o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","underwear_upper","hat"}
                      or o.get("bp_slot","").startswith("accessory"))
                 for m in o.data.materials if m and "_skin_" not in m.name.lower()}
+    costumes.update(m for m in accessories if m.get("bp_embedded_accessory") and "_skin_" not in m.name.lower())
     used = {m for o in bpy.context.scene.objects if o.type == "MESH" and o.get("bp_slot")
             for m in o.data.materials if m}
     for mat in used:
