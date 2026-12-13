@@ -219,7 +219,7 @@ def moving_frame_tree(reference, translation_factor):
     return tree,sign.identifier
 
 
-CLOTH_VERSION = 8
+CLOTH_VERSION = 10
 
 
 def playback_limits(asset, scale, config):
@@ -236,6 +236,18 @@ def playback_limits(asset, scale, config):
     clearance = np.maximum(asset.maps[2] - asset.maps[3], 0.)
     cap = (.65 * radius + 1.1 * clearance) * (.01 * scale)
     return np.where(asset.maps[3] > 0, np.minimum(limits, cap), limits)
+
+
+def near_static_band(distances_cm, inverse_mass):
+    """Find predominantly skin-driven cages with a narrow mobile fringe."""
+    # Blender's cloth solver cannot enforce per-particle MaxDistance during
+    # integration. On layered linings most vertices move at most 0.1 mm.
+    # Without a soft goal these vertices fall freely and tug the fringe before
+    # the render modifier restores the actual distance limits.
+    near = (inverse_mass > 0) & (distances_cm > 0) & (distances_cm <= .01001)
+    if near.sum() * 2 <= len(near):
+        return np.empty(0,dtype=int)
+    return np.flatnonzero(near)
 
 
 def tune_cloth(cloth, config):
@@ -266,7 +278,7 @@ def tune_cloth(cloth, config):
         settings.air_damping = 1. + 5. * coefficient("LinearDrag", 0.)
 
 
-def install_cloth(body, asset, slot, rig, skin, existing, label, collider, native, sections, namespace):
+def install_cloth(body, asset, slot, rig, skin, existing, label, collider, native, sections, namespace, *, fitted=None, owners=None):
     import bpy
     from garment_binding import legacy_indices
     from garment_collision import add_collisions
@@ -302,9 +314,12 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     mesh.from_pydata(xyz.tolist(),[],faces[:,::-1].tolist())
     mesh.update()
     mesh.attributes.new("bp_max_distance","FLOAT","POINT").data.foreach_set("value",limits)
-    anchors, lengths = attachment_paths(xyz,faces,limits==0)
+    # Render mappings remain in game bind space. Only solver rest distances
+    # use the neutral character shape, including non-uniform hip scaling.
+    rest = xyz * scale if fitted is None else fitted
+    anchors, lengths = attachment_paths(rest,faces,limits==0)
     mesh.attributes.new("bp_tether_anchor","INT","POINT").data.foreach_set("value",anchors)
-    lengths = np.where(lengths<0,-1.,lengths*scale*native.config.get("TetherLimit",1.))
+    lengths = np.where(lengths<0,-1.,lengths*native.config.get("TetherLimit",1.))
     mesh.attributes.new("bp_tether_length","FLOAT","POINT").data.foreach_set("value",lengths)
     ref = bpy.data.objects.new("裙摆 · 蒙皮参考",mesh)
     bpy.context.scene.collection.objects.link(ref)
@@ -357,7 +372,16 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
         sim.modifiers.new("进入布料坐标系","NODES").node_group = frame_tree
     cloth = sim.modifiers.new("裙摆布料","CLOTH")
     tune_cloth(cloth, config)
-    cloth.settings.vertex_group_mass = pins.name
+    near = near_static_band(native.maps[1],native.inverse_masses)
+    if len(near):
+        # Keep the authored pin group and the VRC coefficient map untouched.
+        goal = sim.vertex_groups.new(name="蒙皮衬层 · 柔性约束")
+        goal.add(np.flatnonzero(limits==0).tolist(),1.,"REPLACE")
+        goal.add(near.tolist(),.75,"REPLACE")
+        cloth.settings.vertex_group_mass = goal.name
+        sim["bp_near_static_count"] = len(near)
+    else:
+        cloth.settings.vertex_group_mass = pins.name
     cloth.settings.effector_weights.gravity = config.get("GravityScale",1.)
     radius = config.get("SelfCollisionRadius",0.)
     if radius>0 and config.get("SelfCollisionStiffness",0.)>0:
@@ -367,7 +391,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
         posed.data.vertices.foreach_get("co",coords)
         world = np.asarray(posed.matrix_world)
         points = coords.reshape(-1,3)[:len(xyz)] @ world[:3,:3].T
-        distance = rest_self_distance(points,faces,radius*.01*scale)
+        distance = rest_self_distance(points if fitted is None else fitted,faces,radius*.01*scale)
         settings = cloth.collision_settings
         minimum = settings.bl_rna.properties["self_distance_min"].hard_min
         settings.use_self_collision = distance > 0 and distance >= minimum
@@ -391,7 +415,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
                                       max((int(a.frame_end)+1 for a in bpy.data.actions),default=250))
     cloth.collision_settings.use_collision = bool(collider)
     if collider:
-        add_collisions(body,rig,collider,cloth,config,frame_tree)
+        add_collisions(body,rig,collider,cloth,config,frame_tree,owners=owners)
     if frame_tree:
         restore = sim.modifiers.new("返回角色坐标系","NODES")
         restore.node_group = frame_tree

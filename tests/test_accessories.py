@@ -21,6 +21,83 @@ from vrc.garment_chains import prepare
 
 
 class AccessoryTests(unittest.TestCase):
+    def test_socket_scale_preserves_original_profile_and_transforms_plane(self):
+        from garment_bones import mounted_profile
+        cfg = dict(dummy=.5, dummy_direction={"end": [0,0,1]}, Radius=.06,
+                   planes=[("base", [1,0,0], [1,0,1])],
+                   colliders=[("base", [0,0,0], [0,0,1], .1)])
+        points = {"end": np.array([0,0,1])}
+        result, posed = mounted_profile(cfg, ["end"], points, [.7,.7,.65])
+        self.assertAlmostEqual(result["dummy"], .325)
+        self.assertAlmostEqual(result["Radius"], .042)
+        np.testing.assert_allclose(posed["end"], [0,0,.65])
+        self.assertAlmostEqual(result["colliders"][0][-1], .07)
+        self.assertAlmostEqual(np.dot(result["planes"][0][-1], [.7,0,-.65]), 0.)
+        self.assertEqual(cfg["dummy"], .5)
+        np.testing.assert_array_equal(points["end"], [0,0,1])
+        with self.assertRaises(ValueError):
+            mounted_profile(cfg, ["end"], points, [1,0,1])
+
+    def test_hair_extension_is_selected_by_parent_not_slot(self):
+        from materials import hair_extension
+        variant = "Parent = MaterialInstanceConstant'/Game/Character/Creation/C000/Accessory/Back/Edge.Edge'"
+        hair = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarHairExte.MI_CH_AvatarHairExte'"
+        with patch("materials.material_chain", return_value=[variant, hair]):
+            self.assertTrue(hair_extension("AccHair"))
+        with patch("materials.material_chain", return_value=[variant, hair.replace("HairExte","Costume")]):
+            self.assertFalse(hair_extension("AccBuckle"))
+
+    def test_accessory_emission_and_blend_are_separate(self):
+        from materials import accessory_effects
+        values = {"Opacity": .5, "EmissiveStrength": 2., "Emissive2Strength": 0.}
+        with patch("materials.material_scalar", side_effect=lambda n,k,d: values.get(k,d)), \
+                patch("iris_material.emission_color", return_value=[.2,.3,.4]):
+            item = accessory_effects("Sphere", "CostumeBlend")
+            self.assertEqual(item["opacity"], .5)
+            self.assertEqual(item["glow"], [.4,.6,.8])
+            self.assertEqual(item["glow2"], [0.,0.,0.])
+            self.assertEqual(accessory_effects("Buckle", "Costume")["opacity"], 1.)
+
+    def test_undyed_frame_uses_its_blue_region_even_with_partial_material(self):
+        from save_colors import costume_inks
+        white = (1., 1., 1.)
+        frame = (.55, .4675, .385)
+        inks = {"Black": (.27,) * 3, "Blue": frame}
+        part = {"parts_name": "acc_hdm_gls_002_000", "parts_color_id": 0}
+        self.assertEqual(costume_inks(part, inks, [white] * 4, True),
+                         [inks["Black"], white, white, frame])
+        dyed = (.4, .5, .6)
+        self.assertEqual(costume_inks(part, inks, [white, dyed, white, white], True)[3], dyed)
+        part["parts_color_id"] = 1
+        self.assertEqual(costume_inks(part, inks, [white] * 4, True), [white] * 4)
+
+    def test_glasses_use_instance_alpha_or_inherited_clear_lens(self):
+        from materials import glasses_parameters
+        parent = """BlendMode = BLEND_Translucent (2)
+        Value = { R=0, G=0, B=0, A=0 }
+        Name = BaseColor_Black
+        Texture = Texture2D'/Game/Common/Glasses.Glasses'
+        Name = LensTexture"""
+        instance = """Parent = Material3'/Game/Character/Material/M_CH_Glasses.M_CH_Glasses'
+        ParameterInfo = { Name=LensScale } ParameterValue = -3.55
+        ParameterInfo = { Name=SpecularIntensity } ParameterValue = 0.5
+        BlendMode = BLEND_Translucent (2)"""
+        with patch("materials.material_chain") as chain:
+            for alpha in (0., .3, .98):
+                tint = ("ParameterInfo = { Name=BaseColor_Black } ParameterValue = "
+                        "{ R=0.000313, G=0.000138, B=9.4e-05, A=" + str(alpha) + " }")
+                chain.return_value = [instance + ("\n" + tint if alpha else ""), parent]
+                lens = glasses_parameters("MI_CH_Glasses.001")
+                expected = (.000313, .000138, .000094, alpha) if alpha else (0.,) * 4
+                self.assertEqual(lens["tint"], expected)
+                self.assertEqual(lens["mask"], "/Game/Common/Glasses.Glasses")
+                self.assertEqual(lens["scale"], -3.55)
+                self.assertEqual(lens["intensity"], .5)
+            chain.return_value = [instance.replace("BLEND_Translucent", "BLEND_Opaque"), parent]
+            self.assertIsNone(glasses_parameters("MI_CH_Glasses"))
+            chain.return_value = [instance.replace("M_CH_Glasses", "M_CH_AvatarCostume")]
+            self.assertIsNone(glasses_parameters("M_CH_C000_acc_hdm_gls_002_000"))
+
     def test_contact_preserves_length_and_bend_at_the_cone_rim(self):
         # Free projection onto the contact plane would exceed the 40 degree limit.
         angle = np.deg2rad(40.)
@@ -180,7 +257,7 @@ class AccessoryTests(unittest.TestCase):
 
             tool = Path(tmp) / "umodel.exe"
             tool.touch()
-            with patch("part_presets.subprocess.run", side_effect=save) as run:
+            with patch("paths.subprocess.run", side_effect=save) as run:
                 path = accessory_package(folder, name, tool, Path(tmp))
                 self.assertEqual(path.parent, folder)
                 for ext in (".uasset", ".uexp", ".ubulk"):

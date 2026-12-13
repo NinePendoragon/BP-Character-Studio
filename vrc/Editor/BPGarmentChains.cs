@@ -282,7 +282,7 @@ internal static class BPGarmentChains
                     int segments = Mathf.Max(1, chain.dummy > 0 ? bones.Length : bones.Length-1);
                     for (int i = 0; i <= segments; i++)
                     {
-                        // Accessory curves in the recipe are sampled at each segment's child.
+                        // Radius is measured at the simulated child of each segment.
                         int index = childRadius
                             ? Math.Max(0, i-1) : Math.Min(i, bones.Length-1);
                         curve.AddKey(new Keyframe((float)i / segments, value(chain.perJoint[index])));
@@ -299,7 +299,8 @@ internal static class BPGarmentChains
                 pb.springCurve = Profile(j => 1f-Mathf.Clamp01(j.damping));
                 pb.immobileCurve = Profile(j => Mathf.Clamp01((j.worldDampingLocation + j.worldDampingRotation)*.5f));
                 pb.radiusCurve = Profile(j => j.radiusFactor,
-                    chain.slot != null && chain.slot.StartsWith("accessory", StringComparison.Ordinal));
+                    chain.slot == "upper" || chain.slot == "lower" ||
+                    (chain.slot != null && chain.slot.StartsWith("accessory", StringComparison.Ordinal)));
                 if (chain.angle > 0)
                 {
                     pb.maxAngleX = 180;

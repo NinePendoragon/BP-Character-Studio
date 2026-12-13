@@ -282,13 +282,30 @@ def skin_specular_gate(tree, shader, key, threshold):
     link(gated.outputs[0], target)
 
 
-def apply_shadow_tables(scene):
+def lip_highlight(tree, shader, enabled):
+    # The female face SP green channel only covers the narrow lower-lip glint.
+    # Preserve its existing light/view gate. A regular dielectric reflection
+    # alone can disappear entirely under Blender's diffuse preview sky.
+    mask = next((n for n in tree.nodes if n.type == "TEX_IMAGE" and n.label == "BP Specular mask"), None)
+    level = shader.inputs["Specular IOR Level"]
+    if not (mask and mask.image and mask.image.name.split(".")[0].lower() == "f000_fac_00_sp"
+            and level.is_linked):
+        return
+    if not enabled:
+        tree.links.remove(level.links[0])
+        level.default_value = 0
+    elif not shader.inputs["Emission Strength"].is_linked:
+        shader.inputs["Emission Color"].default_value = (1, 1, 1, 1)
+        tree.links.new(level.links[0].from_socket, shader.inputs["Emission Strength"])
+
+
+def apply_shadow_tables(scene, *, lip_gloss=None):
     from paths import warn
     materials = {m for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
                  for m in obj.data.materials if m and m.use_nodes}
     for mat in materials:
         family = avatar_family(mat.name)
-        if family not in SURFACES:
+        if family not in SURFACES and not mat.get("bp_accessory_family"):
             continue
         index = material_scalar(mat.name, "ShadowColorTable", 0)
         if index not in range(len(TABLES)):
@@ -321,6 +338,8 @@ def apply_shadow_tables(scene):
             threshold = material_scalar(mat.name, "SpecularThreshold", None)
             if threshold is not None:
                 skin_specular_gate(tree, shader, weight.node.outputs["Direction"], threshold)
+            if family == "Face" and lip_gloss in (0, 1):
+                lip_highlight(tree, shader, lip_gloss)
         if detail := tree.nodes.get(DETAIL):
             gate = tree.nodes.new("ShaderNodeMath")
             gate.operation = "MULTIPLY"

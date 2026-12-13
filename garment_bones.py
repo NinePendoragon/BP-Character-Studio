@@ -52,7 +52,7 @@ def curve_keys(names, data):
     count, = struct.unpack_from("<i",raw)
     keys = list(struct.iter_unpack("<3B6f",raw[53:]))
     if len(keys) != count or any(k[0] > 2 or k[2] != 0 for k in keys):
-        raise ValueError("暂不支持该发型的物理曲线格式")
+        raise ValueError("暂不支持该骨链的物理曲线格式")
     return keys
 
 
@@ -80,6 +80,33 @@ def chain_settings(cfg, bones, positions):
             for distance in np.cumsum(lengths)] if total else [{} for _ in bones]
 
 
+def mounted_profile(cfg, bones, positions, scale):
+    """Apply socket stretch before measuring the remaining rig-to-source scale."""
+    if scale is None or np.allclose(scale, 1.):
+        return cfg, positions
+    stretch = np.asarray(scale, dtype=float)
+    if stretch.shape != (3,) or not np.isfinite(stretch).all() or min(stretch) <= 0:
+        raise ValueError("配饰挂点缩放无效")
+    # Profile vectors are already in Blender axes. Rotation is handled at bind time.
+    tip = bones[-1]
+    direction = np.asarray(cfg["dummy_direction"][tip]) * stretch
+    length = np.linalg.norm(direction)
+    if length < 1e-8:
+        raise ValueError(f"{tip} 配饰末端方向无效")
+    planes = []
+    for bone, center, normal in cfg.get("planes", ()):
+        axis = np.asarray(normal) / stretch
+        planes.append((bone, (stretch * center).tolist(), (axis / np.linalg.norm(axis)).tolist()))
+    # Both solvers expose a scalar radius. Enclose the stretched cross-section.
+    width = float(max(stretch))
+    colliders = [(bone, (stretch * a).tolist(), (stretch * b).tolist(), r * width)
+                 for bone, a, b, r in cfg["colliders"]]
+    result = dict(cfg, planes=planes, colliders=colliders, Radius=cfg["Radius"] * width,
+                  dummy=cfg["dummy"] * float(length),
+                  dummy_direction={tip: (direction / length).tolist()})
+    return result, {b: stretch * positions[b] for b in bones}
+
+
 def limit_axis(rotation):
     pitch,yaw,roll = np.deg2rad(np.frombuffer(rotation, "<f4"))
     cp,cy,cr = np.cos([pitch,yaw,roll])
@@ -95,7 +122,7 @@ def plane_limits(names, data, bind, root):
         shape,pos = properties(names,data,pos)
         driver = bone_name(names,shape["DrivingBone"][1])
         if driver not in bind:
-            warn(f"{root} 配饰平面没有匹配的驱动骨 {driver}")
+            warn(f"{root} 物理平面没有匹配的驱动骨 {driver}")
             continue
         matrix = bind[driver]
         center = matrix[:3,:3] @ (np.frombuffer(shape["OffsetLocation"][1],"<f4")*.01)
@@ -129,38 +156,46 @@ def node_profiles(asset, doc, binary, *, hair=False, accessory=False):
             if not scalar("bAlphaBoolEnabled","?") or not scalar("Alpha","f"):
                 continue
             config = settings(names,properties(names,row["PhysicsSettings"][1])[0])
-            if accessory:
+            # Clothing uses the same KawaiiPhysics node as mounted hair. Some
+            # garment nodes have non-constant limits and external curve assets.
+            if "PlanarLimits" in row and (accessory or not hair):
                 config["planes"] = plane_limits(names,row["PlanarLimits"][1],bind,root)
-            if hair or accessory:
-                config["curves"] = {}
-                for field in ("Damping","WorldDampingLocation","WorldDampingRotation","Stiffness","Radius","LimitAngle"):
-                    entry = row.get(field+"CurveData")
-                    if not entry:
-                        continue
+            config["curves"] = {}
+            for field in ("Damping","WorldDampingLocation","WorldDampingRotation","Stiffness","Radius","LimitAngle"):
+                entry = row.get(field+"CurveData")
+                if not entry:
+                    continue
+                try:
                     curve = properties(names, entry[1])[0]
                     ref, = struct.unpack("<i",curve["ExternalCurve"][1])
                     keys = (external_keys(*override_reference(header,names,ref)) if ref < 0
                             else curve_keys(names,curve["EditorCurveData"][1]))
-                    if keys:
-                        config["curves"][field] = keys
+                except (OSError,KeyError,ValueError,struct.error) as exc:
+                    warn(f"{asset.stem}/{root}：{field} 曲线读取失败，保留基础参数：{exc}")
+                    continue
+                if keys:
+                    config["curves"][field] = keys
             limits = []
+            unresolved = []
             for key in ("SphericalLimits","CapsuleLimits"):
                 arr = row[key][1]
                 off = 53
                 for _ in range(struct.unpack_from("<i",arr)[0]):
                     shape,off = properties(names,arr,off)
                     bone = bone_name(names,shape["DrivingBone"][1])
-                    if bone not in bind:
+                    if bone not in bind and not (bone or "").endswith(("Leg_J", "Leg_J__offset")):
                         continue
                     if key=="SphericalLimits" and not name_at(names,shape["LimitType"][1],0).endswith("::Outer"):
                         warn(f"{obj}/{root}：内向球体限制尚未接入")
                         continue
-                    transform = bind[bone][:3,:3]
+                    transform = bind[bone][:3,:3] if bone in bind else np.eye(3)
                     center = transform @ (np.frombuffer(shape["OffsetLocation"][1],"<f4")*.01)
                     axis = limit_axis(shape["OffsetRotation"][1])
                     half = transform @ axis * struct.unpack("<f",shape.get("Length",(None,bytes(4)))[1])[0]*.005
                     radius = struct.unpack("<f",shape["Radius"][1])[0]*.01
-                    limits.append((bone,(center-half).tolist(),(center+half).tolist(),radius))
+                    target = limits if bone in bind else unresolved
+                    target.append((bone,(center-half).tolist(),(center+half).tolist(),radius))
+            config["unresolved"] = unresolved
             excluded = row["ExcludeBones"][1]
             offset,ignored = 53,set()
             for _ in range(struct.unpack_from("<i",excluded)[0]):
@@ -204,3 +239,43 @@ def linked_profile(part_name,mesh_name):
     except (OSError,ValueError,IndexError,KeyError,struct.error) as exc:
         warn(f"{mesh_name}：骨骼物理读取失败：{exc}")
     return None,{},{}
+
+
+def equipped_profile(part, mesh, meshes):
+    """Resolve leg capsules on a sibling skin without changing the cached blueprint."""
+    blueprint, profiles, positions = linked_profile(part, mesh)
+    if not any(row.get("unresolved") for row in profiles.values()):
+        return blueprint, profiles, positions
+    extra = tuple((slot, meshes[slot]) for slot in ("lower","shoes","underwear")
+                  if meshes.get(slot) and meshes[slot] != mesh)
+    return _shared_profile(part, mesh, extra)
+
+
+@lru_cache(maxsize=32)
+def _shared_profile(part, mesh, extra):
+    blueprint, profiles, positions = linked_profile(part, mesh)
+    drivers = {}
+    needed = {h[0] for row in profiles.values() for h in row.get("unresolved", [])}
+    for slot, other in extra:
+        if not needed:
+            break
+        try:
+            names, matrices = frames(*load(other))
+        except (KeyError, ValueError, OSError) as exc:
+            warn(f"{mesh}：无法校验 {other} 的碰撞骨骼：{exc}")
+            continue
+        for name, frame in zip(names, matrices):
+            if name in needed:
+                drivers[name] = slot, (B @ frame @ U)[:3,:3]
+                needed.remove(name)
+    resolved = {}
+    for root, cfg in profiles.items():
+        hulls, slots = list(cfg["colliders"]), {}
+        for name, a, b, radius in cfg.get("unresolved", []):
+            if name in drivers:
+                slots[name], rotation = drivers[name]
+                hulls.append((name, (rotation @ a).tolist(), (rotation @ b).tolist(), radius))
+        resolved[root] = dict(cfg, colliders=hulls, collider_slots=slots)
+    if needed:
+        warn(f"{mesh}：缺少骨链碰撞驱动 {', '.join(sorted(needed))}")
+    return blueprint, resolved, positions

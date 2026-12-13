@@ -11,7 +11,11 @@ foreach ($control in $layout.SelectNodes('//*[@*[local-name()="Name"]]')) {
     $ui[$name] = $window.FindName($name)
 }
 $outputFolder = Join-Path $env:BP_STUDIO_HOME 'output'
-$ui.SavePath.Text = [string]$env:BP_SAVE
+if ([IO.Path]::GetExtension([string]$env:BP_SAVE) -eq '.blend') {
+    $ui.BlendPath.Text = $env:BP_SAVE
+} else {
+    $ui.SavePath.Text = [string]$env:BP_SAVE
+}
 $ui.BlenderPath.Text = [string]$Paths.blender
 $ui.UModelPath.Text = [string]$Paths.umodel
 $ui.PaksPath.Text = [string]$Paths.paks
@@ -88,6 +92,26 @@ function Restart-Studio {
     $window.Close()
 }
 
+try {
+    $update.previous = Get-StudioRollback $env:BP_STUDIO_HOME $studioScripts -Clean
+    if ($update.previous) { $ui.Rollback.Visibility = 'Visible' }
+} catch { Write-Verbose $_ } # In-use/readonly history must never block an export.
+
+$ui.Rollback.Add_Click({
+    if (!$update.previous -or $jobState.process -or $update.job -or $update.installed) { return }
+    $question = (Tr 'RollbackConfirm') -f $version,$update.previous.Tag
+    if ([Windows.MessageBox]::Show($window, $question, 'BP Character Studio', 'YesNo', 'Question', 'No') -ne 'Yes') { return }
+    try {
+        Restore-StudioVersion $env:BP_STUDIO_HOME $studioScripts $update.previous
+        $update.installed = $true
+        $update.release = $null
+        $ui.CheckUpdate.Content = (Tr 'Restart')
+        $ui.Inputs.IsEnabled = $false
+        $ui.Start.IsEnabled = $false
+        try { Restart-Studio } catch { Show-Problem (Tr 'Reopen') }
+    } catch { Show-Problem $_.Exception.Message }
+})
+
 $ui.CheckUpdate.Add_Click({
     if ($jobState.process -or $update.job) { return }
     try {
@@ -102,6 +126,7 @@ $ui.CheckUpdate.Add_Click({
             else { Receive-StudioUpdate $rootDir $release }
         }
         $update.action = $action
+        $ui.Rollback.IsEnabled = $false
         $ui.CheckUpdate.IsEnabled = $false
         $ui.Start.IsEnabled = $false
         $ui.Language.IsEnabled = $false
@@ -139,6 +164,7 @@ $updateTimer.Add_Tick({
     } finally {
         Remove-Job -Job $job -Force
         $update.job = $null
+        $ui.Rollback.IsEnabled = !$update.installed
         $ui.CheckUpdate.IsEnabled = $true
         $ui.Start.IsEnabled = !$update.installed
         $ui.Language.IsEnabled = $true
@@ -322,7 +348,10 @@ function Get-CharacterCard($row, $path, $digest, $slot) {
     }
     if (!$photo) {
         $source = Tr 'Rendered'
-        $photo = Read-LocalPortrait (Join-Path $env:BP_STUDIO_HOME "character-cache\portraits\$digest-$slot.png")
+        foreach ($folder in '.c\p','character-cache\portraits') {
+            $photo = Read-LocalPortrait (Join-Path $env:BP_STUDIO_HOME "$folder\$digest-$slot.png")
+            if ($photo) { break }
+        }
     }
     $symbol = ''
     if (!$photo) { $source = Tr 'Missing'; $symbol = [string][char]0xE77B }
@@ -374,7 +403,7 @@ function Update-CharacterList {
             for ($i = 0; $i -lt $rows.Count; $i++) {
                 [void]$choice.Items.Add((Get-CharacterCard $rows[$i] $path $digest ($i+1)))
             }
-            $hint = (Tr 'Hint') -f $rows.Count
+            $hint = (Tr 'Hint') -f $rows.Count, ([IO.File]::GetLastWriteTime($path).ToString('yyyy-MM-dd HH:mm'))
             $choice.SelectedIndex = if ($previousDigest -eq $digest -and $previous -ge 0) { $previous } else { 0 }
             $rosterState.digest = $digest
             $rosterState.count = $rows.Count
@@ -396,10 +425,18 @@ function Start-Export([bool]$portraits) {
     $feedback.outlines = [bool]$ui.Outlines.IsChecked
     $ui.Feedback.IsEnabled = $true
     $ui.SendFeedback.IsEnabled = !$upload.task
-    $save = Full-File $ui.SavePath.Text (Tr 'Json')
-    if ([IO.Path]::GetExtension($save) -ne '.json') { throw (Tr 'Ext') }
-    if (!$rosterState.count) { throw (Tr 'InvalidSave') }
-    $feedback.save = $save
+    $fromBlend = [bool]$ui.FromBlend.IsChecked
+    if ($fromBlend) {
+        $save = Full-File $ui.BlendPath.Text (Tr 'BlendFile')
+        if ([IO.Path]::GetExtension($save) -ne '.blend') { throw ((Tr 'Invalid') -f (Tr 'BlendFile')) }
+        $actions = $ui.BlendActions.IsChecked
+    } else {
+        $actions = $ui.GameActions.IsChecked
+        $save = Full-File $ui.SavePath.Text (Tr 'Json')
+        if ([IO.Path]::GetExtension($save) -ne '.json') { throw (Tr 'Ext') }
+        if (!$rosterState.count) { throw (Tr 'InvalidSave') }
+        $feedback.save = $save
+    }
     $blender = Full-File $ui.BlenderPath.Text (Tr 'BlenderFile')
     $umodel = Full-File $ui.UModelPath.Text (Tr 'UModelFile')
     $paks = Find-Paks @($ui.PaksPath.Text.Trim().Trim('"'))
@@ -410,14 +447,18 @@ function Start-Export([bool]$portraits) {
     $scriptFile = Join-Path $studioScripts 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
-    $info.Arguments = '--background --factory-startup --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
-    if ($ui.CharacterChoice.SelectedIndex -lt 0) { throw (Tr 'InvalidSave') }
-    $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
-    if ($portraits) { $info.Arguments += " --portraits-only" }
-    if ($index -gt 0) {
-        $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
-    } elseif ($portraits) {
-        $info.Arguments += " --save-sha256 $($rosterState.digest)"
+    $info.Arguments = '--background --factory-startup --disable-autoexec --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
+    if ($fromBlend) {
+        $info.Arguments += ' --from-blend'
+    } else {
+        if ($ui.CharacterChoice.SelectedIndex -lt 0) { throw (Tr 'InvalidSave') }
+        $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
+        if ($portraits) { $info.Arguments += " --portraits-only" }
+        if ($index -gt 0) {
+            $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
+        } elseif ($portraits) {
+            $info.Arguments += " --save-sha256 $($rosterState.digest)"
+        }
     }
     $info.WorkingDirectory = $studioScripts
     $info.UseShellExecute = $false
@@ -431,7 +472,7 @@ function Start-Export([bool]$portraits) {
     $info.EnvironmentVariables['BP_UMODEL'] = $umodel
     $info.EnvironmentVariables['BP_EXPORT_VRC'] = if ($ui.ExportVRC.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_FIXED_GAZE'] = if ($ui.FixedGaze.IsChecked) { '1' } else { '0' }
-    $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($ui.GameActions.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($actions) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
@@ -562,6 +603,16 @@ function Submit-Feedback([bool]$online) {
 $ui.Feedback.Add_Click({ Submit-Feedback $false })
 $ui.SendFeedback.Add_Click({ Submit-Feedback $true })
 
+$ui.FromBlend.Add_Checked({
+    $jobState.saveVRC = $ui.ExportVRC.IsChecked
+    $ui.ExportVRC.IsChecked = $true
+    $ui.Start.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, 'T.BlendStart')
+})
+$ui.FromSave.Add_Checked({
+    $ui.ExportVRC.IsChecked = $jobState.saveVRC
+    $ui.Start.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, 'T.Start')
+})
+$ui.BrowseBlend.Add_Click({ Browse-File $ui.BlendPath (Tr 'BrowseBlend') ((Tr 'BlendFile') + '|*.blend') })
 $ui.SavePath.Add_TextChanged({ Update-CharacterList })
 $ui.BrowseSave.Add_Click({ Browse-File $ui.SavePath (Tr 'SelectSave') ((Tr 'Json') + '|*.json') })
 $ui.BrowseBlender.Add_Click({ Browse-File $ui.BlenderPath (Tr 'SelectBlender') 'Blender|blender.exe' })
@@ -648,6 +699,7 @@ $window.Add_Closing({
         Show-Problem (Tr 'WaitExport')
     }
 })
+if ($ui.BlendPath.Text) { $ui.FromBlend.IsChecked = $true }
 $ui.Language.SelectedIndex = $preferred
 Set-StudioLanguage $preferred
 $ui.Language.Add_SelectionChanged({

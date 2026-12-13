@@ -1,5 +1,47 @@
-"""Resolve the ordinary eye and brow poses for the selected game parts."""
+"""Resolve eye and brow poses and fit the selected eyelids in bind space."""
 from paths import warn
+
+
+# Source primitive indices, before joining skin patches or splitting UVs.
+# The sclera uses the mouth atlas, but only in the eye mesh. Never apply
+# these offsets to a mouth part or to a different revision of the topology.
+_CORNER_LAYOUTS = {
+    ("SK_CH_F100_eye_01_004", "M_CH_skin_F100_fac_01"): (552, "f00f508093472654"),
+    ("SK_CH_F300_eye_02_005", "M_CH_skin_F300_fac_02"): (600, "098f202c3e23b056"),
+    ("SK_CH_F300_eye_02_005", "M_CH_F000_mouth"): (339, "0a80578e4523aea1"),
+}
+
+
+def fit_eye_corners(mesh, material, positions, indices):
+    """Fit local copies before axis conversion, preserving vertex order and weights."""
+    import hashlib
+    import numpy as np
+
+    layout = _CORNER_LAYOUTS.get((mesh, material))
+    if layout is None:
+        return indices
+    signature = hashlib.sha256(indices.astype("<u4", copy=False).tobytes()).hexdigest()[:16]
+    if (len(positions), signature) != layout:
+        warn(f"{mesh} / {material}：眼部网格布局已变更，跳过该分区的眼角微调")
+        return indices
+
+    if material == "M_CH_F000_mouth":
+        # Two rigid supports per side protrude through the moving outer fold.
+        # Local +Z points out of the face. Leave the moving sclera rim intact.
+        positions[[290, 334], 2] -= .0015
+        positions[[156, 71], 2] -= .0007
+        return indices
+
+    # Close the three-edge openings with the opposite winding to their rims.
+    # F300's inner openings share a vertex with another boundary loop.
+    if mesh == "SK_CH_F100_eye_01_004":
+        caps = ((67, 74, 64), (430, 416, 412))
+    else:
+        caps = ((360, 212, 377), (433, 592, 593))
+        # Local +X is up. Give the folded skin a little overlap on tight
+        # closures without moving the visible lash line in the neutral pose.
+        positions[[527, 528, 297, 298]] += (.00065, 0, .000325)
+    return np.concatenate((indices.ravel(), np.asarray(caps, dtype=indices.dtype).ravel())).reshape(-1, 1)
 
 
 def neutral_poses(packages, cache, exe, pak):
@@ -59,7 +101,8 @@ def upper_lid_shading(values, indices, bone_names):
     points = values["POSITION"]
     faces = indices.reshape(-1, 3)
     mask = np.zeros(len(points), dtype="<f4")
-    # Treat UV splits as connected when classifying the original eye section.
+    # Rejoin UV splits across a full edge. Some lids touch the supporting
+    # skin at a single coincident point, which must not weld the two islands.
     ids = np.unique(points.round(6), axis=0, return_inverse=True)[1].ravel()
     parent = np.arange(len(points))
 
@@ -69,10 +112,16 @@ def upper_lid_shading(values, indices, bone_names):
             i = parent[i]
         return i
 
-    for a, b, c in ids[faces]:
+    edges = {}
+    for a, b, c in faces:
         parent[root(b)] = parent[root(c)] = root(a)
+        for i, j in ((a, b), (b, c), (c, a)):
+            x, y = ids[i], ids[j]
+            if x != y:
+                edge = (min(x, y), max(x, y))
+                parent[root(edges.setdefault(edge, i))] = root(i)
     groups = defaultdict(list)
-    for i, vertex in enumerate(ids[faces[:, 0]]):
+    for i, vertex in enumerate(faces[:, 0]):
         groups[root(vertex)].append(i)
 
     support, islands = [], []
@@ -89,7 +138,10 @@ def upper_lid_shading(values, indices, bone_names):
         else:
             local = bones - {"Head_J", "Head_J__offset"}
             for side in ("L_", "R_"):
-                pattern = side + r"(?:eyerush_(?:root|mid|tips)|eyelid_up\d+|eyeblow\d+)"
+                # The native secondary weights include side lids, centre
+                # brows and, on some lash folds, iris/highlight controls.
+                pattern = side + (r"(?:eyerush_(?:root|mid|tips)|eyelid_(?:up|side)\d+|"
+                                  r"eyeblow(?:\d+|_c)|eyelash_up\d+|iris|eye_highlight\d+)")
                 # Mirrored lids can share a few influences with the opposite lash root.
                 opposite = "R_" if side == "L_" else "L_"
                 if {side+"eyerush_mid", side+"eyerush_root"} <= local and all(

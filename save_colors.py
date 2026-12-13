@@ -4,7 +4,8 @@ import json
 import re
 import struct
 from paths import iris_texture_stem, ROOT, CACHE, selected_texture, material_asset, warn
-from materials import textures
+from materials import clothing_layers, hair_extension, textures
+from part_presets import color_label
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
 
@@ -54,46 +55,109 @@ VECTOR = re.compile(r"Name=BaseColor_(Black|Red|Green|Blue)\s*\}\s*ParameterValu
 
 
 def skin_rgb(part):
-    # Nine hue rows of seven brightness swatches, followed by a reserved entry.
-    hue = part.get("parts_color_id")
-    value = part.get("parts_color_v", 0)
-    if isinstance(hue, int) and isinstance(value, int) and 0 <= hue < 9 and 0 <= value < 7:
-        return PALETTE["skin"].get(str(hue * 7 + value))
-    return None
+    from makeup import swatch_index
+    index = swatch_index(part)
+    return PALETTE["skin"].get(str(index)) if index is not None else None
 
 
 def authored_colors(name):
-    props = material_asset(CACHE, name, ".props.txt")
-    if props is None:
-        return {}
-    return {key:tuple(map(float,rgb)) for key,*rgb in VECTOR.findall(props.read_text(errors="replace"))}
+    colors = {}
+    for props in clothing_layers(name):
+        for key, *rgb in VECTOR.findall(props):
+            colors.setdefault(key, tuple(map(float, rgb)))
+    return colors
+
+
+def garment_region(slot, material, part_name, mesh="", occupied=()):
+    """Classify the imported material, keeping independent linings and hosiery separate."""
+    name = re.sub(r"\.\d{3,}$", "", material.lower())
+    part = part_name.lower()
+    if not part:
+        return None
+    if slot.startswith("accessory"):
+        # Slots already own their imported materials. Several parts reuse a
+        # sibling's mesh or spell 001 as 100 in their material names.
+        family = re.fullmatch(r"(acc_[a-z0-9]+_[a-z0-9]+)_\d+_\d+", part)
+        if family and "_" + family[1] + "_" in name:
+            return "main"
+        return "main" if "_" + part + "_" in name + "_" else None
+    # Use the actual selected mesh as well as the save key (high heels,
+    # underwear aliases and alternate body meshes can have different names).
+    stems = {part}
+    ref = re.fullmatch(r"sk_ch_[fm]\d{3}_(.+)", mesh.lower())
+    if ref:
+        stems.add(ref[1])
+    stems = {re.sub(r"_hl_*$", "", stem) for stem in stems}
+    # A dress can own the skirt, shoes or gloves. Keep separate equipment
+    # independent, even if two slots use the same costume family.
+    for target, prefix in (("lower", "bdl_"), ("gloves", "glv_"), ("shoes", "sho_")):
+        if target in occupied:
+            stems.update(prefix + k[4:] for k in tuple(stems) if k.startswith(("bdu_", "bdl_")))
+    for stem in stems:
+        if name.endswith("_" + stem + "_socks"):
+            return "stocking"
+        if re.search("_" + re.escape(stem) + r"(?:_hl_*)?(?:_out|_outer|_[ab])?$", name):
+            return "main"
+    return None
+
+
+def adjusted_ink(rgb, part, ranges):
+    saturation = part.get("parts_color_s", 0)
+    value = part.get("parts_color_v", 0)
+    if not (saturation or value):
+        return rgb
+    index = part.get("parts_color_id")
+    if not isinstance(index, int) or not 0 <= index < len(ranges):
+        warn(f"{part.get('parts_name')}：色号 {index} 缺少染色调整范围，保留预设色")
+        return rgb
+    lo_s, hi_s, lo_v, hi_v = ranges[index]
+    h, s, v = colorsys.rgb_to_hsv(*rgb)
+    def slider(step, current, low, high):
+        if not step:
+            return current
+        if not isinstance(step, (int, float)) or not -4 <= step <= 4:
+            warn(f"{part.get('parts_name')}：染色档位 {step} 超出范围，保留该项预设值")
+            return current
+        return low + (high - low) * (step + 4) / 8
+    return colorsys.hsv_to_rgb(h, slider(saturation, s, lo_s, hi_s), slider(value, v, lo_v, hi_v))
+
+
+def undyed_material(part, authored, preset, primary):
+    if (not authored or part.get("parts_color_id") != 0 or part.get("parts_color_s")
+            or part.get("parts_color_v")):
+        return False
+    if all(k in authored for k in CHANNELS):
+        return True
+    # A material may only override channels its ID texture actually uses.
+    # The all-white Default row is neutral, even if only one channel is painted.
+    return bool(primary and preset and all(tuple(rgb) == (1., 1., 1.) for rgb in preset))
 
 
 def costume_inks(part, authored, preset, primary, ranges=()):
-    if (part.get("parts_color_id")==0 and not part.get("parts_color_s")
-            and not part.get("parts_color_v") and all(k in authored for k in CHANNELS)):
-        return [authored[k] for k in CHANNELS]
+    if undyed_material(part, authored, preset, primary):
+        return [authored.get(k, (1., 1., 1.)) for k in CHANNELS]
     if primary and preset:
         # UE preset slots 1..4 correspond to black, blue, green, red mask regions.
         black, blue, green, red = preset
-        color_id = part.get("parts_color_id")
-        brightness = part.get("parts_color_v",0)
-        if brightness and isinstance(color_id,int) and 0 <= color_id < len(ranges) and -4 <= brightness <= 4:
-            low, high = ranges[color_id]
-            hue, saturation, _ = colorsys.rgb_to_hsv(*black)
-            black = colorsys.hsv_to_rgb(hue, saturation, low+(high-low)*(brightness+4)/8)
-        return [black, red, green, blue]
-    main = tint(part, "costume")
+        # The independent trim swatches have no slider range of their own.
+        return [adjusted_ink(black, part, ranges), red, green, blue]
+    if not primary and authored:
+        return [authored.get(k, (1., 1., 1.)) for k in CHANNELS]
+    main = PALETTE["costume"].get(str(part.get("parts_color_id")))
+    if main is not None:
+        main = adjusted_ink(main, part, ranges)
     use_defaults = part.get("parts_color_id")==0 or not primary
     return [authored.get(k, main) if use_defaults or k!="Black" else main for k in CHANNELS]
 
 
-def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
+def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=None, occupied_by=None):
     import bpy
     import numpy as np
     from dye_textures import bake
     from part_presets import costume_ranges
     ranges = costume_ranges(CACHE)
+    meshes = meshes or {}
+    occupied_by = occupied_by or {}
     ear_materials = {mat: obj for obj in bpy.context.scene.objects
                      if obj.type == "MESH" and obj.get("bp_slot") == "head_back"
                      for mat in obj.data.materials if mat}
@@ -106,13 +170,23 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 continue
             name = mat.name
             lower = re.sub(r"\.\d{3}$", "", name).lower()
-            if "outline" in lower:
+            if "outline" in lower or lower.startswith("dummy_material_"):
+                continue
+            if mat.get("bp_glasses"):
+                lens = json.loads(mat["bp_glasses"])
+                mat["bp_color_source"] = "M_CH_Glasses"
+                mat["bp_color_record"] = json.dumps({"source": "M_CH_Glasses", "colors": [lens["tint"][:3]],
+                                                     "opacity": lens["tint"][3], "maps": {"LensTexture": lens["mask"]}})
+                mat["bp_saved_tint"] = True
                 continue
             maps = textures(name)
+            extension = slot.startswith("accessory") and hair_extension(name)
+            hair = slot == "hair" or extension
             part = a.get(slot, {})
             eye = re.search(r"_eye_([lr])_", lower)
             shadow = None
             source = "save palette (approximate)"
+            details = {}
             if eye:
                 part = a["eye_left" if eye[1]=="l" else "eye_right"]
                 iris = re.fullmatch(r"[fm]_Iris_(\d+)", part["parts_name"], re.I)
@@ -135,8 +209,17 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 source = "skin hue/brightness table"
                 authored = authored_colors(name)
                 inks = [base] + [authored.get(k,base) for k in CHANNELS[1:]]
-            elif slot == "hair":
+            elif hair:
                 from hair_palette import hair_channels
+                if extension:
+                    from hair_shader import bind_coordinates
+                    if not obj.data.attributes.get("bp_hair_bind_cm"):
+                        bind_coordinates(obj)
+                    part = a.get("hair", {})
+                    details["region"] = "HairExte"
+                    # A blank SP is shared by costume surfaces, not a hair highlight atlas.
+                    if maps.get("Highlight mask") and maps["Highlight mask"].stem.lower() == "default_sp":
+                        maps.pop("Highlight mask")
                 inks = [tint(part,"hair",f"parts_color_{i}") for i in (1,2,3,1)]
                 if hair_tables:
                     base = hair_channels(hair_tables,part,"HairBaseColorLUT")
@@ -146,28 +229,39 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         for channel, color in zip(CHANNELS,shadow):
                             mat[f"bp_hair_shadow_{channel}"] = list(color)
                         source = "game hair LUT and channel adjustments"
-            elif slot in {"upper","lower","gloves","shoes","underwear","hat"} or slot.startswith("accessory"):
+            elif slot in {"upper","lower","gloves","shoes","underwear","underwear_upper","hat"} or slot.startswith("accessory"):
                 part_name = part.get("parts_name","").lower()
-                primary = bool(part_name) and (lower.endswith("_" + part_name) or
-                    (slot.startswith("accessory") and ("_" + part_name + "_") in lower))
+                region = garment_region(slot, lower, part_name, meshes.get(slot, ""), occupied_by.get(slot, ()))
+                primary = region == "main"
                 color_id = part.get("parts_color_id")
-                label = "Default" if color_id == 0 else f"Color{color_id}"
-                preset = presets.get(slot,{}).get(label)
+                label = color_label(color_id)
+                details = {"color_id": color_id, "region": region or "independent",
+                           "material_id": part.get("parts_material_id", 0),
+                           "variant": mat.get("bp_material_variant"),
+                           "saturation": part.get("parts_color_s", 0), "value": part.get("parts_color_v", 0)}
+                palette = presets.get(slot, {})
+                preset = palette.get(label)
                 authored = authored_colors(name)
-                if (color_id == 0 and not part.get("parts_color_s") and not part.get("parts_color_v")
-                        and all(k in authored for k in CHANNELS)):
+                if slot.startswith("accessory") and authored and (
+                        not palette or all(tuple(rgb) == (1., 1., 1.)
+                                           for row in palette.values() for rgb in row)):
+                    # Fixed-color and material-set-only items have no paint
+                    # table or a placeholder table of identical white rows.
+                    primary = False
+                    details["region"] = "fixed"
+                if undyed_material(part, authored, preset, primary):
                     source = "authored undyed material"
                 elif primary and preset:
                     source = f"part preset {label}"
                     if part.get("parts_color_s") or part.get("parts_color_v"):
-                        source += " (dye adjustments unverified)"
+                        source += " (HSV sliders)"
                 elif authored and (color_id == 0 or not primary):
                     source = "authored material channels"
                 inks = costume_inks(part, authored, preset, primary, ranges)
                 # A separate stocking material may share only the garment's red dye region.
                 mask = maps.get("Dye mask")
-                if (slot == "lower" and part_name and lower.endswith("_"+part_name+"_socks")
-                        and mask and mask.stem.lower() == "default_red_id" and preset and color_id != 0):
+                if (region == "stocking" and mask and mask.stem.lower() == "default_red_id"
+                        and preset and color_id != 0):
                     inks[1] = preset[3]
                     source = f"stocking red mask: part preset {label}"
             else:
@@ -177,14 +271,15 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 continue
             if "approximate" in source:
                 warn(f"{name}：使用近似配色")
-            elif "unverified" in source:
-                warn(f"{name}：染色饱和度和明度调整尚未验证")
-            rgb = (*inks[0], 1)
+            effects = json.loads(mat.get("bp_accessory_effects", "{}"))
+            if effects:
+                details["effects"] = effects
+            rgb = (*inks[0], effects.get("opacity", 1.))
             mat.diffuse_color = rgb
             if "Base Color" in maps:
-                hair_mask = (slot == "hair" and "Dye mask" in maps
-                             and maps["Base Color"].stem.upper().endswith("_DI"))
-                grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask else None
+                strands = maps["Base Color"].stem.upper().endswith("_DI")
+                hair_mask = hair and "Dye mask" in maps and (strands or extension)
+                grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask and strands else None
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
                 offset = 0.0
                 if gradient:
@@ -194,10 +289,13 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                         if setting:
                             offset = float(setting[1])
                 from materials import has_upper_shader
-                outfit = (slot in {"upper", "lower", "gloves", "shoes"} or slot.startswith("accessory")) and "skin" not in lower
-                game_upper = outfit and {"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name)
+                outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or slot.startswith("accessory")) and "skin" not in lower and not extension
+                game_upper = outfit and (({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
+                                         or (slot.startswith("accessory") and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
-                     tint_from_mask=hair_mask, gradient=gradient, hair_mesh=hair_mesh, hair_offset=offset,
+                     tint_from_mask=hair_mask, gradient=gradient, hair_offset=offset,
+                     hair_mesh=meshes.get(slot) if extension else hair_mesh,
+                     hair_transform=np.array(obj.matrix_world) if extension and gradient else None,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
                      height_setting=a.get("hair_gradation_height",0),
                      range_setting=a.get("hair_gradation_range",0),
@@ -221,7 +319,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None):
                 from materials import apply_face_detail
                 apply_face_detail(mat, maps, ear=ear_materials.get(mat))
             mat["bp_color_record"] = json.dumps({
-                "source": source, "colors": [[float(value) for value in ink] if ink is not None else None for ink in inks],
+                **details, "source": source, "colors": [[float(value) for value in ink] if ink is not None else None for ink in inks],
                 "maps": {role: path.relative_to(CACHE).as_posix() for role, path in maps.items()}
             }, sort_keys=True)
             mat["bp_color_source"] = source

@@ -1,4 +1,5 @@
 """Match UE4 LOD0 mesh-to-mesh cloth records to the UModel render section."""
+from collections import Counter
 import struct
 import numpy as np
 from face_surface import array
@@ -7,18 +8,56 @@ RECORD = np.dtype([("position","<f4",4),("normal","<f4",4),("tangent","<f4",4),
                    ("indices","<u2",4),("weight","<f4"),("padding","<u4")])
 
 
-def section_bindings(data, doc, binary, xyz):
+def distinct_clothing(assets):
+    """Two named assets may describe the exact same LOD0 solver on one mesh."""
+    unique = []
+    for asset in assets:
+        for other in unique:
+            if (asset.collider == other.collider and asset.override == other.override
+                    and asset.config == other.config and asset.bones == other.bones
+                    and asset.render_data == other.render_data
+                    and asset.maps.keys() == other.maps.keys()
+                    and all(np.array_equal(asset.maps[k],other.maps[k]) for k in asset.maps)
+                    and all(np.array_equal(getattr(asset,k),getattr(other,k)) for k in
+                            ("xyz", "normals", "triangles", "inverse_masses", "self_indices"))):
+                break
+        else:
+            unique.append(asset)
+    return unique
+
+
+def section_bindings(data, doc, binary, xyz, *, relocated=False):
     """Identify bound render sections by their cooked index and verified rest positions."""
     base = 0
     for section, primitive in enumerate(doc["meshes"][0]["primitives"]):
         a = primitive["attributes"]["POSITION"]
         points = array(doc,binary,a)[:,[0,2,1]].copy()
         points[:,1] *= -1
-        result = section_mapping(data, base, points, xyz)
+        result = section_mapping(data, None if relocated else base, points, xyz)
         if result is not None:
             material = doc["materials"][primitive["material"]]["name"]
             yield section,base,material,result
         base += len(points)
+
+
+def resolve_sections(asset, doc, binary, mesh_name, load_source):
+    """Recover a misplaced section only from the named source with an identical cage."""
+    sections = list(section_bindings(asset.render_data, doc, binary, asset.xyz))
+    if any(mapping[-1].any() for _, _, _, mapping in sections):
+        return sections, None
+    source, separator, _ = asset.name.partition("_Clothing")
+    if separator and source.startswith("SK_CH_") and source != mesh_name:
+        for other in load_source(source):
+            if (other.name != asset.name or asset.bones != other.bones
+                    or not np.array_equal(other.xyz, asset.xyz)
+                    or not np.array_equal(other.triangles, asset.triangles)
+                    or not np.array_equal(other.inverse_masses, asset.inverse_masses)
+                    or not np.array_equal(other.maps[1], asset.maps[1])):
+                continue
+            matches = list(section_bindings(other.render_data, doc, binary, asset.xyz, relocated=True))
+            if len(matches) == 1:
+                return matches, source
+    raise ValueError(f"{asset.name} 无可验证的活动布料绑定")
 
 
 def tag_render_vertices(model,slot):
@@ -50,10 +89,10 @@ def tag_render_vertices(model,slot):
 def section_mapping(data, base, points, xyz):
     for influences in (1,5):
         count = len(points)*influences
-        header = struct.pack("<II",base,count)
+        header = struct.pack("<II",base,count) if base is not None else struct.pack("<I",count)
         offset = data.find(header)
         while offset >= 0:
-            start = offset+8
+            start = offset+len(header)
             if start+count*64 <= len(data):
                 records = np.frombuffer(data,RECORD,count,start).reshape(len(points),influences)
                 ids = records["indices"][:,:,:3]
@@ -68,8 +107,11 @@ def section_mapping(data, base, points, xyz):
                     distance = -.01*records["position"][:,:,3]
                     projected = (triangles*bary[:,:,:,None]).sum(2) + normals/np.maximum(norm,1e-12)*distance[:,:,None]
                     error = np.linalg.norm(projected-points[:,None,:],axis=2)
-                    if np.all(error[weight>0] < 1.e-5):
-                        active = weight*(records["indices"][:,:,3]!=65535)
+                    active = weight*(records["indices"][:,:,3]!=65535)
+                    # A variant may change unrelated, fully skinned geometry and
+                    # relocate the hem. Every moving vertex must still match.
+                    check = weight if base is not None else active
+                    if np.any(check>0) and np.all(error[check>0] < 1.e-5):
                         return points,ids,bary,distance,active
             offset = data.find(header,offset+1)
     return None
@@ -102,21 +144,26 @@ def helper_sections(model, binary, clothing):
         v[:,1] *= -1
         tris = array(model,binary,p["indices"]).reshape(-1,3)
         for c in clothing:
-            if len(tris)!=len(c.triangles):
+            if len(tris) not in (len(c.triangles),2*len(c.triangles)):
                 continue
             order = np.argsort(c.xyz[:,0])
             x = c.xyz[order,0]
             indices = []
-            for point in v:
+            used = np.unique(tris)
+            mapping = np.zeros(len(v),dtype=int)
+            for point in v[used]:
                 left,right = np.searchsorted(x,[point[0]-1e-6,point[0]+1e-6])
                 candidates = order[left:right]
                 near = candidates[np.linalg.norm(c.xyz[candidates]-point,axis=1)<1e-6]
                 if len(near)!=1:
                     break
                 indices.append(near[0])
-            if len(indices)==len(v):
-                faces = np.sort(np.asarray(indices)[tris],axis=1)
-                if set(map(tuple,faces))==set(map(tuple,np.sort(c.triangles,axis=1))):
+            if len(indices)==len(used):
+                mapping[used] = indices
+                faces = np.sort(mapping[tris],axis=1)
+                source = Counter(map(tuple,np.sort(c.triangles,axis=1)))
+                copies = len(tris)//len(c.triangles)
+                if Counter(map(tuple,faces)) == {k:n*copies for k,n in source.items()}:
                     hidden.add(j)
                     break
     return hidden

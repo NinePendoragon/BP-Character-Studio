@@ -6,7 +6,7 @@ import sys
 
 def prepare(scene):
     from face_surface import load
-    from garment_bones import linked_profile, chain_settings
+    from garment_bones import equipped_profile, chain_settings, mounted_profile
     from player_parts import SECONDARY_BONE_SLOTS
 
     meshes = json.loads(scene.get("bp_part_meshes", "{}"))
@@ -18,7 +18,7 @@ def prepare(scene):
             continue
         if slot.startswith("accessory") and not mounts.get(slot, {}).get("skinned"):
             continue
-        blueprint, profiles, positions = linked_profile(packages[slot], mesh)
+        blueprint, profiles, positions = equipped_profile(packages[slot], mesh, meshes)
         if not profiles:
             continue
         doc, _ = load(mesh)
@@ -34,10 +34,11 @@ def prepare(scene):
             if children or (len(bones) == 1 and cfg["dummy"] <= 0):
                 skipped.append(f"{blueprint}/{root}: branched chain or missing tip")
                 continue
-            length = float(((positions[bones[1]] - positions[root])**2).sum()**0.5) if len(bones)>1 else 0.
+            cfg, points = mounted_profile(cfg, bones, positions, mounts.get(slot, {}).get("scale"))
+            length = float(((points[bones[1]] - points[root])**2).sum()**0.5) if len(bones)>1 else 0.
             per_joint = []
             if cfg.get("curves"):
-                for overrides in chain_settings(cfg,bones,positions):
+                for overrides in chain_settings(cfg,bones,points):
                     params = cfg | overrides
                     per_joint.append(dict(pull=params["Stiffness"], damping=params["Damping"],
                                           radiusFactor=params["Radius"]/cfg["Radius"] if cfg["Radius"] else 0.,
@@ -45,7 +46,7 @@ def prepare(scene):
                                           worldDampingRotation=params["WorldDampingRotation"]))
             rows.append(dict(perJoint=per_joint, slot=slot, mesh=mesh, blueprint=blueprint, bones=bones, length=length,
                              dummy=cfg["dummy"], direction=cfg["dummy_direction"][bones[-1]],
-                             colliders=cfg["colliders"], planes=cfg.get("planes", []), radius=cfg["Radius"]*.01, angle=cfg["LimitAngle"],
+                             colliderSlots=cfg.get("collider_slots", {}), colliders=cfg["colliders"], planes=cfg.get("planes", []), radius=cfg["Radius"]*.01, angle=cfg["LimitAngle"],
                              gravity=cfg["gravity"], stiffness=cfg["Stiffness"], damping=cfg["Damping"],
                              fps=cfg["target_fps"], worldDampingLocation=cfg["WorldDampingLocation"],
                              worldDampingRotation=cfg["WorldDampingRotation"]))
@@ -83,8 +84,16 @@ def write_bindings(recipe, body, rig, rename, stage):
             result["skipped"].append(row["mesh"] + ": source rig absent")
             continue
 
+        def owner(name):
+            slot = row.get("colliderSlots", {}).get(name)
+            if not slot:
+                return arm
+            return next((s for s in sources if s.get("bp_slot")==slot and name in s.data.bones),None)
+
         def target(name):
-            source = arm
+            source = owner(name)
+            if source is None:
+                return None
             seen = set()
             while source != controls:
                 if (source.name, name) in seen:
@@ -110,7 +119,8 @@ def write_bindings(recipe, body, rig, rename, stage):
 
         mount = Quaternion(arm.get("bp_mount_rotation", (1.,0.,0.,0.)))
         def point(name, offset):
-            src = (arm.matrix_world @ arm.data.bones[name].matrix_local).to_quaternion()
+            part = owner(name)
+            src = (part.matrix_world @ part.data.bones[name].matrix_local).to_quaternion()
             dest = rig.matrix_world @ target(name).matrix_local
             v = dest.translation + dest.to_quaternion() @ (src.inverted() @ mount @ Vector(offset) * scale)
             return [-v.x, v.z, -v.y]

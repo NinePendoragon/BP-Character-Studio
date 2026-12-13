@@ -131,6 +131,12 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=(), *, a
     for point, normal in planes:
         if (result-point).dot(normal) < radius:
             required = min(rest.length, max(-rest.length, radius-(parent-point).dot(normal)))
+            if accessory:
+                # A second projection onto the plane alone can flip a short
+                # tail past its bend limit. Solve both constraints together.
+                projected = constrained_direction(rest, result-parent, normal, required/rest.length, angle)
+                result = parent + Vector(projected.tolist()).normalized()*rest.length
+                continue
             tangent = direction-normal*direction.dot(normal)
             if tangent.length > 1e-8:
                 result = parent+normal*required+tangent.normalized()*math.sqrt(max(0.,rest.length_squared-required**2))
@@ -140,25 +146,25 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=(), *, a
 def bake(action, rig, source, fps):
     from mathutils import Matrix, Quaternion, Vector
     import bpy
-    from garment_bones import linked_profile, chain_settings
+    from garment_bones import equipped_profile, chain_settings, mounted_profile
     from paths import warn
     if source is None or not action.layers or action.frame_end <= action.frame_start:
         return False
     slot = source.get("bp_slot")
     scene = bpy.context.scene
     part = json.loads(scene.get("bp_part_packages","{}")).get(slot)
-    mesh = json.loads(scene.get("bp_part_meshes","{}")).get(slot)
+    meshes = json.loads(scene.get("bp_part_meshes","{}"))
+    mesh = meshes.get(slot)
     if not part or not mesh:
         return False
-    blueprint,profile,positions = linked_profile(part,mesh)
+    blueprint,profile,positions = equipped_profile(part,mesh,meshes)
     if not profile:
         return False
     curves = action.layers[0].strips[0].channelbags[0].fcurves
     mount = Quaternion(source.get("bp_mount_rotation", (1.,0.,0.,0.)))
     branches = {}
     needed = set()
-    def control(name):
-        armature = source
+    def control(name, armature=source):
         seen = set()
         while (armature,name) not in seen:
             seen.add((armature,name))
@@ -192,18 +198,25 @@ def bake(action, rig, source, fps):
         # A separately authored sleeve track takes precedence over simulation.
         if any(curves.find(p.path_from_id("rotation_quaternion"), index=0) for p in bones):
             continue
+        names = [b.name for b in chain]
+        settings, points = mounted_profile(settings, names, positions, source.get("bp_mount_scale"))
         colliders = []
         scale = 1.
         if len(bones)>1:
             import numpy as np
-            length = np.linalg.norm(positions[chain[1].name]-positions[root])
+            length = np.linalg.norm(points[chain[1].name]-points[root])
             if length>1e-6:
                 scale = (bones[1].bone.head_local-bones[0].bone.head_local).length/length
         for name, start, end, radius in settings["colliders"]:
-            driver = control(name)
+            owner = source
+            other = settings.get("collider_slots", {}).get(name)
+            if other:
+                owner = next((o for o in scene.objects if o.type=="ARMATURE" and o.get("bp_slot")==other
+                              and name in o.data.bones), None)
+            driver = control(name,owner) if owner else None
             if driver is None:
                 continue
-            bind = (source.matrix_world @ source.data.bones[name].matrix_local).to_quaternion().inverted()
+            bind = (owner.matrix_world @ owner.data.bones[name].matrix_local).to_quaternion().inverted()
             bind = bind @ mount
             colliders.append((driver.name, bind @ Vector(start)*scale, bind @ Vector(end)*scale, radius*scale))
             needed.add(driver.name)
@@ -220,7 +233,7 @@ def bake(action, rig, source, fps):
         tip = chain[-1].name
         bind_rotation = (source.matrix_world @ source.data.bones[tip].matrix_local).to_quaternion()
         direction = bind_rotation.inverted() @ mount @ Vector(settings["dummy_direction"][tip])
-        per_joint = chain_settings(settings, [b.name for b in chain], positions)
+        per_joint = chain_settings(settings, names, points)
         branches[bones[0].name] = (bones, settings, scale, colliders, direction.normalized(), per_joint, planes)
     if not branches:
         return False
@@ -286,7 +299,7 @@ def bake(action, rig, source, fps):
                 predicted = predicted.lerp(target,1-(1-params["Stiffness"])**(dt*rate))
                 pos = solve_tip(origin, span, predicted, spheres, params["Radius"]*.01*scale,
                                 math.radians(params["LimitAngle"]) if params["LimitAngle"]>0 else math.pi, contacts,
-                                accessory=slot.startswith("accessory"))
+                                accessory=slot.startswith("accessory") or slot in {"upper", "lower"})
                 state[p.name] = pos, old
                 rotation = vector.rotation_difference(matrix.to_3x3().inverted() @ (pos-origin))
                 rows = keys.setdefault(p.name, [])

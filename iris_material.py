@@ -21,8 +21,7 @@ def iris_diffuse(base, mask, inks, coverage):
     return base[..., :3] * (1 + coverage * (color - 1))
 
 
-def emission_color(material):
-    key = "Emissive2Color"
+def emission_color(material, key="Emissive2Color"):
     rgb = r"\{\s*R=([-+.\deE]+),\s*G=([-+.\deE]+),\s*B=([-+.\deE]+)"
     for props in material_chain(material):
         match = re.search(r"Name="+key+r"\s*\}\s*ParameterValue\s*=\s*"+rgb, props)

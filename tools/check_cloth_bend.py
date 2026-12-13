@@ -56,7 +56,22 @@ def unity_sample(body, shoe, rig, scene, out):
     copy.data=body.data.copy()
     scene.collection.objects.link(copy)
     copy.modifiers.clear()
-    cloth,=move_cloth_sections(body,copy,rig,out,select,{},footwear_points(shoe) if shoe is not None else None)
+    cloths=move_cloth_sections(body,copy,rig,out,select,{},footwear_points(shoe) if shoe is not None else None)
+    if not cloths:
+        raise ValueError("No simulated render panels")
+    if len(cloths)==1:
+        write_bend(cloths[0],rig,scene,out)
+        return
+    records=json.loads((out/'Garments.json').read_text())['garments']
+    for i, (cloth, record) in enumerate(zip(cloths,records,strict=True)):
+        folder=out.with_name(out.name+'-layer'+str(i))
+        folder.mkdir(exist_ok=True)
+        record['renderer']='BP_Cloth_0'
+        (folder/'Garments.json').write_text(json.dumps({'garments':[record]}))
+        write_bend(cloth,rig,scene,folder)
+
+
+def write_bend(cloth,rig,scene,out):
     mesh=cloth.data
     mesh.calc_loop_triangles()
     bones=list(rig.pose.bones)
@@ -68,6 +83,8 @@ def unity_sample(body, shoe, rig, scene, out):
     convert=np.array([[-1.,0.,0.,0.],[0.,0.,1.,0.],[0.,-1.,0.,0.],[0.,0.,0.,1.]])
     obj_world=convert @ np.asarray(cloth.matrix_world)
     world=convert @ np.asarray(rig.matrix_world)
+    pivots = [(world @ np.asarray(p.bone.matrix_local))[:3,3] for p in bones]
+    (out/'pivots.bin').write_bytes(pack(pivots))
     with (out/'bend.dat').open('wb') as file:
         file.write(pack([len(mesh.vertices),len(mesh.loop_triangles),len(bones),scene.frame_end],'<i4'))
         for bone in bones:

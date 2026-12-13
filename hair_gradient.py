@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def height_ramp(mesh_name, material, width, height, center, spread, curve, offset=0):
+def height_ramp(mesh_name, material, width, height, center, spread, curve, offset=0, *, transform=None):
     from face_surface import load, array
     doc, binary = load(mesh_name)
     ramp = np.zeros((height, width), dtype=np.float32)
@@ -15,6 +15,11 @@ def height_ramp(mesh_name, material, width, height, center, spread, curve, offse
             uv[:, 1] = 1 - uv[:, 1]
             uv *= (width, height)
             position = array(doc, binary, attrs["POSITION"])
+            if transform is not None:
+                # Extension meshes are local to Head_J. Match the shader's mounted bind positions.
+                from accessory_fit import B
+                mounted = B.T @ transform @ B
+                position = position @ mounted[:3, :3].T + mounted[:3, 3]
             elevation = position[:, 1] * 100
             for tri in array(doc, binary, prim["indices"]).reshape(-1, 3):
                 a, b, c = uv[tri]

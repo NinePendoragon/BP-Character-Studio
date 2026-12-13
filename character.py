@@ -1,8 +1,7 @@
-"""Export a BP save in Blender, optionally selecting a numbered character."""
+"""Build a BP character from a save or convert a saved Studio .blend for VRChat."""
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +10,7 @@ sys.path.insert(0, str(HERE))
 from save_input import appearances
 from studio_progress import progress
 from paths import (CACHE, PAK_DIR, STUDIO_HOME, asset_index, bind_material, iris_texture_stem,
-                   material_dirs, mesh_file, mesh_refs, quality_notes, selected_texture, umodel, warn)
+                   material_dirs, mesh_file, mesh_refs, quality_notes, run_umodel, selected_texture, umodel, warn)
 
 
 def resolve(a):
@@ -218,7 +217,7 @@ def resource_tools():
 def export_mesh_package(exe, cache, pak, package):
     args = [str(exe), "-export", "-gltf", "-game=ue4.27", "-path="+str(pak),
             "-out="+str(cache), *(["-aes="+os.environ["BP_CHARACTER_KEY"]] if os.environ.get("BP_CHARACTER_KEY") else []), package]
-    code = subprocess.run(args, cwd=cache, stdout=subprocess.DEVNULL).returncode
+    code = run_umodel(args, cache)
     asset_index.cache_clear()
     return code
 
@@ -247,7 +246,8 @@ def export_character(appearance, stem, *, portrait=None):
                    (appearance.get(s) or {}).get("parts_name") not in (None, "", "None")]
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import resolve_limb_coverage, underwear_coverage
-    limb_masks = resolve_limb_coverage(parts, costume_packages, cache)
+    occupied_by = {}
+    limb_masks = resolve_limb_coverage(parts, costume_packages, cache, occupied_by=occupied_by)
     limb_cuts = {}
     occupied = sorted((COSTUME & packages.keys()) - costume_packages.keys())
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
@@ -261,7 +261,7 @@ def export_character(appearance, stem, *, portrait=None):
         args = [str(exe), "-export", "-game=ue4.27", "-path="+str(pak), "-out="+str(cache)]
         if key:
             args.append("-aes="+key)
-        subprocess.run(args + [asset], cwd=cache, stdout=subprocess.DEVNULL, check=False)
+        run_umodel(args + [asset], cache)
         asset_index.cache_clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
@@ -269,6 +269,11 @@ def export_character(appearance, stem, *, portrait=None):
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
+    from part_presets import load_part_presets
+    material_sets = {}
+    dye_packages = costume_packages | {s: packages[s] for s in locations}
+    presets = load_part_presets(parts, cache, exe, pak, dye_packages, appearance=appearance,
+                                material_sets=material_sets)
     selected_parts = list(parts.items())
     for completed, (slot, name) in enumerate(selected_parts):
         progress("装配模型部件", completed, len(selected_parts))
@@ -316,6 +321,8 @@ def export_character(appearance, stem, *, portrait=None):
             if owner is None:
                 raise CharacterResourceError(f"{stem}：{slot} / {name} 缺少配饰挂点 {anchor}")
             count = bind_accessory(objects, rig, owner, parts[owner["bp_slot"]], anchor, offset)
+            if rig is not None:
+                rig["bp_mount_scale"] = info["scale"]
             info.update(mesh=name, vertices=count, skinned=rig is not None)
             mounts[slot] = info
             print(f"{slot} {name} → {anchor} ({count} 顶点)", flush=True)
@@ -343,10 +350,22 @@ def export_character(appearance, stem, *, portrait=None):
             for material in obj.data.materials:
                 if not material:
                     continue
-                directory = bind_material(cache, material.name, asset)
+                original = re.sub(r"\.\d{3,}$", "", material.name)
+                variant = material_sets.get(slot, {}).get(original.lower())
+                binding = None
+                if variant:
+                    target = cache / variant.lstrip("/")
+                    if not target.with_suffix(".props.txt").is_file():
+                        export_texture(variant)
+                    if target.with_suffix(".props.txt").is_file():
+                        binding = target
+                        original = target.name
+                        material["bp_material_variant"] = variant
+                    else:
+                        warn(f"{material.name}：未找到材质变体 {variant}，保留基础材质")
+                directory = bind_material(cache, material.name, asset, variant=binding)
                 if material.get("bp_diffuse"):
                     continue
-                original = re.sub(r"\.\d{3,}$", "", material.name)
                 definitions = asset_index(cache).get(os.path.normcase(original + ".mat"), ())
                 if directory:
                     definitions = [p for p in definitions if p.parent == directory]
@@ -369,6 +388,12 @@ def export_character(appearance, stem, *, portrait=None):
                     material["bp_diffuse"] = paths[0].stem
     progress("装配模型部件", len(selected_parts), len(selected_parts))
     progress("重建面部与骨骼")
+    for slot, variants in material_sets.items():
+        applied = {mat.get("bp_material_variant") for obj in bpy.context.scene.objects
+                   if obj.type == "MESH" and obj.get("bp_slot") == slot
+                   for mat in obj.data.materials if mat}
+        if variants and not applied.intersection(variants.values()):
+            warn(f"{slot}：材质变体与当前网格没有匹配的分区，保留基础材质")
     bpy.context.scene["bp_part_packages"] = json.dumps(packages)
     bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
     if inner_mesh:
@@ -419,20 +444,18 @@ def export_character(appearance, stem, *, portrait=None):
     from lash_mask import apply as cut_lashes
     from clothing_fit import bind_shoe_stockings, covered_stockings, covered_underwear, mask_covered_cloth
     from assemble import add_pose_controls, join_character
-    from part_presets import load_part_presets
     from hair_shader import bind_coordinates
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH" and obj.get("bp_slot") == "hair":
             bind_coordinates(obj)
-    presets = load_part_presets(parts, cache, exe, pak, costume_packages |
-                                {s: packages[s] for s in mounts})
     from hair_palette import load_hair_tables
     hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
     from save_colors import load_game_palette
     eye_rows = load_game_palette(cache, exe, pak)
-    apply_colors(appearance, presets, hair_tables, eye_rows, parts.get("hair"))
+    apply_colors(appearance, presets, hair_tables, eye_rows, parts.get("hair"),
+                 meshes=parts, occupied_by=occupied_by)
     from makeup import apply as apply_makeup
-    apply_makeup(appearance, cache, export_texture, exe, pak)
+    makeup_layers = apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
     covered_socks = covered_stockings(bpy.context.scene, limb_cuts)
     bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
@@ -442,7 +465,7 @@ def export_character(appearance, stem, *, portrait=None):
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
-    apply_shadow_tables(bpy.context.scene)
+    apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"))
     mark_surfaces(bpy.context.scene)
     body = join_character()
     link_character_shadows(bpy.context.scene, preview_sun, body)
@@ -473,6 +496,8 @@ def export_character(appearance, stem, *, portrait=None):
         render_portrait(body, portrait)
         return
     controls = add_pose_controls(body)
+    from garment_motion import neutral_cloth_transforms
+    cloth_shape = neutral_cloth_transforms(body)
     if mounts:
         from garment_bones import linked_profile
         for slot, info in mounts.items():
@@ -571,7 +596,7 @@ def export_character(appearance, stem, *, portrait=None):
               "outlines": {"enabled": outlines_enabled, "available_faces": outline_faces,
                            "evaluated_faces": visible_outlines, "body_post_enabled": body_post_enabled,
                            "body_post_materials": body_ink_materials},
-              "selected_textures": selected,
+              "selected_textures": selected, "makeup": makeup_layers,
               "warnings": sorted(quality_notes)}
     if accessories:
         report["accessories"] = mounts
@@ -581,7 +606,8 @@ def export_character(appearance, stem, *, portrait=None):
         report["game_actions"] = actions
     progress("准备衣物物理")
     from garment_motion import install as install_garment_motion
-    install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")))
+    install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")),
+                           cloth_shape=cloth_shape)
     report["warnings"] = sorted(quality_notes)
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
     progress("打包贴图并保存 Blender 模型")
@@ -599,10 +625,73 @@ def export_character(appearance, stem, *, portrait=None):
         print("BP_STUDIO_MODEL " + json.dumps({"path": str(dest.resolve()), "warnings": report["warnings"]}, ensure_ascii=True), flush=True)
 
     if os.environ.get("BP_EXPORT_VRC") == "1":
-        from vrc.studio_export import export_package
-        target, notes = export_package(dest, want_actions)
-        if os.environ.get("BP_STUDIO_GUI") == "1":
-            print("BP_STUDIO_MODEL " + json.dumps({"path": str(target.resolve()), "warnings": notes}), flush=True)
+        package_vrc(dest, want_actions)
+
+
+def package_vrc(model, actions, *, output=None):
+    from vrc.studio_export import export_package
+    target, notes = export_package(model, actions, output=output)
+    if output is not None:
+        notes.extend(sorted(quality_notes))
+    if os.environ.get("BP_STUDIO_GUI") == "1":
+        print("BP_STUDIO_MODEL " + json.dumps({"path": str(target.resolve()), "warnings": notes}), flush=True)
+
+
+def prepare_blend_references(scene):
+    """Restore only the reference data used for facial poses and secondary bones."""
+    from player_parts import SECONDARY_BONE_SLOTS
+    parts = json.loads(scene["bp_part_meshes"])
+    packages = json.loads(scene["bp_part_packages"])
+    report = json.loads(scene.get("bp_export_report", "{}"))
+    mounts = json.loads(scene.get("bp_accessories", "{}"))
+    if not all(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_]+", name)
+               for name in (*parts.values(), *packages.values())):
+        raise ValueError("角色部件名称无效，请使用 BP Character Studio 导出的 .blend 文件。")
+    required = {"upper", "line", "eye", "nose", "mouth", "brow"}
+    if not required <= parts.keys() or not {"eye", "brow", "mouth"} <= packages.keys():
+        raise ValueError("角色缺少面部部件记录，请从存档重新导出角色。")
+    exe, cache, pak, _ = resource_tools()
+    mesh_refs.clear()
+    asset_index.cache_clear()
+    quality_notes.clear()
+    for slot in sorted((parts.keys() & SECONDARY_BONE_SLOTS) | required):
+        if slot.startswith("accessory") and not mounts.get(slot, {}).get("skinned"):
+            continue
+        name = parts[slot]
+        relative = report.get("meshes", {}).get(slot)
+        if relative:
+            if (not re.fullmatch(r"Game/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_]+\.gltf", relative)
+                    or Path(relative).stem != name):
+                raise ValueError(f"{slot} 的源网格记录无效，请重新导出角色。")
+            mesh_refs[name] = "/" + relative.removesuffix(".gltf")
+        if mesh_file(name, required=False) is None:
+            export_mesh_package(exe, cache, pak, mesh_refs.get(name, name))
+            if relative and mesh_file(name, required=False) is None:
+                export_mesh_package(exe, cache, pak, name)
+            if mesh_file(name, required=False) is None:
+                raise ValueError(f"缺少表情或物理参考网格 {name}，请检查游戏版本、UModel 和 Paks 路径。")
+
+
+def convert_blend(model):
+    """Read a saved Studio character in this disposable process. Never save over it."""
+    import bpy
+    from vrc.studio_export import validate_scene
+
+    if model.suffix.lower() != ".blend" or not model.is_file():
+        raise ValueError("请选择已保存的 BP Character Studio 角色 .blend 文件。")
+    model = model.resolve()
+    progress("读取 Blender 角色")
+    result = bpy.ops.wm.open_mainfile(filepath=str(model), load_ui=False, use_scripts=False)
+    if "FINISHED" not in result or Path(bpy.data.filepath).resolve() != model:
+        raise ValueError("Blender 未能打开所选文件。")
+    actions = os.environ.get("BP_GAME_ACTIONS") == "1"
+    scene = bpy.context.scene
+    validate_scene(scene, bpy.data, actions)
+    if bpy.context.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    progress("检查表情与物理资源")
+    prepare_blend_references(scene)
+    package_vrc(model, actions, output=STUDIO_HOME / "output")
 
 
 if __name__ == "__main__":
@@ -613,10 +702,16 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("save", type=Path)
+    parser.add_argument("--from-blend", action="store_true")
     parser.add_argument("--character", type=int)
     parser.add_argument("--save-sha256")
     parser.add_argument("--portraits-only", action="store_true")
     args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
     if args.portraits_only and not args.save_sha256:
         parser.error("--portraits-only requires --save-sha256")
-    run(args.save, args.character, args.save_sha256, portraits_only=args.portraits_only)
+    if args.from_blend:
+        if args.character is not None or args.save_sha256 or args.portraits_only:
+            parser.error("--from-blend cannot be combined with save or portrait options")
+        convert_blend(args.save)
+    else:
+        run(args.save, args.character, args.save_sha256, portraits_only=args.portraits_only)

@@ -49,6 +49,7 @@
 !/lash_mask.py
 !/makeup.py
 !/makeup_mapping.py
+!/tests/test_makeup.py
 !/materials.py
 !/mesh-names.json
 !/orbital_weights.py
@@ -123,6 +124,7 @@
 !/vrc/cloth_export.py
 !/vrc/BPToon.shader
 !/vrc/BPNativeOutline.shader
+!/vrc/BPGlasses.shader
 !/vrc/commands.json
 !/vrc/extra_commands.json
 !/vrc/legacy_role1/MouthPlayback.json
@@ -153,6 +155,7 @@
 !/tools/BPWinterCheck.cs
 !/tools/skirt_sample.py
 !/tools/check_skirt_motion.py
+!/tools/check_accessory_surfaces.py
 !/tools/BPOutfitBend.cs
 !/tools/skirt_results.py
 !/LICENSE
@@ -160,3 +163,9 @@
 !/studio_portrait.py
 !/NOTICE.txt
 !/tests/test_studio_gui.py
+!/tests/test_costume_colors.py
+!/tools/skirt_catalog.py
+!/tools/skirt_meshes.py
+!/tools/skirt_sweep.py
+!/tools/skirt_profiles.py
+!/tools/skirt_report.py

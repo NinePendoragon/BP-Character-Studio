@@ -93,14 +93,14 @@ def resample_uv(data, width, height):
 
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
          height_setting=0, range_setting=0, shadows=None, outfit=False, hair_mesh=None, hair_offset=0, highlight_uv="",
-         switches=(0,0,0,0), iris=False, game_upper=False, vertex_color=""):
+         switches=(0,0,0,0), iris=False, game_upper=False, vertex_color="", hair_transform=None):
     import bpy
     name = mat.name
     source = bpy.data.images.load(str(maps["Base Color"]),check_existing=True)
     mask_path = maps.get("Dye mask")
     mask_image = bpy.data.images.load(str(mask_path),check_existing=True) if mask_path else None
     detail = None
-    if outfit and mask_image and maps.get("Packed detail"):
+    if outfit and (mask_image or game_upper) and maps.get("Packed detail"):
         detail = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
     images = [image for image in (source, mask_image, detail) if image is not None]
     if iris:
@@ -156,7 +156,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             atlas = hair_image_pixels(gradient_image, gradient)[::-1, :, 0]
             curve = atlas[:, 0] if gradient.stem.lower() == "c000_gra_000_mask" else atlas
             weight = height_ramp(hair_mesh,material,width,height,height_setting,
-                                 range_setting,curve,hair_offset)
+                                 range_setting,curve,hair_offset,transform=hair_transform)
         else:
             grad = hair_image_pixels(gradient_image, gradient)
             weight = pattern_weight(resample_uv(grad, width, height)[...,0],height_setting,range_setting)
@@ -170,7 +170,10 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     shadow_pixels = None
     if shadows is not None:
         shadow_pixels = composite(base, mask, np.asarray(shadows, dtype=np.float32))
-    if detail is not None:
+    if game_upper and detail is None:
+        # A white DiffuseMap on some accessories enables dye over the whole surface.
+        out = upper_albedo(base, mask, inks, np.ones((1, 1, 3), dtype=np.float32))
+    elif detail is not None:
         detail.alpha_mode = "CHANNEL_PACKED"
         layers = upper_albedo if game_upper else outfit_layers
         out = layers(base, mask, inks, pixels(detail, True))
@@ -202,7 +205,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         from materials import upper_matcap, upper_shadow_detail
         if "MatCap" in maps and "Specular mask" in maps:
             upper_matcap(tree, shader, node, maps, name)
-        upper_shadow_detail(tree, maps, name, vertex_color)
+        if detail is not None:
+            upper_shadow_detail(tree, maps, name, vertex_color)
         tree.nodes.active = node
     if shadows is not None and shader:
         from toon_lighting import key_factor

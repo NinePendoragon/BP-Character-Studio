@@ -41,6 +41,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
         "Editor/BPStableGaze.cs": HERE / "Editor/BPStableGaze.cs",
         "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
+        "BPGlasses.shader": HERE / "BPGlasses.shader",
         "BPToon.shader": HERE / "BPToon.shader",
     }
     with model.open("rb") as stream:

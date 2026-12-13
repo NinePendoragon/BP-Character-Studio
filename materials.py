@@ -8,11 +8,29 @@ PARAM = re.compile(r"ParameterInfo\s*=\s*\{\s*Name=([^ }]+)\s*\}\s*ParameterValu
 ROLES = {"BaseColorTexture": "Base Color", "DiffuseMap": "Diffuse fallback", "IdMask": "Dye mask", "HighlightTexture": "Highlight mask", "SpecularMap": "Specular mask"}
 
 
+def clothing_layers(name):
+    """Follow garment instance overrides only, stopping before shared shader defaults."""
+    for props in material_chain(name):
+        yield props
+        if not re.search(r"^Parent = [^']+'/Game/Character/Creation/[^/]+/"
+                         r"(?:Upper|Lower|Gloves|Shoes|Hat|Underwear|Accessory)/", props, re.M):
+            break
+
+
+def hair_extension(name):
+    """Only HairExte surfaces follow hair colors. Buckles and ribbons keep their own palette."""
+    return any(re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_AvatarHairExte\.", p, re.M)
+               for p in clothing_layers(name))
+
+
 def textures(name, fetch_missing=None):
     refs = {}
-    props = material_asset(CACHE, name, ".props.txt")
-    if props:
-        for key, asset in PARAM.findall(props.read_text(errors="replace")):
+    seen = set()
+    for props in clothing_layers(name):
+        entries = PARAM.findall(props)
+        for key, asset in entries:
+            if key in seen:
+                continue
             if key in ROLES or (key == "MatCap" and material_switch(name, "EnableMatCap")):
                 path = CACHE / (asset.split(".", 1)[0].lstrip("/") + ".tga")
                 if fetch_missing and not path.is_file():
@@ -21,6 +39,7 @@ def textures(name, fetch_missing=None):
                     refs.setdefault(ROLES.get(key, key), set()).add(path)
                 else:
                     warn(f"{name} 缺少 {key} 贴图：{path.relative_to(CACHE).as_posix()}")
+        seen.update(key for key, _ in entries)
     result = {role: paths.pop() for role, paths in refs.items() if len(paths) == 1}
     fallback = result.pop("Diffuse fallback", None)
     if (fallback and fallback.stem.upper().endswith("_DI") and "Base Color" in result
@@ -183,6 +202,111 @@ def material_scalar(material, key, fallback):
     return fallback
 
 
+def glasses_parameters(name):
+    """Read the game's translucent lens instance, including clear lenses inheriting A=0."""
+    chain = list(material_chain(name))
+    if not any(re.search(r"^Parent = [^']+'/Game/Character/Material/M_CH_Glasses\.M_CH_Glasses'", p, re.M)
+               for p in chain):
+        return None
+    blend = next((m[1] for p in chain if (m := re.search(r"\bBlendMode\s*=\s*(\w+)", p))), None)
+    if blend != "BLEND_Translucent":
+        return None
+    vector = r"\{\s*R=([-+.\deE]+),\s*G=([-+.\deE]+),\s*B=([-+.\deE]+),\s*A=([-+.\deE]+)\s*\}"
+    tint = None
+    mask = None
+    for props in chain:
+        if tint is None:
+            match = (re.search(r"Name=BaseColor_Black\s*\}\s*ParameterValue\s*=\s*" + vector, props)
+                     or re.search(r"Value\s*=\s*" + vector + r"\s*Name\s*=\s*BaseColor_Black\b", props))
+            if match:
+                tint = tuple(map(float, match.groups()))
+        if mask is None:
+            mask = next((ref for key, ref in PARAM.findall(props) if key == "LensTexture"), None)
+            default = re.search(r"Texture\s*=\s*Texture2D'(/Game/[^']+)'\s*Name\s*=\s*LensTexture\b", props)
+            if not mask and default:
+                mask = default[1]
+    if tint is None:
+        # The common clear instance doesn't override the parent's transparent black.
+        tint = (0., 0., 0., 0.)
+    return dict(tint=tint, mask=mask, scale=material_scalar(name, "LensScale", 0.5),
+                offset=material_scalar(name, "LensOffset", -0.5),
+                intensity=material_scalar(name, "SpecularIntensity", 1.),
+                power=material_scalar(name, "SpecularPower", 10.))
+
+
+def apply_glasses(mat, lens, fetch_missing):
+    """Preserve the lens surface and its separate reflection mask without darkening the frame."""
+    import bpy
+    import json
+    import math
+    mat.use_nodes = True
+    tree = mat.node_tree
+    shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+    mat.surface_render_method = "BLENDED"
+    mat.use_backface_culling = not material_double_sided(mat.name, False)
+    mat.use_backface_culling_shadow = mat.use_backface_culling
+    mat.show_transparent_back = False
+    mat.diffuse_color = lens["tint"]
+    # Convert the authored specular exponent to an approximate microfacet width.
+    roughness = math.sqrt(2 / (2 + max(0., lens["power"])))
+    for key, value in (("Base Color", lens["tint"]), ("Alpha", lens["tint"][3]),
+                       ("Metallic", 0.), ("Roughness", roughness),
+                       ("Specular IOR Level", lens["intensity"])):
+        socket = shader.inputs[key]
+        for link in list(socket.links):
+            tree.links.remove(link)
+        socket.default_value = value
+    mat["bp_glasses"] = json.dumps(lens)
+    if not lens["mask"]:
+        return
+    ref = lens["mask"].split(".", 1)[0]
+    path = CACHE / (ref.lstrip("/") + ".tga")
+    if not path.is_file():
+        fetch_missing(ref, path)
+    if not path.is_file():
+        warn(f"{mat.name}：缺少镜片反光贴图，沿用半透明底色")
+        return
+
+    # Cooked materials expose the texture and controls but not the expression graph.
+    # Approximate its horizontal sweep using the camera-space reflection azimuth.
+    def node(kind, x, y):
+        n = tree.nodes.new("ShaderNode" + kind)
+        n.location = (x, y)
+        return n
+    link = tree.links.new
+    coords = node("TexCoord", -1500, -340)
+    camera = node("VectorTransform", -1300, -340)
+    camera.vector_type = "VECTOR"
+    camera.convert_from, camera.convert_to = "WORLD", "CAMERA"
+    link(coords.outputs["Reflection"], camera.inputs[0])
+    xyz = node("SeparateXYZ", -1100, -340)
+    link(camera.outputs[0], xyz.inputs[0])
+    angle = node("Math", -910, -340)
+    angle.operation = "ARCTAN2"
+    link(xyz.outputs["X"], angle.inputs[0])
+    link(xyz.outputs["Z"], angle.inputs[1])
+    sweep = node("Math", -720, -340)
+    sweep.operation = "MULTIPLY_ADD"
+    link(angle.outputs[0], sweep.inputs[0])
+    sweep.inputs[1].default_value = lens["scale"] / math.tau
+    sweep.inputs[2].default_value = lens["offset"]
+    mask = node("TexImage", -520, -340)
+    mask.label = "BP LensTexture"
+    mask.image = bpy.data.images.load(str(path), check_existing=True)
+    mask.image.colorspace_settings.name = "Non-Color"
+    link(sweep.outputs[0], mask.inputs["Vector"])
+    # Keep the reflection visible on fully clear lenses too.
+    glint = node("Emission", -200, -450)
+    glint.inputs["Strength"].default_value = 0.04 * lens["intensity"]
+    link(mask.outputs["Color"], glint.inputs["Color"])
+    add = node("AddShader", 180, 150)
+    link(shader.outputs[0], add.inputs[0])
+    link(glint.outputs[0], add.inputs[1])
+    out = tree.get_output_node("ALL")
+    out.location = (400, 150)
+    link(add.outputs[0], out.inputs["Surface"])
+
+
 def skin_mask_colorspace(path, exe, pak):
     """Read Texture2D's sRGB override from the same cooked package as the mask."""
     from part_presets import extract, names_from_header
@@ -224,6 +348,49 @@ def attach_specular(tree, shader, node, material_name, *, costume=False):
         gain.inputs[1].default_value = intensity
         signal = gain.outputs[0]
     tree.links.new(signal, shader.inputs["Specular IOR Level"])
+
+
+def accessory_effects(name, family):
+    from iris_material import emission_color
+    blend = family in {"CostumeBlend", "WeaponBlend"}
+    opacity = material_scalar(name, "Opacity", 1.) if blend else 1.
+    def glow(key):
+        strength = max(0., material_scalar(name, key + "Strength", 1.))
+        return [v * strength for v in emission_color(name, key + "Color")]
+    return dict(blend=blend, opacity=min(1., max(0., opacity)),
+                glow=glow("Emissive"), glow2=glow("Emissive2"))
+
+
+def apply_accessory_effects(mat, shader, family):
+    import json
+    effects = accessory_effects(mat.name, family)
+    if effects["blend"]:
+        mat.surface_render_method = "BLENDED"
+        mat.show_transparent_back = False
+        alpha = shader.inputs["Alpha"]
+        for link in list(alpha.links):
+            mat.node_tree.links.remove(link)
+        alpha.default_value = effects["opacity"]
+    tree = mat.node_tree
+    mask = next((n for n in tree.nodes if n.label == "BP Specular mask"), None)
+    if mask and (any(effects["glow"]) or any(effects["glow2"])):
+        # SP red/green drive MatCap/specular. Keep the two emissive masks independent.
+        separate = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(mask.outputs["Color"], separate.inputs[0])
+        total = tree.nodes.new("ShaderNodeVectorMath")
+        total.operation = "ADD"
+        total.label = "Accessory emission"
+        for i, (key, signal) in enumerate((("glow", separate.outputs["Blue"]), ("glow2", mask.outputs["Alpha"]))):
+            tint = tree.nodes.new("ShaderNodeVectorMath")
+            tint.operation = "SCALE"
+            tint.inputs[0].default_value = effects[key]
+            tree.links.new(signal, tint.inputs["Scale"])
+            tree.links.new(tint.outputs[0], total.inputs[i])
+        tree.links.new(total.outputs[0], shader.inputs["Emission Color"])
+        shader.inputs["Emission Strength"].default_value = 1.
+    elif not effects["blend"]:
+        return
+    mat["bp_accessory_effects"] = json.dumps(effects)
 
 
 def apply_face_detail(mat, maps, *, ear=None):
@@ -312,8 +479,11 @@ def apply(export_texture=None, *, skin_mask_space=None):
             if not expected.is_file():
                 export_texture(expected.stem)
 
+    accessories = {m for o in bpy.context.scene.objects if o.type == "MESH"
+                   and o.get("bp_slot", "").startswith("accessory")
+                   for m in o.data.materials if m}
     costumes = {m for o in bpy.context.scene.objects if o.type == "MESH"
-                and (o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","hat"}
+                and (o.get("bp_slot") in {"upper","lower","shoes","gloves","underwear","underwear_upper","hat"}
                      or o.get("bp_slot","").startswith("accessory"))
                 for m in o.data.materials if m and "_skin_" not in m.name.lower()}
     used = {m for o in bpy.context.scene.objects if o.type == "MESH" and o.get("bp_slot")
@@ -322,6 +492,11 @@ def apply(export_texture=None, *, skin_mask_space=None):
         name = mat.name
         if "outline" in name.lower():
             continue
+        if mat in accessories:
+            lens = glasses_parameters(name)
+            if lens:
+                apply_glasses(mat, lens, fetch_missing)
+                continue
         visible_texture = None
         maps = textures(name, fetch_missing)
         if not maps:
@@ -361,6 +536,12 @@ def apply(export_texture=None, *, skin_mask_space=None):
                 node.location = (-600, -300 if role == "Dye mask" else -600)
         if visible_texture is not None:
             mat.node_tree.nodes.active = visible_texture
+        if mat in accessories:
+            from toon_lighting import avatar_family
+            family = avatar_family(name)
+            if family in {"Costume", "Armor", "Outer", "CostumeP", "CostumeBlend", "WeaponBlend"}:
+                mat["bp_accessory_family"] = family
+                apply_accessory_effects(mat, shader, family)
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

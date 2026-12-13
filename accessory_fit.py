@@ -72,7 +72,8 @@ def mount(package, location, appearance, cache, exe, pak):
                 raise ValueError(f"{package} 缺少配饰偏移表 {name}")
             # UE omits an identity transform from these tagged properties.
             offset = read_offset(asset,variant)
-    return anchor, offset, {"anchor":anchor, "variant":variant, "offset":name}
+    scale = np.linalg.norm((B @ offset @ B.T)[:3, :3], axis=0)
+    return anchor, offset, {"anchor":anchor, "variant":variant, "offset":name, "scale":scale.tolist()}
 
 
 def bind_accessory(objects, rig, owner, source, anchor, offset):

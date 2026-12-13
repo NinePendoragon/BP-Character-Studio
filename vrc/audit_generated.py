@@ -162,7 +162,7 @@ def audit(folder, cache=None):
         for p in cache.rglob("*.tga"):
             originals.setdefault(p.stat().st_size, []).append(p)
     matched = {}
-    for manifest_name in ("Hair", "Eyes", "Outline", "SurfaceInk", "BrowInk"):
+    for manifest_name in ("Hair", "Eyes", "Outline", "SurfaceInk", "BrowInk", "AccessorySurfaces"):
         file = folder / (manifest_name + ".json")
         if not file.exists():
             report["materials"][manifest_name] = {"manifestPresent": False}
@@ -182,7 +182,7 @@ def audit(folder, cache=None):
                 flag = re.search(r"- _AtlasOpaque: (\S+)", text)
                 entry["atlasOpaque"] = bool(flag and float(flag[1]) > .5)
                 entry["atlasOpacityMatches"] = bool(text) and entry["atlasOpaque"] == source["atlasOpaque"]
-            if manifest_name != "Outline" and (folder / "AvatarShadow.png").exists():
+            if manifest_name != "Outline" and "lensTint" not in source and (folder / "AvatarShadow.png").exists():
                 # Legacy wedding previews use separate glove palettes on native UVs.
                 if re.search(r"- _NativeCostumeUV: 1$", text, re.M):
                     source = dict(source, main="../WeddingGloveLit.png", shadow="../WeddingGloveShade.png")
@@ -190,7 +190,8 @@ def audit(folder, cache=None):
                     source = dict(source, main="Avatar.png", shadow="AvatarShadow.png")
                 entry["paletteEnabled"] = bool(re.search(r"- _UseShadowPalette: 1$", text, re.M))
             for field, prop in {"di": "_HairDI", "hi": "_HairHI", "iris": "_IrisDiffuse",
-                                "lash": "_LashCoverage", "spec": "_IrisSpec",
+                                "lash": "_LashCoverage", "spec": "_IrisSpec", "lensMask": "_LensTexture",
+                                "accessoryMask": "_AccessoryMask",
                                 "main": "_MainTex", "shadow": "_ShadowTex", "browDI": "_BrowDI",
                                 "earDI": "_EarInkDI", "bodyDI": "_BodyInkDI"}.items():
                 if not source.get(field):

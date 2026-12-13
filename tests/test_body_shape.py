@@ -119,3 +119,44 @@ class SharedFacialBindTests(unittest.TestCase):
         np.testing.assert_allclose(local(nodes[0]) @ local(nodes[1]), translated(2.1))
         np.testing.assert_allclose(worlds[1], translated(2.1))
         np.testing.assert_allclose(worlds[1] @ local(nodes[2]), translated(2.13))
+
+
+class EyePoseReaderTests(unittest.TestCase):
+    def test_implicit_first_bind_and_repeated_reference_without_tracks(self):
+        import struct
+        from unittest.mock import Mock, patch
+        from face_shape import read_poses
+        from part_presets import fname
+
+        names = ["bAdditivePose", "BoolProperty", "PoseNames", "ArrayProperty",
+                 "Tracks", "Poses", "BindPose", "E_def", "LocalSpacePose",
+                 "TrackToBufferIndex", "MapProperty", "None", "Translation"]
+
+        def name(key):
+            return fname(names, key)
+
+        def size(n):
+            return struct.pack("<i", n)
+
+        def array(key, payload):
+            return name(key) + name("ArrayProperty") + size(len(payload)) + bytes(13) + payload
+
+        def entry(transform):
+            return (array("LocalSpacePose", size(1) + bytes(49) + transform + name("None"))
+                    + name("TrackToBufferIndex") + name("MapProperty") + bytes(33))
+
+        header = name("bAdditivePose") + name("BoolProperty") + bytes(8) + b"\x01"
+        path = Mock()
+        with patch("face_shape.names_from_header", return_value=names):
+            def read(first, second, delta=b""):
+                path.with_suffix.return_value.read_bytes.return_value = (
+                    header + array("PoseNames", size(2) + bytes(49) + name(first) + name(second))
+                    + array("Tracks", size(0)) + array("Poses", size(2) + bytes(49))
+                    + entry(b"") + entry(delta))
+                return read_poses(path)
+
+            self.assertEqual(read("BindPose", "E_def"), {"E_def": {}})
+            with self.assertRaisesRegex(ValueError, "base pose"):
+                read("E_def", "BindPose")
+            with self.assertRaisesRegex(ValueError, "count mismatch"):
+                read("BindPose", "E_def", name("Translation") + bytes(8) + size(12) + bytes(41))

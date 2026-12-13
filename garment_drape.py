@@ -11,7 +11,82 @@ def normals(points, faces):
     return result/np.maximum(np.linalg.norm(result,axis=1,keepdims=True),1e-12)
 
 
-def simulate(reference, asset, config, shapes, scale, fps):
+def close_loop(output, reference, shapes, fps):
+    """Use an idle tail to absorb residual drift instead of snapping on the last key."""
+    span = 0
+    for i in range(2, min(len(output), round(fps) + 1) + 1):
+        if np.max(np.abs(reference[-i] - reference[0])) > 1.e-5:
+            break
+        if any(not np.allclose(h[-i], h[0], atol=1.e-5) or
+               not np.allclose(n[-i], n[0], atol=1.e-5) for n,h,_,_ in shapes):
+            break
+        span += 1
+    # Interpolate only while both the skin and obstacles are stationary.
+    # Interior keys remain on the original side of each supporting plane.
+    if span > 1:
+        target = output[0] - reference[0]
+        for frame in range(len(output)-span, len(output)-1):
+            t = (frame - len(output) + span + 1) / span
+            x = output[frame]
+            shift = (reference[frame] + target - x) * (t*t*(3.-2.*t))
+            for planes, heights, lower, upper in shapes:
+                end = x + shift
+                ids = np.flatnonzero(np.all((np.maximum(x,end) >= lower[frame]) &
+                                             (np.minimum(x,end) <= upper[frame]),axis=1))
+                if not len(ids):
+                    continue
+                n = planes[frame]
+                signed = x[ids] @ n.T - heights[frame]
+                side = np.argmax(signed,axis=1)
+                gap = signed[np.arange(len(ids)),side]
+                toward = -np.sum(shift[ids]*n[side],axis=1)
+                blocked = toward > np.maximum(gap,0.)
+                shift[ids[blocked]] *= (np.maximum(gap[blocked],0.) / toward[blocked])[:,None]
+            x += shift
+    output[-1] = output[0] + reference[-1]-reference[0]
+
+
+def settle_contacts(output, reference, shapes, motion, fixed, clearance, threshold):
+    """Round fast slides around convex obstacles in skin space, preserving contact."""
+    if not shapes or len(output) < 4:
+        return
+    moving = np.array([np.linalg.norm((b-a)-(rb-ra),axis=1).max()
+                       for a,b,ra,rb in zip(output,output[1:],reference,reference[1:])])
+    impacts = np.flatnonzero(moving>threshold)
+    if not len(impacts):
+        return
+    frames = sorted({f for i in impacts for f in range(max(1,i-2),min(i+4,len(output)-1))})
+    for _ in range(5):
+        offsets = {i:output[i]-reference[i] for f in frames for i in (f-1,f,f+1)}
+        for frame in frames:
+            skin = reference[frame]
+            x = output[frame]
+            end = x + .25*(offsets[frame-1] + offsets[frame+1] - 2*offsets[frame])
+            for planes, heights, lower, upper in shapes:
+                ids = np.flatnonzero((~fixed) & np.all((end>=lower[frame]-clearance) &
+                                                       (end<=upper[frame]+clearance),axis=1))
+                if not len(ids):
+                    continue
+                n = planes[frame]
+                signed = end[ids] @ n.T - heights[frame]
+                side = np.argmax(signed,axis=1)
+                depth = clearance - signed[np.arange(len(ids)),side]
+                end[ids] += np.maximum(0.,depth)[:,None]*n[side]
+            valid = (~fixed) & (np.linalg.norm(end-skin,axis=1)<=motion)
+            # A second collider can push a vertex back through the first.
+            # Reject the change if it worsens any existing contact.
+            for planes, heights, lower, upper in shapes:
+                ids = np.flatnonzero(valid & np.all((end>=lower[frame]-clearance) &
+                                                   (end<=upper[frame]+clearance),axis=1))
+                if len(ids):
+                    n, h = planes[frame].T, heights[frame]
+                    gap = (end[ids] @ n - h).max(axis=1)
+                    prior = (x[ids] @ n - h).max(axis=1)
+                    valid[ids] &= gap >= np.minimum(clearance,prior)-1.e-8
+            x[valid] = end[valid]
+
+
+def simulate(reference, asset, config, shapes, scale, fps, *, fitted=None):
     """shapes holds animated outward convex planes, offsets and world bounds."""
     from garment_limits import attachment_paths, playback_limits
     reference = np.asarray(reference,dtype=float)
@@ -22,8 +97,9 @@ def simulate(reference, asset, config, shapes, scale, fps):
     coat = np.any(soft_limit < motion - 1e-6)
     fixed = (inv==0)|(motion==0)
     mass = np.where(fixed,0.,inv)
-    anchors,length = attachment_paths(asset.xyz,faces,fixed)
-    length = np.where(length<0,-1.,length*scale*config.get("TetherLimit",1.))
+    neutral = asset.xyz * scale if fitted is None else fitted
+    anchors,length = attachment_paths(neutral,faces,fixed)
+    length = np.where(length<0,-1.,length*config.get("TetherLimit",1.))
     pairs = {}
     bend = []
     for face in faces:
@@ -35,10 +111,10 @@ def simulate(reference, asset, config, shapes, scale, fps):
                 pairs[edge] = face[(j+2)%3]
     edges = np.array(list(pairs)+bend,dtype=int)
     left,right = edges.T
-    rest = np.linalg.norm(asset.xyz[left]-asset.xyz[right],axis=1)*scale
+    rest = np.linalg.norm(neutral[left]-neutral[right],axis=1)
     horizontal = config.get("HorizontalConstraint",{}).get("Stiffness",1.)
     vertical = config.get("VerticalConstraint",{}).get("Stiffness",1.)
-    vertical_part = np.abs(asset.xyz[left,2]-asset.xyz[right,2])*scale/np.maximum(rest,1e-12)
+    vertical_part = np.abs(neutral[left,2]-neutral[right,2])/np.maximum(rest,1e-12)
     strength = horizontal+(vertical-horizontal)*vertical_part
     strength[len(pairs):] = config.get("BendConstraint",{}).get("Stiffness",1.)
     movable = mass[left]+mass[right]>0
@@ -107,7 +183,9 @@ def simulate(reference, asset, config, shapes, scale, fps):
                 travel = np.min(np.where(facing>1e-6,(clearance-signed[inside])
                                          /np.maximum(facing,1e-6),np.inf),axis=1)
                 correction = n[side[inside]]*depth[inside,None]
-                outward = np.isfinite(travel)
+                # A grazing or inverted cloth normal can exit on the opposite
+                # side of the limb. Prefer it only for nearby, aligned contacts.
+                outward = np.isfinite(travel) & (travel <= 1.25*depth[inside])
                 correction[outward] = norm[hit[outward]]*travel[outward,None]
                 x[hit] += correction
         depenetration = x-before_contact
@@ -175,8 +253,13 @@ def simulate(reference, asset, config, shapes, scale, fps):
                 blend[ids] = np.minimum(blend[ids], np.where(toward>0,
                     np.maximum(0.,depth)/np.maximum(toward,1e-12),1.))
             x[~fixed] += shift[~fixed]*blend[~fixed,None]
+        # A zero-inertia lining that slides more than its collision diameter
+        # in one sample can flip to the other side of the calf in a deep bend.
+        if not inertia.any():
+            diameter = .02 * scale * config["SelfCollisionRadius"]
+            settle_contacts(output, reference, shapes, motion, fixed, clearance, diameter)
     if cycle:
-        output[-1] = output[0] + reference[-1]-reference[0]
+        close_loop(output,reference,shapes,fps)
     return output
 
 
@@ -200,7 +283,7 @@ def animated_planes(vertices, faces, transforms):
     return posed_normal/size[:,:,None],posed_constant/size,posed.min(1),posed.max(1)
 
 
-def bake_preview(body, modifier, rig, asset, shapes, controls, scene):
+def bake_preview(body, modifier, rig, asset, shapes, controls, scene, *, fitted=None, owners=None):
     """Embed the selected action's particle path in the preview, keeping live cloth available."""
     import bpy
     import hashlib
@@ -228,10 +311,14 @@ def bake_preview(body, modifier, rig, asset, shapes, controls, scene):
             coords = np.empty(3*len(ref_eval.data.vertices),dtype=np.float32)
             ref_eval.data.vertices.foreach_get("co",coords)
             reference.append(coords.reshape(-1,3)[:count] @ world[:3,:3].T + world[:3,3])
-            arm = rig.evaluated_get(graph)
-            arm_world = np.asarray(arm.matrix_world)
-            to_arm = np.linalg.solve(arm_world,world)
+            spaces = {}
             for bone,matrices in transforms.items():
+                owner = (owners or {}).get(bone,rig)
+                if owner not in spaces:
+                    arm = owner.evaluated_get(graph)
+                    arm_world = np.asarray(arm.matrix_world).copy()
+                    spaces[owner] = arm, arm_world, np.linalg.solve(arm_world,world)
+                arm, arm_world, to_arm = spaces[owner]
                 pose = arm.pose.bones[bone]
                 deform = pose.matrix @ pose.bone.matrix_local.inverted()
                 matrices.append(arm_world @ np.asarray(deform) @ to_arm)
@@ -239,7 +326,7 @@ def bake_preview(body, modifier, rig, asset, shapes, controls, scene):
         scene.frame_set(frame_before)
     planes = [animated_planes(v,faces,np.asarray(transforms[bone])) for bone,v,faces in shapes]
     path = simulate(reference,asset,asset.config,planes,float(body.get("bp_root_scale",1.)),
-                    scene.render.fps/scene.render.fps_base)
+                    scene.render.fps/scene.render.fps_base, fitted=fitted)
     if not np.isfinite(path).all():
         raise ValueError(f"{asset.name} 动作布料出现非有限坐标")
     local = np.asarray(inverse_world)

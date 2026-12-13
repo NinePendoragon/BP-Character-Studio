@@ -50,15 +50,101 @@ def exclude_saved_helpers(body, slot, doc, binary, garments):
     return len(indices)
 
 
-def install(body, *, repair_saved=False, bake_action=False):
+def equipped_collisions(asset, doc, binary, rigs, parts, load):
+    """Shared physics assets can reference calf joints trimmed from a short top."""
+    from face_surface import frames
+    from garment_collision import collision_shapes
+    owners, sources, missing, binds = {}, {}, set(), {}
+    def resolve(bone):
+        for slot in ("lower", "shoes", "upper", "underwear"):
+            if slot not in rigs or not parts.get(slot) or bone not in rigs[slot].data.bones:
+                continue
+            if slot not in binds:
+                names, matrices = frames(*load(parts[slot]))
+                binds[slot] = dict(zip(names, matrices))
+            if bone in binds[slot]:
+                owners[bone] = rigs[slot]
+                sources[bone] = slot
+                return binds[slot][bone]
+        missing.add(bone)
+        return None
+    shapes = list(collision_shapes(asset,doc,binary,resolve_missing=resolve))
+    return shapes, owners, sources, sorted(missing)
+
+
+def neutral_cloth_transforms(body):
+    """Snapshot the customized T-pose before any preview action bends the legs."""
+    import bpy
+    import numpy as np
+    from player_parts import COSTUME
+    transforms = {}
+    for rig in bpy.context.scene.objects:
+        slot = rig.get("bp_slot")
+        if rig.type != "ARMATURE" or slot not in COSTUME:
+            continue
+        to_body = body.matrix_world.inverted() @ rig.matrix_world
+        to_arm = to_body.inverted()
+        transforms[slot] = {
+            p.name: np.asarray(to_body @ p.matrix @ p.bone.matrix_local.inverted() @ to_arm).copy()
+            for p in rig.pose.bones}
+    return transforms
+
+
+def fitted_particles(native, transforms):
+    """Apply the same normalized linear skinning as the Blender reference cage."""
+    import numpy as np
+    points = np.asarray(native.xyz, dtype=float)
+    fitted = np.empty_like(points)
+    if len(native.bones) != len(points):
+        raise ValueError("裙摆物理顶点与骨骼绑定数不一致")
+    for i, row in enumerate(native.bones):
+        total = sum(w for _, w in row)
+        if total <= 0:
+            raise ValueError(f"裙摆物理顶点 {i} 缺少蒙皮权重")
+        matrix = sum(transforms[name] * (w / total) for name, w in row)
+        fitted[i] = matrix[:3, :3] @ points[i] + matrix[:3, 3]
+    if not np.isfinite(fitted).all():
+        raise ValueError("裙摆体型变换出现非有限坐标")
+    return fitted
+
+
+def cloth_skin(asset, slot, rigs, proxy, neutral=None):
+    """Keep the original weights when a trimmed top shares leg joints with the lower body."""
+    from dataclasses import replace
+    rig = rigs[slot]
+    names = {name for row in asset.bones for name, _ in row}
+    if names.issubset(rig.data.bones.keys()):
+        return rig, asset, fitted_particles(asset, neutral[slot]) if neutral and slot in neutral else None, {}
+    bindings = {}
+    for bone in proxy.pose.bones:
+        for c in bone.constraints:
+            if c.type == "CHILD_OF" and c.target and c.subtarget and not c.mute and c.influence == 1:
+                bindings[c.target, c.subtarget] = bone.name
+    sources, groups, transforms = {}, {}, {}
+    for name in sorted(names):
+        owner = next((key for key in (slot, "lower", "shoes", "upper", "underwear")
+                      if key in rigs and (rigs[key], name) in bindings), None)
+        if owner is None:
+            raise ValueError(f"角色缺少布料蒙皮骨骼 {name}")
+        if owner != slot:
+            sources[name] = owner
+        groups[name] = bindings[rigs[owner], name]
+        if neutral:
+            transforms[name] = neutral[owner][name]
+    fitted = fitted_particles(asset, transforms) if neutral else None
+    weights = [[(groups[name], w) for name, w in row] for row in asset.bones]
+    return proxy, replace(asset, bones=weights), fitted, sources
+
+
+def install(body, *, repair_saved=False, bake_action=False, cloth_shape=None):
     import bpy
     from paths import CACHE, PAK_DIR, umodel, warn
     from part_presets import extract
     from player_parts import COSTUME
     from garment_asset import config_mapping, read_clothing, read_override
     from garment_limits import CLOTH_VERSION, install_cloth
-    from garment_binding import section_bindings
-    from garment_collision import boot_support, collision_shapes
+    from garment_binding import distinct_clothing, resolve_sections
+    from garment_collision import boot_support
     from face_surface import load
 
     scene = bpy.context.scene
@@ -74,6 +160,10 @@ def install(body, *, repair_saved=False, bake_action=False):
     exe = umodel()
     assets = extract(equipped.values(),folder,exe,PAK_DIR)
     skin = next(m for m in body.modifiers if m.type=="ARMATURE")
+    def load_source(source):
+        path = extract([source],folder,exe,PAK_DIR).get(source)
+        return read_clothing(path) if path else []
+
     report = {}
     for slot,name in equipped.items():
         if name not in assets:
@@ -81,7 +171,10 @@ def install(body, *, repair_saved=False, bake_action=False):
             continue
         status = report[slot] = {"mesh":name,"assets":[]}
         try:
-            garments = read_clothing(assets[name])
+            raw_garments = read_clothing(assets[name])
+            garments = distinct_clothing(raw_garments)
+            if len(garments) != len(raw_garments):
+                status["shared_clothing_assets"] = [g.name for g in raw_garments]
             if not garments:
                 status["status"] = "LOD0 无 NvCloth 布料"
                 continue
@@ -115,26 +208,42 @@ def install(body, *, repair_saved=False, bake_action=False):
                         item["status"] = "已绑定"
                         item["parameter_mapping"] = config_mapping(g.config,cloth_property(existing, "bp_cloth_colliders",0)>0)
                         continue
-                sections = list(section_bindings(g.render_data,doc,binary,g.xyz))
+                sections, recovered = resolve_sections(g,doc,binary,name,load_source)
+                if recovered:
+                    item["binding_source"] = recovered
+                    print(f"{name}：已核对并恢复 {recovered} 的裙摆绑定",flush=True)
                 indices = {s[0] for s in sections}
                 if not indices or indices & used:
                     raise ValueError(f"{g.name} 的 LOD0 布料分区缺失或有歧义")
                 used.update(indices)
-                shapes = []
+                shapes, owners = [], {}
                 if g.collider in physics:
-                    shapes = list(collision_shapes(physics[g.collider],doc,binary))
+                    shapes, owners, sources, missing = equipped_collisions(
+                        physics[g.collider],doc,binary,rigs,parts,load)
+                    if sources:
+                        item["collision_bone_sources"] = sources
+                    if missing:
+                        item["missing_collision_bones"] = missing
+                        warn(f"{name}：没有装备提供碰撞骨骼 {', '.join(missing)}，保留其余碰撞和布料")
                 elif g.collider:
                     warn(f"{name}：缺少引用的碰撞资产 {g.collider}")
                 native_shapes = shapes
                 fit = (g.name, parts.get("shoes"), rigs[slot].data.bones)
                 shapes = native_shapes + list(boot_support(*fit))
                 item["parameter_mapping"] = config_mapping(g.config,bool(shapes))
-                active = install_cloth(body,assets[name],slot,rigs[slot],skin,existing,label,shapes,g,
-                                       sections,f"bp_cloth_{slot}_{index}")
+                cloth_rig, bound, fitted, skin_sources = cloth_skin(g,slot,rigs,skin.object,cloth_shape)
+                if skin_sources:
+                    item["skin_bone_sources"] = skin_sources
+                # Collision vertices remain in their source armature's bind space.
+                if cloth_rig != rigs[slot]:
+                    for bone, _, _ in shapes:
+                        owners.setdefault(bone, rigs[slot])
+                active = install_cloth(body,assets[name],slot,cloth_rig,skin,existing,label,shapes,bound,
+                                       sections,f"bp_cloth_{slot}_{index}", fitted=fitted, owners=owners)
                 if active and bake_action:
                     from garment_drape import bake_preview
                     preview_shapes = native_shapes + list(boot_support(*fit, baked=True))
-                    bake_preview(body, body.modifiers[label], rigs[slot], g, preview_shapes, controls, scene)
+                    bake_preview(body, body.modifiers[label], rigs[slot], g, preview_shapes, controls, scene, fitted=fitted, owners=owners)
                 item.update(status="已绑定" if active else "布料分区已被服装装配移除",
                             sections=sorted(indices),particles=len(g.xyz),collision_shapes=len(shapes))
         except (ValueError, KeyError, IndexError, OSError, struct.error) as exc:
@@ -264,6 +373,14 @@ def check_saved_cloth_motion(body, scene):
             jump = max(jump,(step,frame))
             previous = delta
             ref_len = np.linalg.norm((b[edges[:,0]]-b[edges[:,1]]) @ transform,axis=1)
+            if frame == first:
+                initial_len = ref_len.copy()
+            valid = initial_len > .001
+            initial_ratio = None
+            if valid.any():
+                pair = edges[valid]
+                actual = np.linalg.norm((a[pair[:,0]]-a[pair[:,1]]) @ transform,axis=1)
+                initial_ratio = float(np.percentile(actual/initial_len[valid],99))
             usable = ref_len>.001   # sub-millimetre seams give unstable length ratios
             p99 = None
             if usable.any():
@@ -272,7 +389,7 @@ def check_saved_cloth_motion(body, scene):
                 p99 = float(np.percentile(length/ref_len[usable],99))
                 stretch = max(stretch,(p99,frame))
             samples.append(dict(frame=frame,displacement_mm=round(displacement*1000,2),
-                                step_mm=round(step*1000,2),edge_ratio_p99=p99))
+                                step_mm=round(step*1000,2),edge_ratio_p99=p99,initial_ratio_p99=initial_ratio))
         message = (f"布料检查第 {first}–{last} 帧：相对蒙皮最大位移 {peak[0]*1000:.1f} mm"
                    f"（第 {peak[1]} 帧），相邻帧最大位移差 {jump[0]*1000:.1f} mm（第 {jump[1]} 帧），"
                    f"衣料边长比第 99 百分位峰值 {stretch[0]:.2f} 倍（第 {stretch[1]} 帧）。")

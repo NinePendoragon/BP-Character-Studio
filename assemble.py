@@ -46,8 +46,9 @@ def join_character():
         constraint = proxy.pose.bones[target].constraints.new("CHILD_OF")
         constraint.target = rig
         constraint.subtarget = name
-        constraint.target_space = "CUSTOM"
-        constraint.space_object = root
+        # CHILD_OF converts the target into owner pose space. Removing the
+        # character root from the target here would cancel its scale twice.
+        constraint.target_space = "WORLD"
         constraint.owner_space = "POSE"
         constraint.inverse_matrix = rest.inverted()
     bpy.context.view_layer.update()
@@ -76,6 +77,12 @@ def join_character():
     for obj in list(scene.objects):
         if obj.parent is None and (obj.get("bp_slot") or obj == proxy):
             if any(c.name.startswith("glTF_not_exported") for c in obj.users_collection):
+                continue
+            # Face and socket rigs already inherit the root through a bone.
+            # Parenting them again doubles that transform on the face and gear.
+            if obj.type == "ARMATURE" and any(
+                    c.type == "CHILD_OF" and c.target and c.subtarget and not c.mute
+                    and c.influence == 1 for c in obj.constraints):
                 continue
             obj.parent = root
     return body

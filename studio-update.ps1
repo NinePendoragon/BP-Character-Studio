@@ -52,7 +52,7 @@ function Get-ActiveStudioDirectory([string]$Root) {
     $pointer = Join-Path $dir 'active.txt'
     if ([IO.File]::Exists($pointer)) {
         $id = [IO.File]::ReadAllText($pointer).Trim()
-        if ($id -cmatch '^[a-f0-9]{32}$') {
+        if ($id -cmatch '^(?:[a-f0-9]{10}|[a-f0-9]{32})$') {
             $active = Join-Path $dir $id
             if ((Test-Path -LiteralPath (Join-Path $active 'VERSION') -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $active 'export-character.ps1') -PathType Leaf)) {
@@ -61,6 +61,128 @@ function Get-ActiveStudioDirectory([string]$Root) {
         }
     }
     return $Root
+}
+
+function Set-StudioPointer([string]$Directory, [string]$Id) {
+    $pointer = Join-Path $Directory 'active.txt'
+    $temp = Join-Path $Directory ([Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temp, $Id)
+        if ([IO.File]::Exists($pointer)) {
+            [IO.File]::Replace($temp, $pointer, [System.Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temp, $pointer) }
+    } finally { [IO.File]::Delete($temp) }
+}
+
+function Get-StudioIdLength([string]$Root) {
+    # Pre-beta.10 launchers read the *original* resolver on every start.
+    # Only adapt the exact shipped file. Leave custom bootstraps untouched.
+    $scriptFile = Join-Path $Root 'studio-update.ps1'
+    $pattern = '^(?:[a-f0-9]{10}|[a-f0-9]{32})$'
+    if (![IO.File]::Exists($scriptFile)) { return 32 }
+    $source = [IO.File]::ReadAllText($scriptFile)
+    if ($source.Contains($pattern)) { return 10 }
+    if ((Get-FileHash -LiteralPath $scriptFile).Hash -ne '60200c30f453fe8918e96559f01b4198d258f83e741a2032ca75270a0bd6d594') { return 32 }
+    $dir = Join-Path $Root '.bp-updates'
+    if (Test-Path -LiteralPath (Join-Path $dir 'bootstrap.bak')) { return 32 }
+    $temp = Join-Path $dir ([Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temp, $source.Replace('^[a-f0-9]{32}$', $pattern), [Text.Encoding]::UTF8)
+        [IO.File]::Replace($temp, $scriptFile, (Join-Path $dir 'bootstrap.bak'))
+        return 10
+    } catch {
+        # Read-only original scripts can still load a long ID.
+        return 32
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+
+function Get-StudioHistory([string]$Root, [string]$Current) {
+    if ($Current -eq $Root) { return }
+    $dir = Join-Path $Root '.bp-updates'
+    $currentKey = Get-StudioVersionKey ([IO.File]::ReadAllText((Join-Path $Current 'VERSION')).Trim())
+    $record = Join-Path $Current '.bp-previous'
+    $previous = if ([IO.File]::Exists($record)) { [IO.File]::ReadAllText($record).Trim() }
+    $candidates = @([IO.DirectoryInfo]::new($Root)) + @([IO.DirectoryInfo]::new($dir).GetDirectories())
+    foreach ($item in $candidates) {
+        $path = $item.FullName
+        $id = if ($path -eq $Root) { 'base' } else { $item.Name }
+        if ($path -eq $Current -or ($path -ne $Root -and $id -cnotmatch '^(?:[a-f0-9]{10}|[a-f0-9]{32})$')) { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        try {
+            $tag = [IO.File]::ReadAllText((Join-Path $path 'VERSION')).Trim()
+            $key = Get-StudioVersionKey $tag
+            if (!$key -or !$currentKey) { continue }
+            $older = [string]::CompareOrdinal($key, $currentKey) -lt 0
+            $manifest = [IO.File]::ReadAllLines((Join-Path $path 'release-files.txt'))
+            if (!$manifest.Count -or $manifest -notcontains 'export-character.ps1' -or $manifest -notcontains 'studio-update.ps1') { continue }
+            $complete = $true
+            foreach ($name in $manifest) {
+                if ($name -match '(^|/)[.][.]?(/|$)|[\\:]|^/' -or ![IO.File]::Exists((Join-Path $path $name))) { $complete = $false; break }
+            }
+            if (!$complete) { continue }
+            # Upgrades performed by legacy installers have no predecessor record.
+            [pscustomobject]@{ Path=$path; Id=$id; Tag=$tag; Key=$key; Eligible=($older -and (!$previous -or $id -ceq $previous)) }
+        } catch { Write-Verbose $_ }
+    }
+}
+
+function Test-StudioCleanTree([string]$Path) {
+    $files = [IO.File]::ReadAllLines((Join-Path $Path 'release-files.txt'))
+    $allowed = [Collections.Generic.HashSet[string]]::new($files, [StringComparer]::OrdinalIgnoreCase)
+    [void]$allowed.Add('.bp-previous')
+    $todo = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $todo.Push([IO.DirectoryInfo]::new($Path))
+    while ($todo.Count) {
+        foreach ($entry in $todo.Pop().GetFileSystemInfos()) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            $relative = $entry.FullName.Substring($Path.Length + 1).Replace('\','/')
+            if ($entry -is [IO.DirectoryInfo]) {
+                if ($entry.Name -in 'output','character-cache','.c','.bp-updates') { return $false }
+                if ($entry.Name -ne '__pycache__' -and !($files -like "$([System.Management.Automation.WildcardPattern]::Escape($relative))/*")) { return $false }
+                $todo.Push($entry)
+            } elseif (!$allowed.Contains($relative) -and $relative -notmatch '(^|/)__pycache__/[^/]+\.pyc$') {
+                return $false
+            }
+        }
+    }
+    return $true
+}
+
+function Get-StudioRollback([string]$Root, [string]$Current, [switch]$Clean) {
+    $dir = Join-Path $Root '.bp-updates'
+    if ($Root -eq $Current -or ![IO.Directory]::Exists($dir) -or
+        ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $lock = $null
+    try {
+        if ($Clean) { $lock = [IO.File]::Open((Join-Path $dir 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+        if ((Get-ActiveStudioDirectory $Root) -ne $Current) { return }
+        $history = @(Get-StudioHistory $Root $Current | Sort-Object Key -Descending)
+        $previous = $history | Where-Object Eligible | Select-Object -First 1
+        if ($Clean -and $previous) {
+            foreach ($old in $history) {
+                if ($old.Path -eq $Root -or $old.Path -eq $previous.Path) { continue }
+                try {
+                    # Every running launcher holds a shared read handle until exit.
+                    $probe = [IO.File]::Open((Join-Path $old.Path 'VERSION'), 'Open', 'Read', 'None')
+                    $probe.Dispose()
+                    if (Test-StudioCleanTree $old.Path) { [IO.Directory]::Delete($old.Path, $true) }
+                } catch { Write-Verbose $_ }
+            }
+        }
+        return $previous
+    } finally { if ($lock) { $lock.Dispose() } }
+}
+
+function Restore-StudioVersion([string]$Root, [string]$Current, $Expected) {
+    $dir = Join-Path $Root '.bp-updates'
+    $lock = [IO.File]::Open((Join-Path $dir 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $previous = Get-StudioRollback $Root $Current
+        if (!$previous -or $previous.Id -cne $Expected.Id -or $previous.Tag -cne $Expected.Tag) {
+            throw '版本已变更或上一版不完整，请重新打开工具。'
+        }
+        Set-StudioPointer $dir $previous.Id
+    } finally { $lock.Dispose() }
 }
 
 function Install-StudioArchive([string]$Root, [string]$Zip, $Release) {
@@ -75,10 +197,7 @@ function Install-StudioArchive([string]$Root, [string]$Zip, $Release) {
     $dir = Join-Path $Root '.bp-updates'
     [void][IO.Directory]::CreateDirectory($dir)
     # Fresh, private-to-this-install directory. Only active.txt makes it visible to the launcher.
-    $id = [Guid]::NewGuid().ToString('N')
-    $stage = Join-Path $dir $id
-    $tempPointer = Join-Path $dir ($id + '.tmp')
-    $pointer = Join-Path $dir 'active.txt'
+    $stage = $null
     $committed = $false
     $lock = $null
     try {
@@ -88,7 +207,13 @@ function Install-StudioArchive([string]$Root, [string]$Zip, $Release) {
         if (!$currentKey -or [string]::CompareOrdinal($key, $currentKey) -le 0) {
             throw '当前安装已有相同或更新的版本，请重新打开工具。'
         }
-        [void][IO.Directory]::CreateDirectory($stage)
+        do {
+            $longId = [Guid]::NewGuid().ToString('N')
+            $id = $longId.Substring(0, 10)
+            $candidate = Join-Path $dir $id
+        } while (Test-Path -LiteralPath $candidate)
+        [void][IO.Directory]::CreateDirectory($candidate)
+        $stage = $candidate
         $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
         try {
             $extracted = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -125,15 +250,21 @@ function Install-StudioArchive([string]$Root, [string]$Zip, $Release) {
             if ($errors.Count) { throw "更新包脚本无效：$($script.Name)" }
         }
         [void]([xml][IO.File]::ReadAllText((Join-Path $stage 'studio.xaml')))
-        [IO.File]::WriteAllText($tempPointer, $id)
-        if ([IO.File]::Exists($pointer)) {
-            [IO.File]::Replace($tempPointer, $pointer, [System.Management.Automation.Language.NullString]::Value)
-        } else { [IO.File]::Move($tempPointer, $pointer) }
+        $previous = if ($current -eq $Root) { 'base' } else { Split-Path -Leaf $current }
+        [IO.File]::WriteAllText((Join-Path $stage '.bp-previous'), $previous)
+        # Adapt the bootstrap only after verifying the complete package.
+        if ((Get-StudioIdLength $Root) -eq 32) {
+            $longStage = Join-Path $dir $longId
+            [IO.Directory]::Move($stage, $longStage)
+            $stage = $longStage
+            $id = $longId
+        }
+        Set-StudioPointer $dir $id
         $committed = $true
     } finally {
-        if ($lock) { $lock.Dispose() }
-        if ([IO.File]::Exists($tempPointer)) { [IO.File]::Delete($tempPointer) }
-        if (!$committed -and [IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
+        try {
+            if (!$committed -and $stage -and [IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
+        } finally { if ($lock) { $lock.Dispose() } }
     }
 }
 

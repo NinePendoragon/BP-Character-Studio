@@ -6,7 +6,6 @@ import math
 import os
 import re
 import struct
-import subprocess
 import tempfile
 
 import bpy
@@ -20,7 +19,7 @@ from face_surface import load
 from eyelid_fit import orbital_layers
 from game_motion import curve_samples, continuous, inverse, product, read_psa, sequence_curves, sequence_settings, translation_modes, facial_events
 from game_motion import M01_TRANSITIONS, creation_transition
-from paths import warn
+from paths import run_umodel, warn
 
 ASSET_ERRORS = (OSError, ValueError, KeyError, IndexError, struct.error, configparser.Error)
 POSE_FIELDS = {"eye": "FacialPoseAssetEye", "brow": "FacialPoseAssetBrow", "mouth": "FacialPoseAssetMouth"}
@@ -514,7 +513,7 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
         if key:
             args.append("-aes="+key)
         args += ["-pkg="+p for p in packages_to_open[1:]]
-        return subprocess.run(args + packages_to_open[:1], cwd=destination, stdout=subprocess.DEVNULL).returncode
+        return run_umodel(args + packages_to_open[:1], destination)
 
     from functools import lru_cache
     from part_presets import extract

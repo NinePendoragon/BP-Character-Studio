@@ -78,6 +78,7 @@ vrc/surface_ink.py
 vrc/cloth_export.py
 vrc/BPToon.shader
 vrc/BPNativeOutline.shader
+vrc/BPGlasses.shader
 vrc/commands.json
 vrc/extra_commands.json
 vrc/legacy_role1/MouthPlayback.json

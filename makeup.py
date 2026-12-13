@@ -1,4 +1,4 @@
-"""Build character-specific makeup layers using the cooked EyeColorTable rows."""
+"""Build facial layers from the game's makeup database and separate color tables."""
 from paths import material_asset, unique_asset, warn
 import colorsys
 import re
@@ -6,10 +6,14 @@ import struct
 from part_presets import fname, names_from_header
 
 
-def color_rows(asset):
+SLOTS = (("makeup_condition", "Condition"), ("makeup_paint1", "Paint1"),
+         ("makeup_paint2", "Paint2"), ("makeup_lip", "Lip"))
+
+
+def color_rows(asset, field="EyeColorTable"):
     names = names_from_header(asset.read_bytes())
     data = asset.with_suffix(".uexp").read_bytes()
-    start = data.index(fname(names,"EyeColorTable")+fname(names,"ArrayProperty"))
+    start = data.index(fname(names,field)+fname(names,"ArrayProperty"))
     size, = struct.unpack_from("<i",data,start+16)
     array = data[start+33:start+33+size]
     count, = struct.unpack_from("<i",array)
@@ -17,7 +21,7 @@ def color_rows(asset):
             +fname(names,"LinearColor")+bytes(17))
     matches = list(re.finditer(re.escape(base),array))
     if len(matches) != count:
-        raise ValueError("Incomplete EyeColorTable")
+        raise ValueError(f"Incomplete {field}")
     rows = []
     for i, match in enumerate(matches):
         row = array[match.end():matches[i+1].start() if i+1<count else len(array)]
@@ -45,15 +49,28 @@ def row_color(part, rows, field="parts_color", *, limit_steps=True):
                                adjust("Value",v,part.get(field+"_v",0)))
 
 
-def layers(appearance, rows, table):
+def swatch_index(part):
+    # Skin and scar palettes each have nine hues, seven values and a reserved row.
+    hue, value = part.get("parts_color_id"), part.get("parts_color_v", 0)
+    if isinstance(hue, int) and isinstance(value, int) and 0 <= hue < 9 and 0 <= value < 7:
+        return hue * 7 + value
+    return None
+
+
+def layers(appearance, rows, table, scar_rows=()):
     from makeup_mapping import Mapping
-    for slot, role in (("makeup_paint1","Paint1"), ("makeup_paint2","Paint2"), ("makeup_lip","Lip")):
-        part = appearance.get(slot,{})
-        part_name = part.get("parts_name", "").casefold()
-        if not part_name or part_name.endswith("_def"):
+    for slot, role in SLOTS:
+        part = appearance.get(slot) or {}
+        part_name = (part.get("parts_name") or "").casefold()
+        if part_name in ("", "none") or part_name.endswith("_def"):
             continue
-        rgb = row_color(part, rows)
+        if role == "Condition":
+            index = swatch_index(part)
+            rgb = scar_rows[index][0] if index is not None and index < len(scar_rows) else None
+        else:
+            rgb = row_color(part, rows)
         if rgb is None:
+            warn(f"妆容 {part_name} 无法解析存档配色")
             continue
         row = table.get(part_name)
         if row is not None:
@@ -61,6 +78,7 @@ def layers(appearance, rows, table):
         else:
             m = re.fullmatch(r"([fm])_(lip|pnt)_(\d{2}|epd)_(\d{3})", part_name)
             if not m:
+                warn(f"妆容表缺少 {part_name}，无法确定贴图及投影")
                 continue
             sex, kind, family, number = m.groups()
             prefix = sex.upper() if kind == "lip" or family == "02" else "C"
@@ -69,6 +87,8 @@ def layers(appearance, rows, table):
             warn(f"妆容 {part_name} 缺少投影参数，已使用原始脸部 UV")
         if asset:
             yield role, asset, rgb, bool(part.get("parts_mirror")), mapping
+        else:
+            warn(f"妆容 {part_name} 未指定遮罩")
 
 
 def mask_path(cache, asset):
@@ -80,17 +100,23 @@ def mask_path(cache, asset):
 
 def apply(appearance, cache, export, exe, pak):
     import bpy
+    names = {slot: ((appearance.get(slot) or {}).get("parts_name") or "").lower()
+             for slot, _ in SLOTS}
+    active = {slot for slot, name in names.items() if name not in ("", "none") and not name.endswith("_def")}
+    if not active:
+        return {}
     manager = unique_asset(cache / "part-presets", "BP_CharaCreateColorManager.uasset", companion=".uexp")
     if not manager:
-        return
-    if not any(appearance.get(slot,{}).get("parts_name","").lower().startswith(("f_", "m_"))
-               for slot in ("makeup_lip","makeup_paint1","makeup_paint2")):
-        return
-    try:
-        rows = color_rows(manager)
-    except (ValueError, OSError, struct.error) as exc:
-        warn(f"妆容颜色表无法读取：{exc}")
-        return
+        warn("缺少妆容颜色表，未能还原所选妆容")
+        return {}
+    def palette(field):
+        try:
+            return color_rows(manager, field)
+        except (ValueError, OSError, struct.error) as exc:
+            warn(f"妆容颜色表 {field} 无法读取：{exc}")
+            return []
+    rows = palette("EyeColorTable") if active - {"makeup_condition"} else []
+    scar_rows = palette("ScarColorTable") if "makeup_condition" in active else []
     from makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
     from materials import material_scalar
     from part_presets import extract
@@ -102,7 +128,7 @@ def apply(appearance, cache, export, exe, pak):
         except (ValueError, OSError, struct.error) as exc:
             warn(f"妆容投影表无法读取：{exc}")
     selected = []
-    for role, asset, rgb, mirror, mapping in layers(appearance, rows, table):
+    for role, asset, rgb, mirror, mapping in layers(appearance, rows, table, scar_rows):
         path = mask_path(cache, asset)
         if path is None:
             export(asset)
@@ -118,7 +144,8 @@ def apply(appearance, cache, export, exe, pak):
         else:
             warn(f"缺少妆容遮罩：{asset}.tga")
     if not selected:
-        return
+        return {}
+    applied = {}
     scene = bpy.context.scene
     body = next(o for o in scene.objects if o.type == "ARMATURE" and o.get("bp_slot") == "upper")
     pivot = (body.matrix_world @ body.data.bones["Head_J"].matrix_local).translation
@@ -190,3 +217,9 @@ def apply(appearance, cache, export, exe, pak):
             mix.inputs[2].default_value = (*rgb,1)
             tree.links.new(mix.outputs[0],socket)
             mat["bp_"+role+"Color"] = list(rgb)
+            applied[role] = {"mask": path.relative_to(cache).as_posix(), "color": rgb,
+                             "mirror": mirror, "uv": mat["bp_"+role+"UV"]}
+    for role, path, *_ in selected:
+        if role not in applied:
+            warn(f"妆容 {path.stem} 未能绑定到面部材质")
+    return applied

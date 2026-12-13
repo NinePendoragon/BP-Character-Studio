@@ -54,7 +54,11 @@ def read_poses(path):
 
     if not d[locate("bAdditivePose", "BoolProperty") + 24]:
         raise ValueError("Expected additive facial poses")
-    base, = struct.unpack_from("<i", d, locate("BasePoseIndex", "IntProperty") + 25)
+    # Some assets omit the index for the first pose. Still require the
+    # referenced entry to be BindPose after reading the labels below.
+    base = 0
+    if "BasePoseIndex" in ns:
+        base, = struct.unpack_from("<i", d, locate("BasePoseIndex", "IntProperty") + 25)
     pos = locate("PoseNames", "ArrayProperty") + 33
     labels = names(pos + 53, count(pos))
     pos = locate("Tracks", "ArrayProperty") + 33
@@ -64,6 +68,7 @@ def read_poses(path):
         raise ValueError("Unexpected DFM base pose")
     pos += 53
     poses = {}
+    bind_data = None
     for label in labels:
         head = locate("LocalSpacePose", "ArrayProperty", pos)
         end = head + 33 + struct.unpack_from("<i", d, head + 16)[0]
@@ -89,7 +94,13 @@ def read_poses(path):
             raise ValueError("Unexpected removed DFM tracks")
         n = count(pos + 4)
         pos += 8
-        if label != labels[base]:
+        if label == labels[base]:
+            bind_data = d[head:end]
+        elif n == 0 and d[head:end] == bind_data:
+            # Some E_def/E_open rows repeat the complete reference pose
+            # with no additive tracks. Applying it as a delta doubles the bind.
+            poses[label] = {}
+        else:
             if n != len(transforms):
                 raise ValueError("Facial track/transform count mismatch")
             mapped = {}

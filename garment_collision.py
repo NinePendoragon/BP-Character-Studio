@@ -44,7 +44,8 @@ def capsule(length,r0,r1):
     return np.asarray(verts),faces
 
 
-def collision_shapes(asset,doc,binary):
+def collision_shapes(asset,doc,binary, *, resolve_missing=None):
+    """Use the bind frame of the equipped skin that supplies each collision joint."""
     names = names_from_header(asset.read_bytes())
     data = asset.with_suffix(".uexp").read_bytes()
     joints,matrices = frames(doc,binary)
@@ -53,6 +54,11 @@ def collision_shapes(asset,doc,binary):
     for match in re.finditer(re.escape(tag),data):
         setup = properties(names,data,match.start())[0]
         bone = name_at(names,setup["BoneName"][1],0)
+        if bone not in bind and resolve_missing is not None:
+            frame = resolve_missing(bone)
+            if frame is None:
+                continue
+            bind[bone] = frame
         shapes = properties(names,setup["AggGeom"][1])[0]
         for kind,(_,payload) in shapes.items():
             count, = struct.unpack_from("<I",payload)
@@ -86,10 +92,20 @@ def collision_shapes(asset,doc,binary):
                 yield bone, local @ transform[:3,:3].T + transform[:3,3], [face[::-1] for face in faces]
 
 
-def add_collisions(body,rig,shapes,cloth,config,frame_tree=None):
+def add_collisions(body,rig,shapes,cloth,config,frame_tree=None, *, owners=None):
     import bpy
     coll = bpy.data.collections.new("裙摆 · 装备碰撞体")
     bpy.context.scene.collection.children.link(coll)
+    by_rig = {}
+    for shape in shapes:
+        owner = (owners or {}).get(shape[0], rig)
+        by_rig.setdefault(owner, []).append(shape)
+    for owner, group in by_rig.items():
+        _collision_mesh(body,owner,group,cloth,config,frame_tree,coll)
+
+
+def _collision_mesh(body,rig,shapes,cloth,config,frame_tree,coll):
+    import bpy
     vs,polys,groups = [],[],[]
     for bone,points,faces in shapes:
         start = len(vs)

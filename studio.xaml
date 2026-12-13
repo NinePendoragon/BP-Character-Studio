@@ -141,50 +141,72 @@
         <StackPanel x:Name="Inputs">
           <Border Style="{StaticResource Section}">
             <StackPanel>
-              <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Roster}" Margin="0,0,0,8"/>
-              <DockPanel>
-                <Button x:Name="BrowseSave" DockPanel.Dock="Right" Content="{DynamicResource T.BrowseSave}"/>
-                <TextBox x:Name="SavePath" AutomationProperties.Name="{DynamicResource T.SavePath}" ToolTip="{DynamicResource T.SaveHelp}"/>
-              </DockPanel>
-              <TextBlock x:Name="RosterHint" TextWrapping="Wrap" Foreground="#617391" FontSize="13" Margin="0,8,0,0"/>
-              <ListBox x:Name="CharacterChoice" BorderThickness="0" Background="Transparent" Margin="0,5,0,0" MaxHeight="220"
-                       Visibility="Collapsed" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                       ItemContainerStyle="{StaticResource RosterItem}" ItemTemplate="{StaticResource Portrait}"
-                       AutomationProperties.Name="{DynamicResource T.Choose}">
-                <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
-              </ListBox>
-              <DockPanel x:Name="PortraitBar" Margin="0,8,0,0" Visibility="Collapsed">
-                <Button x:Name="Preview" DockPanel.Dock="Right" Content="{DynamicResource T.Preview}" Padding="12,5"/>
-                <TextBlock Text="{DynamicResource T.PreviewHelp}" FontSize="12" Foreground="#536885" TextWrapping="Wrap" VerticalAlignment="Center"/>
-              </DockPanel>
+              <WrapPanel Margin="0,0,0,10">
+                <RadioButton x:Name="FromSave" GroupName="Source" IsChecked="True" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,18,2" Content="{DynamicResource T.FromSave}"/>
+                <RadioButton x:Name="FromBlend" GroupName="Source" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,0,2" Content="{DynamicResource T.FromBlend}"/>
+              </WrapPanel>
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromBlend, Converter={StaticResource ShowWhenChecked}}">
+                <DockPanel>
+                  <Button x:Name="BrowseBlend" DockPanel.Dock="Right" Content="{DynamicResource T.BrowseBlend}"/>
+                  <TextBox x:Name="BlendPath" AutomationProperties.Name="{DynamicResource T.BlendFile}" ToolTip="{DynamicResource T.BlendFile}"/>
+                </DockPanel>
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontSize="13" Foreground="#536885" Text="{DynamicResource T.BlendHelp}"/>
+              </StackPanel>
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromSave, Converter={StaticResource ShowWhenChecked}}">
+                <DockPanel>
+                  <Button x:Name="BrowseSave" DockPanel.Dock="Right" Content="{DynamicResource T.BrowseSave}"/>
+                  <TextBox x:Name="SavePath" AutomationProperties.Name="{DynamicResource T.SavePath}" ToolTip="{DynamicResource T.SaveHelp}"/>
+                </DockPanel>
+                <TextBlock x:Name="RosterHint" TextWrapping="Wrap" Foreground="#617391" FontSize="13" Margin="0,8,0,0"/>
+                <ListBox x:Name="CharacterChoice" BorderThickness="0" Background="Transparent" Margin="0,5,0,0" MaxHeight="220"
+                         Visibility="Collapsed" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ItemContainerStyle="{StaticResource RosterItem}" ItemTemplate="{StaticResource Portrait}"
+                         AutomationProperties.Name="{DynamicResource T.Choose}">
+                  <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                </ListBox>
+                <DockPanel x:Name="PortraitBar" Margin="0,8,0,0" Visibility="Collapsed">
+                  <Button x:Name="Preview" DockPanel.Dock="Right" Content="{DynamicResource T.Preview}" Padding="12,5"/>
+                  <TextBlock Text="{DynamicResource T.PreviewHelp}" FontSize="12" Foreground="#536885" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+              </StackPanel>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource Section}" Margin="0,8,0,0">
             <StackPanel>
               <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Options}" Margin="0,0,0,4"/>
-              <WrapPanel>
-              <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
-              <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
-              </WrapPanel>
-              <CheckBox x:Name="ExportVRC" Content="{DynamicResource T.VRC}" ToolTip="{DynamicResource T.VRCHelp}"/>
-              <CheckBox x:Name="FixedGaze" Margin="24,0,0,4" IsEnabled="{Binding IsChecked, ElementName=ExportVRC}"
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromSave, Converter={StaticResource ShowWhenChecked}}">
+                <WrapPanel>
+                <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
+                <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
+                </WrapPanel>
+                <CheckBox x:Name="ExportVRC" Content="{DynamicResource T.VRC}" ToolTip="{DynamicResource T.VRCHelp}"/>
+              </StackPanel>
+              <CheckBox x:Name="FixedGaze" Margin="0,6,0,4" IsEnabled="{Binding IsChecked, ElementName=ExportVRC}"
                         Content="{DynamicResource T.FixedGaze}" ToolTip="{DynamicResource T.GazeHelp}"/>
               <TextBlock Margin="24,0,0,6" FontSize="12" Foreground="#80521A" TextWrapping="Wrap"
                          Visibility="{Binding IsChecked, ElementName=ExportVRC, Converter={StaticResource ShowWhenChecked}}"
                          Text="{DynamicResource T.VRCRights}"/>
-              <CheckBox x:Name="GameActions" Content="{DynamicResource T.Actions}"/>
-              <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#596C88" TextWrapping="Wrap"
-                         Text="{DynamicResource T.ActionHelp}"/>
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromBlend, Converter={StaticResource ShowWhenChecked}}">
+                <CheckBox x:Name="BlendActions" Content="{DynamicResource T.BlendActions}"/>
+                <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#596C88" TextWrapping="Wrap" Text="{DynamicResource T.BlendActionsHelp}"/>
+              </StackPanel>
+              <StackPanel Visibility="{Binding IsChecked, ElementName=FromSave, Converter={StaticResource ShowWhenChecked}}">
+                <CheckBox x:Name="GameActions" Content="{DynamicResource T.Actions}"/>
+                <TextBlock Margin="24,0,0,4" FontSize="12" Foreground="#596C88" TextWrapping="Wrap"
+                           Text="{DynamicResource T.ActionHelp}"/>
+              </StackPanel>
               <Border BorderBrush="#DCE5E3" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
                 <Expander x:Name="Settings" Header="{DynamicResource T.Settings}">
                 <Grid Margin="2,8,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <Label Content="Blender"/><TextBox x:Name="BlenderPath" Grid.Column="1"/><Button x:Name="BrowseBlender" Grid.Column="2" Content="{DynamicResource T.Browse}"/>
                   <Label Grid.Row="1" Content="UModel"/><TextBox x:Name="UModelPath" Grid.Row="1" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowseUModel" Grid.Row="1" Grid.Column="2" Margin="6,6,0,0" Content="{DynamicResource T.Browse}"/>
                   <Label Grid.Row="2" Content="{DynamicResource T.Paks}"/><TextBox x:Name="PaksPath" Grid.Row="2" Grid.Column="1" Margin="0,6,0,0"/><Button x:Name="BrowsePaks" Grid.Row="2" Grid.Column="2" Margin="6,6,0,0" Content="{DynamicResource T.Browse}"/>
                   <Label Grid.Row="3" Content="{DynamicResource T.AES}"/><PasswordBox x:Name="Key" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Padding="8,6" Margin="0,6,0,0"/>
                   <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Foreground="#456575" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Text="{DynamicResource T.KeyHelp}"/>
+                  <Button x:Name="Rollback" Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+                          HorizontalAlignment="Left" Margin="0,10,0,0" Content="{DynamicResource T.Rollback}"/>
                 </Grid>
                 </Expander>
               </Border>

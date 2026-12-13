@@ -15,6 +15,13 @@ Shader "BP Character Studio/PC Toon" {
         _IrisDiffuse ("Iris dye", 2D) = "white" {}
         _IrisSpec ("Eye glint (A)", 2D) = "black" {}
         _IrisEmission ("Eye glint color and strength", Vector) = (0,0,0,0)
+        _AccessoryMask ("Accessory SP", 2D) = "black" {}
+        _AccessoryGlow ("Accessory emission", Vector) = (0,0,0,0)
+        _AccessoryGlow2 ("Accessory emission 2", Vector) = (0,0,0,0)
+        _AccessoryOpacity ("Accessory opacity", Range(0,1)) = 1
+        [HideInInspector] _SrcBlend ("Source", Float) = 1
+        [HideInInspector] _DstBlend ("Destination", Float) = 0
+        [HideInInspector] _DepthWrite ("Depth write", Float) = 1
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
@@ -70,12 +77,14 @@ Shader "BP Character Studio/PC Toon" {
         ENDCG
         Pass {
             Tags { "LightMode"="ForwardBase" }
-            AlphaToMask On
+            AlphaToMask [_DepthWrite]
+            ZWrite [_DepthWrite]
+            Blend [_SrcBlend] [_DstBlend]
             CGPROGRAM
             #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
-            #pragma shader_feature_local _ BP_NATIVE_HAIR BP_NATIVE_IRIS BP_NATIVE_LASH BP_SURFACE_INK
+            #pragma shader_feature_local _ BP_NATIVE_HAIR BP_NATIVE_IRIS BP_NATIVE_LASH BP_SURFACE_INK BP_NATIVE_ACCESSORY
             #pragma multi_compile_fwdbase
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
@@ -89,6 +98,9 @@ Shader "BP Character Studio/PC Toon" {
             float4 _MainTex_TexelSize;
             sampler2D _LashCoverage, _IrisDiffuse, _IrisSpec;
             float4 _IrisEmission;
+            sampler2D _AccessoryMask;
+            float4 _AccessoryGlow, _AccessoryGlow2;
+            half _AccessoryOpacity;
             float4 _MainTex_ST;
             half _Shade, _Cutoff, _UseShadowPalette;
             #if defined(BP_NATIVE_HAIR)
@@ -132,7 +144,7 @@ Shader "BP Character Studio/PC Toon" {
                 half3 normal : TEXCOORD2;
                 UNITY_LIGHTING_COORDS(3,4)
                 UNITY_FOG_COORDS(5)
-                #if defined(BP_NATIVE_HAIR) || defined(BP_NATIVE_IRIS) || defined(BP_NATIVE_LASH)
+                #if defined(BP_NATIVE_HAIR) || defined(BP_NATIVE_IRIS) || defined(BP_NATIVE_LASH) || defined(BP_NATIVE_ACCESSORY)
                 float4 nativeUV : TEXCOORD6;
                 #elif defined(BP_SURFACE_INK)
                 float4 lineUV : TEXCOORD6;
@@ -152,7 +164,7 @@ Shader "BP Character Studio/PC Toon" {
                 o.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.normal = UnityObjectToWorldNormal(v.normal);
                 o.uv = TRANSFORM_TEX(v.texcoord, _MainTex);
-                #if defined(BP_NATIVE_HAIR) || defined(BP_NATIVE_IRIS) || defined(BP_NATIVE_LASH)
+                #if defined(BP_NATIVE_HAIR) || defined(BP_NATIVE_IRIS) || defined(BP_NATIVE_LASH) || defined(BP_NATIVE_ACCESSORY)
                 o.nativeUV = float4(v.texcoord1.xy, v.texcoord2.xy);
                 #elif defined(BP_SURFACE_INK)
                 o.lineUV = float4(v.texcoord2.xy, v.texcoord3.xy);
@@ -187,7 +199,7 @@ Shader "BP Character Studio/PC Toon" {
                 #endif
                 #endif
                 half4 shadowTexel = tex2D(_ShadowTex,i.uv);
-                #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK)
+                #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK) && !defined(BP_NATIVE_ACCESSORY)
                 float2 px = i.uv * _MainTex_TexelSize.zw;
                 float footprint = max(length(ddx(px)), length(ddy(px)));
                 bool brow = i.faceShade.z < -7.5;
@@ -205,7 +217,9 @@ Shader "BP Character Studio/PC Toon" {
                     texel.a = 1;
                 }
                 #endif
-                #if defined(BP_NATIVE_IRIS)
+                #if defined(BP_NATIVE_ACCESSORY)
+                half coverage = _AccessoryOpacity;
+                #elif defined(BP_NATIVE_IRIS)
                 half coverage = 1;
                 #else
                 half edge = max(fwidth(texel.a), 0.001);
@@ -244,10 +258,12 @@ Shader "BP Character Studio/PC Toon" {
                 #endif
                 half3 paletteWeight, brightness;
                 surfaceLighting(n, band, sky, key, paletteWeight, brightness);
-                #if defined(BP_SURFACE_INK)
                 if (_UseCostumeShadowDetail > .5) paletteWeight *= shadowTexel.a;
-                #endif
                 half4 color = half4(lerp(shade, texel.rgb, paletteWeight) * brightness, coverage);
+                #endif
+                #if defined(BP_NATIVE_ACCESSORY)
+                half2 masks = tex2D(_AccessoryMask, i.nativeUV.xy).ba;
+                color.rgb += masks.x * _AccessoryGlow.rgb + masks.y * _AccessoryGlow2.rgb;
                 #endif
                 #if defined(BP_NATIVE_IRIS)
                 half3 glint = tex2D(_IrisSpec, i.nativeUV.xy).a * _IrisEmission.rgb * _IrisEmission.w;
@@ -288,7 +304,7 @@ Shader "BP Character Studio/PC Toon" {
                 #endif
                 color.rgb = lerp(color.rgb, ink, saturate(amount));
                 #endif
-                #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK)
+                #if !defined(BP_NATIVE_HAIR) && !defined(BP_NATIVE_IRIS) && !defined(BP_NATIVE_LASH) && !defined(BP_SURFACE_INK) && !defined(BP_NATIVE_ACCESSORY)
                 // AvatarFace uses MipBias -1 and DI.a > .5 as the keep bit.
                 // Composite ink after lighting without clipping or fading the geometry.
                 if (brow) {
@@ -398,6 +414,7 @@ Shader "BP Character Studio/PC Toon" {
             ENDCG
         }
         Pass {
+            Name "SHADOWCASTER"
             Tags { "LightMode"="ShadowCaster" }
             CGPROGRAM
             #pragma target 3.0

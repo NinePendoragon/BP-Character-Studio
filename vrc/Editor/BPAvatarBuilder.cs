@@ -149,7 +149,13 @@ public static class BPAvatarBuilder
     [Serializable] class NativeManifest { public NativeMaterial[] materials; }
     [Serializable] class NativeMaterial
     {
-        public string slot, di, hi, lash, iris, spec, bodyDI, earDI;
+        public string slot, di, hi, lash, iris, spec, bodyDI, earDI, lensMask;
+        public float[] lensTint;
+        public string accessoryMask;
+        public float[] glow, glow2;
+        public float opacity;
+        public bool blend;
+        public float lensOffset;
         public bool shadowDetail, atlasOpaque;
         public float[] emission, earDistances, earWidths, earColor;
         public float strength;
@@ -196,7 +202,7 @@ public static class BPAvatarBuilder
 
     static void AssignMaterials(SkinnedMeshRenderer[] skins, Material body, string dir)
     {
-        var sources = new[] {dir + "/Hair.json", dir + "/Eyes.json", dir + "/SurfaceInk.json"}
+        var sources = new[] {dir + "/Hair.json", dir + "/Eyes.json", dir + "/SurfaceInk.json", dir + "/AccessorySurfaces.json"}
             .Where(File.Exists)
             .SelectMany(file => JsonUtility.FromJson<NativeManifest>(File.ReadAllText(file)).materials).ToArray();
         var materials = new System.Collections.Generic.Dictionary<string, Material>();
@@ -231,6 +237,39 @@ public static class BPAvatarBuilder
                     var c = source.earColor;
                     if (c != null) material.SetVector("_EarInk", new Vector4(c[0],c[1],c[2],1));
                 }
+            }
+            else if (source.glow != null && source.glow.Length == 3)
+            {
+                material.EnableKeyword("BP_NATIVE_ACCESSORY");
+                material.SetFloat("_AccessoryOpacity", source.opacity);
+                if (!string.IsNullOrEmpty(source.accessoryMask))
+                {
+                    material.SetTexture("_AccessoryMask", ImportNativeMap(dir, source.accessoryMask, false));
+                    material.SetVector("_AccessoryGlow", new Vector4(source.glow[0], source.glow[1], source.glow[2], 0));
+                    material.SetVector("_AccessoryGlow2", new Vector4(source.glow2[0], source.glow2[1], source.glow2[2], 0));
+                }
+                if (source.blend)
+                {
+                    material.SetOverrideTag("RenderType", "Transparent");
+                    material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                    material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    material.SetFloat("_DepthWrite", 0);
+                    material.SetShaderPassEnabled("SHADOWCASTER", false);
+                }
+            }
+            else if (source.lensTint != null && source.lensTint.Length == 4)
+            {
+                var glasses = Shader.Find("BP Character Studio/Glasses");
+                if (!glasses || !glasses.isSupported || ShaderUtil.ShaderHasError(glasses))
+                    throw new InvalidOperationException("Unity 无法加载 BPGlasses.shader，请重新导入完整试穿包。");
+                material.shader = glasses;
+                material.renderQueue = -1;
+                var tint = source.lensTint;
+                material.SetVector("_LensTint", new Vector4(tint[0], tint[1], tint[2], tint[3]));
+                material.SetVector("_LensSettings", new Vector4(source.scale, source.lensOffset, source.intensity, source.power));
+                if (!string.IsNullOrEmpty(source.lensMask))
+                    material.SetTexture("_LensTexture", ImportNativeMap(dir, source.lensMask, false));
             }
             else if (!string.IsNullOrEmpty(source.lash))
             {
@@ -744,6 +783,8 @@ public static class BPAvatarBuilder
                 shadow.SaveAndReimport();
                 mat.SetTexture("_ShadowTex", AssetDatabase.LoadAssetAtPath<Texture2D>(shadowPath));
                 mat.SetFloat("_UseShadowPalette", 1);
+                if (File.Exists(dir + "/AccessorySurfaces.json"))
+                    mat.SetFloat("_UseCostumeShadowDetail", 1);
             }
             AssetDatabase.CreateAsset(mat, AssetDatabase.GenerateUniqueAssetPath(dir + "/Avatar.mat"));
             var surfaces = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s == skin || BPGarmentPhysics.IsGarment(s)).ToArray();

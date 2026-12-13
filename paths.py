@@ -1,5 +1,8 @@
+import base64
 import os
 import shutil
+import subprocess
+import tempfile
 from functools import lru_cache
 import json
 import re
@@ -11,7 +14,7 @@ STUDIO_HOME = Path(os.environ.get("BP_STUDIO_HOME", ROOT))
 PAK_DIR = Path(os.environ.get("BP_PAK_DIR", STUDIO_HOME.parent / "BLUEPROTOCOL/Content/Paks"))
 
 
-def version_cache(base, pak):
+def version_cache(base, pak, *, compact=None):
     """Include patch/mod packages and the UE package footer (contains the index hash)."""
     import hashlib
     digest = hashlib.sha256()
@@ -25,14 +28,57 @@ def version_cache(base, pak):
         with package.open("rb") as stream:
             stream.seek(max(0, stat.st_size - 512))
             digest.update(stream.read(512))
-    return base / "pak-versions" / digest.hexdigest()[:24]
+    # Encode the same 96 bits using case-insensitive, filesystem-safe names.
+    legacy = base / "pak-versions" / digest.hexdigest()[:24]
+    key = base64.b32encode(digest.digest()[:12]).decode("ascii").rstrip("=").lower()
+    target = (compact or base / ".v") / key
+    if not target.exists() and legacy.is_dir():
+        return legacy  # Do not move live caches or break earlier versions.
+    return target
 
 
-CACHE = version_cache(Path(os.environ.get("BP_ASSET_CACHE", STUDIO_HOME / "character-cache")), PAK_DIR)
+_override = os.environ.get("BP_ASSET_CACHE")
+CACHE = version_cache(Path(_override) if _override else STUDIO_HOME / "character-cache", PAK_DIR,
+                      compact=None if _override else STUDIO_HOME / ".c")
+
+
+def run_umodel(args, destination):
+    """Keep UModel's working directory and output short even in a legacy installation."""
+    def invoke(folder):
+        command = ["-out=" + str(folder) if arg.startswith("-out=") else arg for arg in args]
+        return subprocess.run(command, cwd=folder, stdout=subprocess.DEVNULL, check=False).returncode
+
+    # Leave room for UmodelSaved and nested package paths. UModel has a
+    # shorter limit than Python and can silently omit files in deep trees.
+    if len(os.fsencode(destination.absolute())) <= 64:
+        return invoke(destination)
+    with tempfile.TemporaryDirectory(prefix="bp-") as work:
+        stage = Path(work)
+        result = invoke(stage)
+        if result:
+            return result
+        # Preserve relative glTF links. Publish buffers before their headers,
+        # using a sibling temporary file even when TEMP is on another drive.
+        files = (p for p in stage.rglob("*") if p.is_file())
+        for source in sorted(files, key=lambda p: p.suffix.lower() in {".gltf", ".uasset"}):
+            target = destination / source.relative_to(stage)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.drive and source.drive.lower() == target.drive.lower():
+                source.replace(target)
+                continue
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+                temporary = Path(tmp.name)
+            try:
+                shutil.copyfile(source, temporary)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return result
+
 
 # Blender exports a roster sequentially. Reset these at each character boundary.
 mesh_refs = {}
-material_dirs = {}
+material_dirs = {}  # (cache, Blender name) -> qualified UE material path without extension
 quality_notes = set()
 
 
@@ -46,8 +92,7 @@ def warn(message):
 def asset_index(root):
     files = {}
     for directory, subdirs, names in os.walk(root):
-        if "pak-versions" in subdirs:
-            subdirs.remove("pak-versions")
+        subdirs[:] = [d for d in subdirs if d not in {"pak-versions", ".v"}]
         for name in names:
             files.setdefault(os.path.normcase(name), []).append(Path(directory) / name)
     return files
@@ -62,24 +107,27 @@ def unique_asset(root, filename, *, companion=None):
     return matches[0] if matches else None
 
 
-def bind_material(root, material, mesh):
+def bind_material(root, material, mesh, *, variant=None):
     """Keep Blender's .001 suffix as the instance key, not as part of the UE name."""
+    if variant is not None:
+        material_dirs[root, material] = variant
+        return variant.parent
     if mesh.parent.name.lower() != "model":
         return
     directory = mesh.parent.parent / "Material"
     name = re.sub(r"\.\d{3,}$", "", material)
     if any((directory / (name + ext)).is_file() for ext in (".props.txt", ".mat")):
-        material_dirs[root, material] = directory
+        material_dirs[root, material] = directory / name
         return directory
 
 
 def material_asset(root, material, extension):
     filename = re.sub(r"\.\d{3,}$", "", material) + extension
-    directory = material_dirs.get((root, material))
-    if directory is None:
+    binding = material_dirs.get((root, material))
+    if binding is None:
         return unique_asset(root, filename)
     # Never borrow a missing companion file from a different outfit.
-    path = directory / filename
+    path = binding.with_name(binding.name + extension)
     return path if path.is_file() else None
 
 

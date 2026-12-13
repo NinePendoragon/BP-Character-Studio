@@ -107,9 +107,14 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
             part = next((s for s in sources if s.get("bp_slot") == row["slot"] and row["bones"][0] in s.pose.bones), None)
             if part:
                 names = row["bones"] + [hull[0] for hull in row["colliders"] + row.get("planes", [])]
-                for name in set(names).intersection(part.pose.bones.keys()):
+                for name in set(names):
+                    other = row.get("colliderSlots", {}).get(name)
+                    owner = next((s for s in sources if s.get("bp_slot")==other and name in s.pose.bones),
+                                 None) if other else part
+                    if not owner or name not in owner.pose.bones:
+                        continue
                     try:
-                        keep.add(driver(part, name))
+                        keep.add(driver(owner, name))
                     except ValueError as exc:
                         # Optional equipment bones can be absent from a filtered character.
                         # write_bindings records the affected branch or collider.
@@ -309,11 +314,14 @@ def native_eye_material(tree, shader, dest, index):
         return item
 
 
-def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None):
+def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None, accessories=None):
     mesh = obj.data
     eyes = eyes or {}
     ink = ink or {}
+    accessories = accessories or {}
     surfaces = {**{mat: (item, original) for mat, item in ink.items()}, **hair, **{mat: (item, original) for mat, item in eyes.items()}}
+    surfaces.update({mat: (item, original) for mat, item in accessories.items()})
+    has_accessories = any(slot.material and slot.material.get("bp_accessory_family") for slot in obj.material_slots)
     slots = [surfaces.get(slot.material) for slot in obj.material_slots]
     # Snapshot per-corner coordinates before clearing the source UV layers or materials.
     native_layers = {}
@@ -373,6 +381,8 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
             "earCorners":int(ears.sum()), "bodyCorners":int(np.count_nonzero((weights[:,0]>0)&~ears))}),encoding="utf-8")
     if eyes:
         (dest / "Eyes.json").write_text(json.dumps({"materials": list(eyes.values())}), encoding="utf-8")
+    if accessories or has_accessories:
+        (dest / "AccessorySurfaces.json").write_text(json.dumps({"materials": list(accessories.values())}), encoding="utf-8")
     if hair:
         (dest / "Hair.json").write_text(json.dumps({"materials": [item for item, _ in hair.values()]}),
                                        encoding="utf-8")
@@ -520,6 +530,7 @@ def bake(obj, dest):
     garment_visibility = {}
     used = {obj.material_slots[p.material_index].material for p in mesh.polygons}
     hair_materials = {}
+    accessories = {}
     eyes = {}
     opaque_face = set()
     from surface_ink import atlas_opaque, ink_material
@@ -580,7 +591,30 @@ def bake(obj, dest):
                         brow_image = split.inputs[0].links[0].from_node.image
                         brow_color = list(fold.inputs[1].default_value[:3])
         if mat in used:
-            eye = native_eye_material(tree, shader, dest, len(eyes))
+            if mat.get("bp_accessory_effects"):
+                effects = json.loads(mat["bp_accessory_effects"])
+                effects["slot"] = f"BP_Accessory_{len(accessories)}"
+                mask = next((n.image for n in tree.nodes if n.label == "BP Specular mask"), None)
+                if mask and (any(effects["glow"]) or any(effects["glow2"])):
+                    effects["accessoryMask"] = write_native_map(mask, dest, effects["slot"] + "_SP")
+                accessories[mat] = effects
+                # Coverage is handled in the dedicated transparent pass, not the atlas cutoff.
+                alpha, opacity = None, 1.
+            if mat.get("bp_accessory_family"):
+                detail = tree.nodes.get("BP garment shadow visibility")
+                if detail is not None:
+                    garment_visibility[tree] = detail.outputs[0]
+            if mat.get("bp_glasses"):
+                lens = json.loads(mat["bp_glasses"])
+                slot = f"BP_Lens_{len(eyes)}"
+                mask = next((n.image for n in tree.nodes if n.label == "BP LensTexture"), None)
+                # Keep the dedicated submesh. The shared atlas clips translucent pixels.
+                eye = {"slot": slot, "lensTint": lens["tint"], "scale": lens["scale"],
+                       "lensOffset": lens["offset"], "intensity": lens["intensity"], "power": lens["power"]}
+                if mask:
+                    eye["lensMask"] = write_native_map(mask, dest, slot + "_Mask")
+            else:
+                eye = native_eye_material(tree, shader, dest, len(eyes))
             if eye:
                 eyes[mat] = eye
             surface = ink_material(tree, mesh, dest, f"BP_Post_{len(ink)}", write_native_map, ink_maps)
@@ -707,7 +741,7 @@ def bake(obj, dest):
             face_palette = (corners[ids].ravel(),
                             face_corner_palette(fixed[ids], rgba.reshape(size,size,4), byte_srgb=not image.is_float).reshape(-1,3),
                             face_corner_palette(fixed[ids], shadows.reshape(size,size,4), byte_srgb=not shadow_image.is_float).reshape(-1,3))
-    finish_atlas_mesh(obj, atlas_name, original, hair_materials, dest, eyes, ink)
+    finish_atlas_mesh(obj, atlas_name, original, hair_materials, dest, eyes, ink, accessories)
     if face_palette is not None:
         loops, lit, shade = face_palette
         values = np.column_stack((lit, shade))
@@ -992,6 +1026,7 @@ def main(destination=None, command_pack=False):
             copy2(scripts / "Editor" / "BPMouthPlayback.cs", stage / "Editor")
             copy2(scripts / "BPToon.shader", stage)
             copy2(scripts / "BPNativeOutline.shader", stage)
+            copy2(scripts / "BPGlasses.shader", stage)
         stage.rename(dest)
     print("VRChat export:", dest, flush=True)
 

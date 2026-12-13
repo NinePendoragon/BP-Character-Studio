@@ -243,6 +243,44 @@ class AssetSelectionTests(unittest.TestCase):
         with patch("materials.material_chain", return_value=[disabled.replace("bOverride = true", "bOverride = false"), switch]):
             self.assertTrue(material_switch("coat", "EnableMatCap"))
 
+    def test_cache_uses_compact_path_and_reuses_legacy_and_offline_data(self):
+        import base64
+        pak = self.write('packages/base.pak').parent
+        base = self.root / "character-cache"
+        short = self.root / ".c"
+        target = paths.version_cache(base, pak, compact=short)
+        self.assertEqual(target.parent, short)
+        self.assertEqual(len(target.name), 20)
+        old_key = base64.b32decode(target.name.upper() + '====').hex()
+        old = base / "pak-versions" / old_key
+        self.assertEqual(len(str(old)) - len(str(target)), 30)
+        self.write(old / 'Game/mesh.gltf')
+        self.assertEqual(paths.version_cache(base, pak, compact=short), old)
+        custom = self.root / 'custom'
+        isolated = paths.version_cache(custom, pak)
+        self.assertEqual(isolated.parent, custom / '.v')
+        self.write(isolated / 'Game/mesh.gltf')
+        self.assertEqual(paths.version_cache(custom, self.root / 'offline'), custom)
+        self.assertIsNone(paths.unique_asset(custom, 'mesh.gltf'))
+        self.assertIsNone(paths.unique_asset(base, 'mesh.gltf'))
+
+    def test_deep_umodel_paths_retain_relative_files_and_reject_failed_output(self):
+        from types import SimpleNamespace
+        cache = self.root / ('中文路径' * 16)
+        mesh = Path('Game/Model/Body.gltf')
+        def fake(args, *, cwd, **kwargs):
+            self.assertIn('-out=' + str(cwd), args)
+            self.assertNotEqual(cwd, cache)
+            self.write(cwd / mesh, args[-1].encode())
+            self.write(cwd / mesh.with_suffix('.bin'), b'buffer')
+            return SimpleNamespace(returncode=int(args[-1] == 'failed'))
+        with patch("paths.subprocess.run", side_effect=fake):
+            for asset, code in [('ok', 0), ('failed', 1)]:
+                args = ['umodel', '-out=' + str(cache), asset]
+                self.assertEqual(paths.run_umodel(args, cache), code)
+                self.assertEqual((cache / mesh).read_bytes(), b'ok')
+                self.assertEqual((cache / mesh.with_suffix('.bin')).read_bytes(), b'buffer')
+
     def test_patch_footer_and_mods_select_new_cache(self):
         pak = self.write('paks/base.pak')
         paks = pak.parent

@@ -119,14 +119,33 @@ class StudioExportTests(unittest.TestCase):
                 self.assertTrue(any(p.endswith(f"-{mode}-surface12/Avatar.fbx") for p in paths))
                 (stage / (name + ".json")).unlink()
 
+    def test_lenses_have_shader_and_force_a_fresh_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "Eyes.json", {"materials": [{"slot": "BP_Lens_0", "lensTint": [0, 0, 0, .3]}]})
+            studio.write(stage / "Garments.json", {"garments":[{"anchoredPanels":6}]})
+            studio.pack_scene(stage, target, "Test", "abc", fixed_gaze=True)
+            with tarfile.open(target) as archive:
+                paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                         if n.endswith("/pathname")]
+            self.assertTrue(any(p.endswith("/BPGlasses.shader") for p in paths))
+            self.assertTrue(any(p.endswith("-fixed-surface15/Eyes.json") for p in paths))
+
     def test_launcher_choices_independent(self):
         root = studio.HERE.parent
         layout = ET.parse(root / 'studio.xaml')
         controls = {box.get('{http://schemas.microsoft.com/winfx/2006/xaml}Name')
                     for box in layout.findall('.//{*}CheckBox')}
-        self.assertTrue({'GameActions', 'ExportVRC', 'FixedGaze'} <= controls)
+        self.assertTrue({'GameActions', 'BlendActions', 'ExportVRC', 'FixedGaze'} <= controls)
         script = (root / 'studio-ui.ps1').read_text(encoding='utf-8-sig')
-        for choice, env in [('GameActions', 'BP_GAME_ACTIONS'), ('ExportVRC', 'BP_EXPORT_VRC'),
+        for choice in ('GameActions', 'BlendActions'):
+            self.assertIn(f"$actions = $ui.{choice}.IsChecked", script)
+        self.assertIn("EnvironmentVariables['BP_GAME_ACTIONS'] = if ($actions)", script)
+        self.assertIn(" --from-blend", script)
+        self.assertIn("--disable-autoexec", script)
+        for choice, env in [('ExportVRC', 'BP_EXPORT_VRC'),
                             ('FixedGaze', 'BP_FIXED_GAZE')]:
             self.assertIn(f"EnvironmentVariables['{env}'] = if ($ui.{choice}.IsChecked)", script)
 
@@ -246,12 +265,17 @@ class StudioExportTests(unittest.TestCase):
             stage.mkdir()
             studio.write(stage / "GarmentChains.json", {"chains":[chain]})
             self.assertEqual(studio.package_accessories(stage, mounts), [])
+            surfaces = {"materials": [{"slot": "BP_Accessory_0", "opacity": .5}]}
+            studio.write(stage / "AccessorySurfaces.json", surfaces)
             target = Path(tmp) / "tail.unitypackage"
             studio.pack_scene(stage, target, "test", "abcd")
             with tarfile.open(target) as archive:
                 files = {Path(archive.extractfile(n).read().decode()).name: n.split("/")[0] + "/asset"
                          for n in archive.getnames() if n.endswith("/pathname")}
                 self.assertEqual(json.load(archive.extractfile(files["Accessories.json"])), mounts)
+                self.assertEqual(json.load(archive.extractfile(files["AccessorySurfaces.json"])), surfaces)
+                self.assertTrue(any(archive.extractfile(n).read().endswith(b"-surface16/Accessories.json")
+                                    for n in archive.getnames() if n.endswith("/pathname")))
                 self.assertEqual(json.load(archive.extractfile(files["GarmentChains.json"]))["chains"], [chain])
                 self.assertIn("BPGarmentChains.cs", files)
             chain.update(bones=["accessory1_tip"], colliders=[])
@@ -337,3 +361,33 @@ class StudioExportTests(unittest.TestCase):
                 if common:
                     self.assertEqual(common, scripts)
                 common = scripts
+
+
+class SavedSceneChecks(unittest.TestCase):
+    def test_saved_model_needs_rig_face_ids_and_optional_actions(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        scene = MagicMock()
+        body = MagicMock()
+        body.type = 'MESH'
+        body.get.side_effect = {'bp_slot': 'character', 'bp_pose_controls': 'Pose'}.get
+        body.modifiers = [SimpleNamespace(type='ARMATURE', object=object())]
+        body.data.attributes = {'bp_face_vertex_id': object()}
+        scene.objects = {'Character': body, 'Pose': SimpleNamespace(type='ARMATURE')}
+        fields = dict(bp_appearance='{"gender":1}', bp_part_packages='{}', bp_part_meshes='{}',
+                      bp_native_face_skin='native')
+        scene.get.side_effect = fields.get
+        scene.__getitem__.side_effect = fields.__getitem__
+        data = SimpleNamespace(texts={'native': 'text'}, actions=[])
+        studio.validate_scene(scene, data, False)
+        with self.assertRaisesRegex(ValueError, "取消勾选"):
+            studio.validate_scene(scene, data, True)
+        body.data.attributes.clear()
+        with self.assertRaisesRegex(ValueError, "顶点编号"):
+            studio.validate_scene(scene, data, False)
+        scene.objects.pop('Pose')
+        with self.assertRaisesRegex(ValueError, "姿态骨架"):
+            studio.validate_scene(scene, data, False)
+        scene.objects.clear()
+        with self.assertRaisesRegex(ValueError, "角色网格"):
+            studio.validate_scene(scene, data, False)

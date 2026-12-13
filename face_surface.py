@@ -116,7 +116,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
             try:
                 package = orbital_packages[slot]
                 extra = source_weights(src, data, package.with_suffix(".uexp").read_bytes(),
-                                       package.read_bytes() if slot=="mouth" else None)
+                                       package.read_bytes() if slot in ("eye", "mouth") else None)
             except (OSError, ValueError, IndexError, struct.error) as exc:
                 warn(f"{parts[slot]}：无法恢复原始面部骨骼权重，沿用 glTF 权重（{exc}）")
             if extra:
@@ -183,6 +183,9 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 component = acc["componentType"]
                 kind = acc["type"]
                 if key == "POSITION":
+                    if slot == "eye":
+                        from eyelid_fit import fit_eye_corners
+                        indices = fit_eye_corners(parts[slot], material, v, indices)
                     v[:] = v @ align[:3,:3].T + align[:3,3]
                 elif key in ("NORMAL","TANGENT"):
                     v[:,:3] = v[:,:3] @ align[:3,:3].T

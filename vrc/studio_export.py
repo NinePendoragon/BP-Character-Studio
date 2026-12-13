@@ -1,4 +1,4 @@
-"""Build a self-contained PC avatar package from the Studio scene just saved."""
+"""Build a self-contained PC avatar package from a saved Studio scene."""
 import hashlib
 import json
 import os
@@ -283,7 +283,12 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if any(g.get("anchoredPanels", 0) > 0 for g in garments):
+    if (stage / "AccessorySurfaces.json").is_file():
+        surface = "surface16"
+    elif (stage / "Eyes.json").is_file() and any(row.get("lensTint") for row in read(stage / "Eyes.json")["materials"]):
+        # Rebuild old scenes whose opaque atlas included the lenses.
+        surface = "surface15"
+    elif any(g.get("anchoredPanels", 0) > 0 for g in garments):
         # Previously built scenes retain their original Cloth coefficients.
         surface = "surface14"
     elif any(c["slot"].startswith("accessory") and is_capsule(h)
@@ -340,7 +345,31 @@ def package_accessories(stage, mounts):
     return notes
 
 
-def export_package(model, actions):
+def validate_scene(scene, data, actions):
+    """Reject incompatible files before spending time on texture baking."""
+    body = scene.objects.get("Character")
+    if not body or body.type != "MESH" or body.get("bp_slot") != "character":
+        raise ValueError("请打开 BP Character Studio 导出的角色场景，并保留原名为 Character 的角色网格。")
+    controls = scene.objects.get(body.get("bp_pose_controls", ""))
+    if not controls or controls.type != "ARMATURE" or not any(
+            m.type == "ARMATURE" and m.object for m in body.modifiers):
+        raise ValueError("角色缺少姿态骨架或蒙皮绑定，请保留 Character Pose 和角色的骨架修改器。")
+    for key in ("bp_appearance", "bp_part_meshes", "bp_part_packages"):
+        if not scene.get(key) or not isinstance(json.loads(scene[key]), dict):
+            raise ValueError(f"缺少角色数据 {key}，请用新版导出器重新生成 .blend 文件。")
+    if (not data.texts.get(scene.get("bp_native_face_skin", ""))
+            or "bp_face_vertex_id" not in body.data.attributes):
+        raise ValueError("原始面部数据不完整，请保留面部顶点编号和 BP native facial skin，或重新导出角色。")
+    if actions:
+        names = [a.name for a in data.actions if a.name.startswith("AS_") and a.layers]
+        try:
+            select_commands(read(HERE / "commands.json"), names, json.loads(scene["bp_appearance"]).get("gender"),
+                            read(HERE / "extra_commands.json"))
+        except ValueError as exc:
+            raise ValueError("此 .blend 缺少可用游戏动作。请取消勾选动作包，或先从存档导出含动作的角色。") from exc
+
+
+def export_package(model, actions, *, output=None):
     import bpy
     from vrc.export import main
 
@@ -352,8 +381,15 @@ def export_package(model, actions):
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     suffix = "-VRC-Actions" if actions else "-VRC"
-    target = model.with_name(model.stem + suffix + ".unitypackage")
-    with TemporaryDirectory(dir=model.parent, prefix=".bp-vrc-") as temp:
+    if output is None:
+        target = model.with_name(model.stem + suffix + ".unitypackage")
+    else:
+        # The source may be outside Studio or read-only. Give each conversion its own result.
+        from datetime import datetime
+        output.mkdir(exist_ok=True, parents=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        target = output / f"{model.stem[:48]}-{stamp}{suffix}.unitypackage"
+    with TemporaryDirectory(dir=target.parent, prefix=".bp-vrc-") as temp:
         stage = Path(temp) / "Avatar"
         main(destination=stage, command_pack=actions)
         (stage / "SourceDigest.txt").write_text(digest, encoding="ascii")

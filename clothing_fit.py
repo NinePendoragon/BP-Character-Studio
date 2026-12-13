@@ -43,7 +43,7 @@ def glove_opacity_mask(package, cache):
     return equipment_opacity_mask(package, cache)
 
 
-def resolve_limb_coverage(parts, packages, cache):
+def resolve_limb_coverage(parts, packages, cache, *, occupied_by=None):
     """Resolve SubLocation before using the remaining equipment's masks."""
     for owner, targets in (("upper", ("lower", "gloves", "shoes")), ("lower", ("gloves", "shoes"))):
         if owner not in parts or owner not in packages:
@@ -52,6 +52,8 @@ def resolve_limb_coverage(parts, packages, cache):
         if asset is None:
             continue
         occupied = occupied_locations(asset)
+        if occupied_by is not None:
+            occupied_by[owner] = {slot for slot in targets if slot.title() in occupied}
         for slot in targets:
             if slot in parts and slot.title() in occupied:
                 print(f"{packages[owner]} occupies {slot.title()}: skipping {parts.pop(slot)}", flush=True)

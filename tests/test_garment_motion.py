@@ -2,6 +2,148 @@ import unittest
 
 
 class GarmentProvenanceTests(unittest.TestCase):
+    def test_relocated_binding_requires_matching_source_and_all_active_vertices(self):
+        from dataclasses import replace
+        import struct
+        import numpy as np
+        from garment_asset import ClothAsset
+        from garment_binding import RECORD, resolve_sections
+        triangle = np.eye(3)
+        mapping = np.zeros(3,dtype=RECORD)
+        mapping['weight'] = 1.
+        mapping['indices'][:,:3] = [0,1,2]
+        mapping['position'][:,:3] = np.eye(3)
+        mapping['indices'][0,3] = 65535
+        src = ClothAsset('SK_CH_source_Clothing_0','',{},triangle,np.array([[0,1,2]]),
+                         {1:np.ones(3)},[[('hip',1.)]]*3,np.ones(3),np.arange(3),
+                         triangle,struct.pack('<II',99,3)+mapping.tobytes())
+        mapping['indices'][:,3] = 65535
+        variant = replace(src,render_data=struct.pack('<II',0,3)+mapping.tobytes())
+        doc = dict(meshes=[dict(primitives=[dict(attributes={'POSITION':0},material=0)])],
+                   materials=[dict(name="cloth")],bufferViews=[{}],
+                   accessors=[dict(bufferView=0,type='VEC3',componentType=5126,count=3)])
+        xyz = triangle[:,[0,2,1]].astype('<f4')
+        xyz[:,2] *= -1
+        def resolve(source):
+            return resolve_sections(variant,doc,xyz.tobytes(),'SK_CH_target',lambda key:[source])
+        sections, name = resolve(src)
+        self.assertEqual(name,'SK_CH_source')
+        np.testing.assert_array_equal(sections[0][-1][-1][:,0],[0,1,1])
+        for bad in (replace(src,name='other'),replace(src,xyz=triangle+.001),
+                    replace(src,bones=[[('leg',1.)]]*3),replace(src,maps={1:np.zeros(3)})):
+            with self.assertRaises(ValueError):
+                resolve(bad)
+        xyz[-1,0] += .01
+        with self.assertRaises(ValueError):
+            resolve(src)
+
+    def test_near_static_band_preserves_pins_and_mobile_panels(self):
+        import numpy as np
+        from garment_limits import near_static_band
+        d = np.array([0.,.01,.01,.01,.01,.01,20.])
+        inv = np.array([0.,0.,1.,1.,1.,1.,1.])
+        np.testing.assert_array_equal(near_static_band(d,inv),[2,3,4,5])
+        self.assertFalse(len(near_static_band(d*2,inv)))
+        np.testing.assert_array_equal(d,[0.,.01,.01,.01,.01,.01,20.])
+
+    def test_fast_contact_settles_in_skin_space_without_crossing_obstacles(self):
+        import numpy as np
+        from garment_drape import settle_contacts
+        skin = np.zeros((12,3,3))
+        skin[:,:,0] = np.arange(12)[:,None]*.2
+        path = skin.copy()
+        path[6:,0,1] += .17
+        path[:,2,1] = .03
+        n = np.tile([0.,1.,0.],(12,1,1))
+        h = np.zeros((12,1))
+        h[6:] = .11
+        shapes = [(n,h,skin[:,0]-1.,skin[:,0]+1.)]
+        before = path.copy()
+        limits = np.array([.2,0.,.03])
+        fixed = np.array([False,True,False])
+        settle_contacts(path,skin,shapes,limits,fixed,0.,.2)
+        np.testing.assert_array_equal(path,before)
+        settle_contacts(path,skin,shapes,limits,fixed,0.,.08)
+        np.testing.assert_array_equal(path[:,1:],before[:,1:])
+        self.assertLess(np.max(np.abs(np.diff(path[:,0,1]))),.17)
+        self.assertTrue(np.all(path[6:,0,1] >= .11))
+        self.assertTrue(np.all(np.linalg.norm(path-skin,axis=2) <= limits))
+
+    def test_close_loop_only_smooths_stationary_tail(self):
+        import numpy as np
+        from garment_drape import close_loop
+        skin = np.zeros((28,2,3))
+        skin[1:5,:,0] = .1
+        output = skin.copy()
+        output[1:,1,2] += .08
+        first_move = output[:5].copy()
+        close_loop(output,skin,[],24.)
+        np.testing.assert_array_equal(output[0],output[-1])
+        np.testing.assert_array_equal(output[:5],first_move)
+        np.testing.assert_array_equal(output[:,0],skin[:,0])
+        self.assertLess(np.abs(np.diff(output[5:,1,2])).max(),.006)
+
+    def test_mixed_skin_uses_real_proxy_and_preserves_cooked_weights(self):
+        import numpy as np
+        from types import SimpleNamespace as NS
+        from garment_motion import cloth_skin
+        from garment_asset import ClothAsset
+        class Rig:
+            def __init__(self,name):
+                self.data = NS(bones={name:None})
+        top, lower = Rig('hip'), Rig('calf')
+        def control(name, target, bone):
+            return NS(name=name,constraints=[NS(type='CHILD_OF',target=target,subtarget=bone,
+                                                influence=1.,mute=False)])
+        proxy = NS(pose=NS(bones=[control('x',top,'hip'),control('y',lower,'calf')]))
+        weights = [[('hip',.96),('calf',.04)]]
+        a = ClothAsset('test','',{},np.zeros((1,3)),np.empty((0,3)),{},weights,
+                       np.ones(1),np.arange(1),np.zeros((1,3)),b'')
+        matrix = np.eye(4)
+        matrix[0,3] = .1
+        rig,bound,fit,sources = cloth_skin(a,'upper',dict(upper=top,lower=lower),proxy,
+                                          dict(upper=dict(hip=np.eye(4)),lower=dict(calf=matrix)))
+        self.assertIs(rig,proxy)
+        self.assertEqual(bound.bones,[[('x',.96),('y',.04)]])
+        self.assertEqual(a.bones,weights)
+        self.assertEqual(sources,{'calf':'lower'})
+        np.testing.assert_allclose(fit,[[.004,0,0]])
+        with self.assertRaisesRegex(ValueError,'calf'):
+            cloth_skin(a,'upper',dict(upper=top),proxy)
+
+    def test_only_equivalent_lod0_solvers_are_shared(self):
+        from dataclasses import replace
+        import numpy as np
+        from garment_binding import distinct_clothing
+        from garment_asset import ClothAsset
+        xyz=np.eye(3)
+        a=ClothAsset("one","legs",{},xyz,np.array([[0,1,2]]),{1:np.ones(3)},
+                     [[("hip",1.)]]*3,np.ones(3),np.arange(3),xyz,b"sections")
+        b=replace(a,name="copy",xyz=xyz.copy())
+        self.assertEqual(len(distinct_clothing([a,b])),1)
+        for changed in [replace(b,collider="hips"),replace(b,maps={1:np.zeros(3)}),
+                        replace(b,override=("other","other")),replace(b,bones=[[("leg",1.)]]*3)]:
+            self.assertEqual(len(distinct_clothing([a,changed])),2)
+
+    def test_customized_hip_width_is_the_cloth_rest_shape(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from garment_motion import fitted_particles
+        from garment_drape import simulate
+        xyz = np.array([[0.,0.,0.],[.3,0.,0.],[0.,.1,0.]])
+        asset = SimpleNamespace(xyz=xyz.copy(), triangles=np.array([[0,1,2]]),
+                                bones=[[("root",1.)], [("hip",.75),("root",.25)], [("root",1.)]],
+                                inverse_masses=np.array([0.,1.,0.]), maps={1:np.array([0.,30.,0.])})
+        root = np.diag([.8,.8,.8,1.])
+        hip = np.diag([1.2,.8,.8,1.])
+        hip[0,3] = .02
+        fitted = fitted_particles(asset, dict(root=root, hip=hip))
+        np.testing.assert_allclose(fitted[1], [.345,0,0])
+        ref = np.tile(fitted, (4,1,1))
+        path = simulate(ref, asset, {"GravityScale":0., "SolverFrequency":30.}, [], .8, 30., fitted=fitted)
+        np.testing.assert_allclose(path, ref, atol=1e-7)
+        np.testing.assert_array_equal(asset.xyz, xyz)
+
     def test_playback_bound_does_not_change_source_or_light_fabric(self):
         from types import SimpleNamespace
         import numpy as np

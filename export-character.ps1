@@ -1,9 +1,15 @@
 ﻿param([switch]$Gui, [string]$BaseDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
+. (Join-Path $PSScriptRoot 'studio-update.ps1')
 if (!$BaseDirectory) {
     $BaseDirectory = $PSScriptRoot
-    . (Join-Path $PSScriptRoot 'studio-update.ps1')
+    # Double-clicking a managed copy should still use the original data root.
+    $parent = Split-Path -Parent $PSScriptRoot
+    if ((Split-Path -Leaf $parent) -eq '.bp-updates' -and (Split-Path -Leaf $PSScriptRoot) -cmatch '^(?:[a-f0-9]{10}|[a-f0-9]{32})$' -and
+        [IO.File]::Exists((Join-Path $parent 'active.txt'))) {
+        $BaseDirectory = Split-Path -Parent $parent
+    }
     $active = Get-ActiveStudioDirectory $BaseDirectory
     if ($active -ne $PSScriptRoot) {
         & (Join-Path $active 'export-character.ps1') -Gui:$Gui -BaseDirectory $BaseDirectory
@@ -11,6 +17,9 @@ if (!$BaseDirectory) {
     }
 }
 $env:BP_STUDIO_HOME = $BaseDirectory
+$versionLease = if ($PSScriptRoot -ne $BaseDirectory) {
+    [IO.File]::Open((Join-Path $PSScriptRoot 'VERSION'), 'Open', 'Read', 'Read')
+}
 $game = Split-Path -Parent $BaseDirectory
 if (!$game) { $game = $BaseDirectory }
 $drive = [IO.Path]::GetPathRoot($PSScriptRoot)
@@ -120,4 +129,4 @@ try {
     if ($Gui) { [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "BP Character Studio") }
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
-}
+} finally { if ($versionLease) { $versionLease.Dispose() } }

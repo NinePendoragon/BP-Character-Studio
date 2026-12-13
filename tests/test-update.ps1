@@ -75,6 +75,11 @@ try {
     Test-Package 'v0.1.0-beta.4'
     $first = Get-ActiveStudioDirectory $installed
     Assert ($first -ne $installed) 'first install'
+    $baseTarget = Get-StudioRollback $installed $first
+    Assert ($baseTarget.Path -eq $installed) 'first update rollback target'
+    Restore-StudioVersion $installed $first $baseTarget
+    Assert ((Get-ActiveStudioDirectory $installed) -eq $installed) 'restore original installer'
+    Set-StudioPointer (Join-Path $installed '.bp-updates') (Split-Path -Leaf $first)
     Test-Package 'v0.1.0-beta.5'
     $second = Get-ActiveStudioDirectory $installed
     Assert ($first -ne $second) 'second install'
@@ -88,6 +93,35 @@ try {
     Must-Fail { Install-StudioArchive $installed $zip $bad } # Tag and bundled VERSION differ.
     Must-Fail { Test-Package 'v0.1.0-beta.2' }
     Assert ((Get-ActiveStudioDirectory $installed) -eq $second) 'failed update retained active version'
+    Assert ($null -ne $window.FindName('Rollback')) 'WPF rollback button'
+    Assert ((Split-Path -Leaf $second).Length -eq 10) 'short directory'
+    $firstRestore = Get-StudioRollback $installed $first
+    Assert (!$firstRestore) 'stale window must not roll back'
+    $previous = Get-StudioRollback $installed $second -Clean
+    Assert ($previous.Path -eq $first) 'retained first update'
+    $lease = [IO.File]::Open((Join-Path $first 'VERSION'), 'Open','Read','Read')
+    try {
+        Test-Package 'v0.1.0-beta.6'
+        $third = Get-ActiveStudioDirectory $installed
+        $target = Get-StudioRollback $installed $third -Clean
+        Assert ($target.Path -eq $second) 'rollback target'
+        Assert (Test-Path -LiteralPath $first) 'in-use update retained'
+    } finally { $lease.Dispose() }
+    $extra = Join-Path $first 'notes.txt'
+    [IO.File]::WriteAllText($extra,'user file')
+    [void](Get-StudioRollback $installed $third -Clean)
+    Assert (Test-Path -LiteralPath $extra) 'unknown files retained'
+    [IO.File]::Delete($extra)
+    $py = Join-Path $first '__pycache__'
+    [void][IO.Directory]::CreateDirectory($py)
+    [IO.File]::WriteAllText((Join-Path $py 'test.cpython-311.pyc'),'cache')
+    [void](Get-StudioRollback $installed $third -Clean)
+    Assert (!(Test-Path -LiteralPath $first)) 'unused updates cleaned'
+    Must-Fail { Restore-StudioVersion $installed $second $previous }
+    Assert ((Get-ActiveStudioDirectory $installed) -eq $third) 'stale rollback did not change selection'
+    Restore-StudioVersion $installed $third $target
+    Assert ((Get-ActiveStudioDirectory $installed) -eq $second) 'restored last update'
+    Assert ([IO.File]::ReadAllText((Join-Path $installed 'output/personal.blend')) -eq 'preserve') 'rollback preserves output'
     Write-Host 'Windows update tests passed.'
 } finally {
     if ([IO.Directory]::Exists($temp)) { [IO.Directory]::Delete($temp, $true) }

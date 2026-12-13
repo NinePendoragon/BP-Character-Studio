@@ -31,7 +31,7 @@ def eye_landmarks(mesh_object):
 def portrait_path(home, digest, slot):
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", digest or "") or slot < 1:
         raise ValueError("Invalid portrait key")
-    return Path(home) / "character-cache" / "portraits" / f"{digest.lower()}-{slot}.png"
+    return Path(home) / ".c" / "p" / f"{digest.lower()}-{slot}.png"
 
 
 def render_portrait(body, target):
