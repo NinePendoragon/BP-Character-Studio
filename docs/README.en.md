@@ -84,6 +84,14 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
+## Wardrobe · v0.1.3-beta.3
+
+Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Names and icons come from local BPO data when available.
+
+Pick a swatch, adjust saturation and brightness, or click ↺ for the original color. The selected hand and finger carry over when switching rings. Earrings and separate stockings can differ by side. Dress stockings can be tinted while worn. The separate sock tabs let you turn off the default extension of long stockings to the upper thigh. Additional 3D trim does not transfer. Change one-piece tights with their outfit. Fixed colors may resist dye and maskless MODs use approximate tinting.
+
+Drag the model or slider to rotate in 3D with simplified shading. Blender refreshes the detailed view when you stop. Zoom with the wheel. The longest edge of a temporary dye map is capped at 512 pixels in the wardrobe. Saving and exporting automatically rebuild textures at their original resolution. The five lights affect previews only. Day uses the Studio shader and the other lights are approximations. Save a new `.blend` or export a VRChat package to `output`, optionally with game actions. Wardrobe rebuilds from appearance data, including accessories, without modifying the source. To keep manual Blender edits, use the direct conversion in the main window.
+
 ## Outfit and hair mods
 
 1. Extract any ZIP first. Put authorized UE4 replacement `.pak` files in `BLUEPROTOCOL\Content\Paks\~mods`. You can organize them in subfolders by outfit. Keep the original game packages in place.

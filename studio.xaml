@@ -142,6 +142,8 @@
           <Border Style="{StaticResource Section}">
             <StackPanel>
               <WrapPanel Margin="0,0,0,10">
+                <Button x:Name="Wardrobe" Content="{DynamicResource T.RoomName}" ToolTip="{DynamicResource T.RoomHint}"
+                        IsEnabled="{Binding IsEnabled, ElementName=Start}" Background="#53466C" Foreground="White" Padding="14,6" Margin="0,0,16,0"/>
                 <RadioButton x:Name="FromSave" GroupName="Source" IsChecked="True" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,18,2" Content="{DynamicResource T.FromSave}"/>
                 <RadioButton x:Name="FromBlend" GroupName="Source" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,0,2" Content="{DynamicResource T.FromBlend}"/>
               </WrapPanel>

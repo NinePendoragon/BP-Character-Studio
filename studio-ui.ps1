@@ -511,26 +511,7 @@ function Update-CharacterList {
     $ui.PortraitBar.Visibility = $choice.Visibility
 }
 
-function Start-Export([bool]$portraits) {
-    if ($jobState.process -or $update.job -or $update.installed) { return }
-    [void]$feedback.log.Clear()
-    $ui.Log.Clear()
-    $feedback.save = ''
-    $feedback.outlines = [bool]$ui.Outlines.IsChecked
-    $ui.Feedback.IsEnabled = $true
-    $ui.SendFeedback.IsEnabled = !$upload.task
-    $fromBlend = [bool]$ui.FromBlend.IsChecked
-    if ($fromBlend) {
-        $save = Full-File $ui.BlendPath.Text (Tr 'BlendFile')
-        if ([IO.Path]::GetExtension($save) -ne '.blend') { throw ((Tr 'Invalid') -f (Tr 'BlendFile')) }
-        $actions = $ui.BlendActions.IsChecked
-    } else {
-        $actions = $ui.GameActions.IsChecked
-        $save = Full-File $ui.SavePath.Text (Tr 'Json')
-        if ([IO.Path]::GetExtension($save) -ne '.json') { throw (Tr 'Ext') }
-        if (!$rosterState.count) { throw (Tr 'InvalidSave') }
-        $feedback.save = $save
-    }
+function New-StudioProcessInfo($save, $scriptFile, $actions) {
     $blender = Full-File $ui.BlenderPath.Text (Tr 'BlenderFile')
     $umodel = Full-File $ui.UModelPath.Text (Tr 'UModelFile')
     $paks = Find-Paks @($ui.PaksPath.Text.Trim().Trim('"'))
@@ -538,22 +519,9 @@ function Start-Export([bool]$portraits) {
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw (Tr 'KeyError') }
     Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked)
-    $scriptFile = Join-Path $studioScripts 'character.py'
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --disable-autoexec --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
-    if ($fromBlend) {
-        $info.Arguments += ' --from-blend'
-    } else {
-        if ($ui.CharacterChoice.SelectedIndex -lt 0) { throw (Tr 'InvalidSave') }
-        $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
-        if ($portraits) { $info.Arguments += " --portraits-only" }
-        if ($index -gt 0) {
-            $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
-        } elseif ($portraits) {
-            $info.Arguments += " --save-sha256 $($rosterState.digest)"
-        }
-    }
     $info.WorkingDirectory = $studioScripts
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -577,6 +545,44 @@ function Start-Export([bool]$portraits) {
     $info.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
     $info.EnvironmentVariables['PYTHONUNBUFFERED'] = '1'
     if ($key) { $info.EnvironmentVariables['BP_CHARACTER_KEY'] = $key }
+    return $info
+}
+
+function Start-Export([bool]$portraits) {
+    if ($jobState.process -or $update.job -or $update.installed) { return }
+    [void]$feedback.log.Clear()
+    $ui.Log.Clear()
+    $feedback.save = ''
+    $feedback.outlines = [bool]$ui.Outlines.IsChecked
+    $ui.Feedback.IsEnabled = $true
+    $ui.SendFeedback.IsEnabled = !$upload.task
+    $fromBlend = [bool]$ui.FromBlend.IsChecked
+    if ($fromBlend) {
+        $save = Full-File $ui.BlendPath.Text (Tr 'BlendFile')
+        if ([IO.Path]::GetExtension($save) -ne '.blend') { throw ((Tr 'Invalid') -f (Tr 'BlendFile')) }
+        $actions = $ui.BlendActions.IsChecked
+    } else {
+        $actions = $ui.GameActions.IsChecked
+        $save = Full-File $ui.SavePath.Text (Tr 'Json')
+        if ([IO.Path]::GetExtension($save) -ne '.json') { throw (Tr 'Ext') }
+        if (!$rosterState.count) { throw (Tr 'InvalidSave') }
+        $feedback.save = $save
+    }
+    $scriptFile = Join-Path $studioScripts 'character.py'
+    $info = New-StudioProcessInfo $save $scriptFile $actions
+    $blender = $info.FileName
+    if ($fromBlend) {
+        $info.Arguments += ' --from-blend'
+    } else {
+        if ($ui.CharacterChoice.SelectedIndex -lt 0) { throw (Tr 'InvalidSave') }
+        $index = if ($rosterState.count -eq 1) { 1 } else { $ui.CharacterChoice.SelectedIndex }
+        if ($portraits) { $info.Arguments += " --portraits-only" }
+        if ($index -gt 0) {
+            $info.Arguments += " --character $index --save-sha256 $($rosterState.digest)"
+        } elseif ($portraits) {
+            $info.Arguments += " --save-sha256 $($rosterState.digest)"
+        }
+    }
     $process = [Diagnostics.Process]::Start($info)
     $process.StandardInput.Close()
     $ui.Key.Clear()
@@ -749,6 +755,10 @@ function Invoke-StudioJob([bool]$preview) {
         Show-Problem $_.Exception.Message
     }
 }
+$ui.Wardrobe.Add_Click({
+    try { & (Join-Path $studioScripts 'wardrobe.ps1') }
+    catch { Show-Problem $_.Exception.Message }
+})
 $ui.Start.Add_Click({ Invoke-StudioJob $false })
 $ui.Preview.Add_Click({ Invoke-StudioJob $true })
 $ui.Cancel.Add_Click({

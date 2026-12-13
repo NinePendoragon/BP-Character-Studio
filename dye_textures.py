@@ -40,6 +40,15 @@ def outfit_layers(base, mask, inks, detail):
     return paint
 
 
+def fabric_albedo(base, ink, detail=None):
+    """Tint the selected fabric independently of its parent garment's protected regions."""
+    out = base.copy()
+    out[..., :3] = linear_to_srgb(base[..., :3] * ink)
+    if detail is not None:
+        out[..., :3] = clothing_detail(out[..., :3], detail)
+    return out
+
+
 def upper_albedo(base, mask, inks, detail):
     """Avatar clothing shader's linear albedo before lighting and MatCap."""
     # The original shader lerps black -> blue -> green -> red, in that order.
@@ -91,9 +100,31 @@ def resample_uv(data, width, height):
     return data
 
 
+def dye_size(width, height, *, preview=False):
+    """Limit only transient wardrobe dye images, retaining non-square UV proportions."""
+    if not preview or max(width, height) <= 512:
+        return width, height
+    scale = 512 / max(width, height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def preview_filter(data, width, height):
+    """Average adjacent texels before downsampling so fine trim doesn't alias."""
+    while data.shape[0] >= 2 * height and data.shape[1] >= 2 * width:
+        if data.shape[0] % 2 or data.shape[1] % 2:
+            break
+        reduced = data[::2, ::2] + data[::2, 1::2]
+        reduced += data[1::2, ::2]
+        reduced += data[1::2, 1::2]
+        reduced *= .25
+        data = reduced
+    return data
+
+
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
          height_setting=0, range_setting=0, shadows=None, outfit=False, hair_mesh=None, hair_offset=0, highlight_uv="",
-         switches=(0,0,0,0), iris=False, game_upper=False, vertex_color="", hair_transform=None):
+         switches=(0,0,0,0), iris=False, game_upper=False, vertex_color="", hair_transform=None, pixels_only=False,
+         fabric_tint=False, preview=False):
     import bpy
     name = mat.name
     source = bpy.data.images.load(str(maps["Base Color"]),check_existing=True)
@@ -111,6 +142,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         return False
     width = max(image.size[0] for image in images)
     height = max(image.size[1] for image in images)
+    width, height = dye_size(width, height, preview=preview and not iris)
 
     def native_pixels(image, raw=False):
         if raw:
@@ -119,6 +151,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         w, h = image.size
         data = np.empty((h, w, 4), np.float32)
         image.pixels.foreach_get(data.ravel())
+        if preview:
+            data = preview_filter(data, width, height)
         # Blender exposes byte-image pixels as normalized stored bytes.
         # Match GPU sRGB decoding before interpolating; alpha stays linear.
         if not image.is_float and image.colorspace_settings.name == "sRGB":
@@ -128,10 +162,13 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     def pixels(image, raw=False):
         return resample_uv(native_pixels(image, raw), width, height)
 
-    def hair_image_pixels(image, path):
+    def configure_hair_image(image, path):
         from hair_shader import hair_srgb
         image.alpha_mode = "CHANNEL_PACKED"
         image.colorspace_settings.name = "sRGB" if hair_srgb(path) else "Non-Color"
+
+    def hair_image_pixels(image, path):
+        configure_hair_image(image, path)
         return native_pixels(image)
 
     base = hair_image_pixels(source, maps["Base Color"]) if tint_from_mask else native_pixels(source)
@@ -149,7 +186,11 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     weight = 0.0
     if gradient:
         gradient_image = bpy.data.images.load(str(gradient), check_existing=True)
-        if hair_mesh:
+        if preview and hair_mesh and mask_image and shadows is not None:
+            # EEVEE evaluates the height ramp directly from bind coordinates.
+            # Only the saved solid-view texture and atlas need its UV projection.
+            configure_hair_image(gradient_image, gradient)
+        elif hair_mesh:
             from hair_gradient import height_ramp
             import re
             material = re.sub(r"\.\d{3}$", "", name)
@@ -170,7 +211,12 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     shadow_pixels = None
     if shadows is not None:
         shadow_pixels = composite(base, mask, np.asarray(shadows, dtype=np.float32))
-    if game_upper and detail is None:
+    if fabric_tint:
+        # The outfit's DI blue channel protects some fixed-color stockings
+        # entirely. A separate user-selected stocking owns its own fabric.
+        layers = pixels(detail, True) if detail is not None and not game_upper else None
+        out = fabric_albedo(base, inks[0], layers)
+    elif game_upper and detail is None:
         # A white DiffuseMap on some accessories enables dye over the whole surface.
         out = upper_albedo(base, mask, inks, np.ones((1, 1, 3), dtype=np.float32))
     elif detail is not None:
@@ -191,7 +237,10 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     image.colorspace_settings.name = "sRGB"
     image.pixels.foreach_set(out.ravel())
     image.update()
-    image.pack()
+    if pixels_only:
+        return True
+    if not preview:
+        image.pack()
     mat.use_nodes=True
     tree=mat.node_tree
     node=tree.nodes.get("BP dyed texture") or tree.nodes.new("ShaderNodeTexImage")
@@ -232,7 +281,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             shadow_pixels[..., :3] = linear_to_srgb(shadow_pixels[..., :3])
             shade.pixels.foreach_set(shadow_pixels.ravel())
             shade.update()
-            shade.pack()
+            if not preview:
+                shade.pack()
             dark = tree.nodes.new("ShaderNodeTexImage")
             dark.image = shade
             bright_color, shadow_color = node.outputs["Color"], dark.outputs["Color"]

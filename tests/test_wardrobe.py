@@ -1,0 +1,155 @@
+"""Fitting room state must round-trip without changing the source save."""
+import json
+import re
+import unittest
+from pathlib import Path
+from xml.etree import ElementTree
+
+from wardrobe import FINGERS, SIDES, compose, dye_changes, equipped, finger_anchor, item, mod_owners, outfit_sock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WardrobeTest(unittest.TestCase):
+    def setUp(self):
+        self.original = {"accessory4": item("ear"), "upper": item("dress"), "hair": item("bob")}
+        self.categories = {"ear": "ear", "other": "ear", "band": "ring", "dress": "upper"}
+        self.allowed = {("earL", "other", 0), ("earR", "other", 0), ("ring", "band", 0),
+                        ("upper", "dress", 0), ("hair", "long", 0),
+                        ("sockL", "stocking", 0), ("sockR", "stocking", 0)}
+
+    def apply(self, changes, base=None):
+        return compose(self.original if base is None else base, changes, self.categories, self.allowed)
+
+    def test_single_ear_keeps_other_and_reloads(self):
+        a = self.apply({"earL": item("other", 2)})
+        worn = equipped(a, self.categories)
+        self.assertEqual(worn["earL"]["parts_name"], "other")
+        self.assertEqual(worn["earR"]["parts_name"], "ear")
+        b = self.apply({"earR": item("")}, a)
+        self.assertNotIn("earR", equipped(b, self.categories))
+        self.assertEqual(equipped(b, self.categories)["earL"]["parts_color_id"], 2)
+        self.assertEqual(self.original["accessory4"], item("ear"))
+        self.assertEqual(self.apply({}), self.original)
+
+    def test_full_slots(self):
+        a = {f"accessory{i}": item("keep") for i in range(1, 10)}
+        a["accessory4"] = item("ear")
+        with self.assertRaises(ValueError):
+            self.apply({"earR": item("other")}, a)
+        b = self.apply({"ring": item("band"), "earL": item(""), "earR": item("")}, a)
+        self.assertEqual(b["accessory4"]["parts_name"], "band")
+        self.assertEqual(b["accessory8"], item("keep"))
+
+    def test_finger_binding(self):
+        for hand in SIDES:
+            for finger in FINGERS:
+                worn = self.apply({"ring": dict(item("band"), hand=hand, finger=finger)})
+                ring = equipped(worn, self.categories)["ring"]
+                self.assertEqual(finger_anchor(ring, "R_Ring1_J"), f"{hand}_{finger}1_J")
+                self.assertEqual(finger_anchor(ring, "R_Index2_J"), f"{hand}_{finger}2_J")
+
+    def test_side_dyes_and_rebuild(self):
+        a = self.apply({"sockL": item("stocking", 2), "sockR": item("stocking", 4)})
+        b = self.apply({"sockR": item("stocking", 7)}, a)
+        self.assertEqual(equipped(b, self.categories)["sockL"]["parts_color_id"], 2)
+        self.assertEqual(dye_changes(a, b), {"sockR"})
+        self.assertFalse(dye_changes(a, self.apply({"sockL": item("")}, b)))
+        self.assertFalse(dye_changes(a, self.apply({"hair": item("long")}, b)))
+        self.assertFalse(dye_changes(a, self.apply({"ring": item("band")}, b)))
+        self.assertEqual(dye_changes(a, self.apply({"upper": item("dress", 4)}, b)), {"upper", "sockR"})
+
+    def test_dye_worn_sock_skips_covered_garments(self):
+        a = dict(self.original, lower=item("skirt"))
+        options = {("sockL", "skirt", 0), ("sockL", "dress", 0)}
+        self.assertEqual(outfit_sock(a, {}, options), item("skirt"))
+        self.assertEqual(outfit_sock(a, {"lower": "upper"}, options), item("dress"))
+        self.assertIsNone(outfit_sock(a, {}, set()))
+
+    def test_independent_sock_ignores_outfit_dye_exclusion(self):
+        import numpy as np
+        from dye_textures import fabric_albedo, upper_albedo
+        from save_colors import fabric_inks
+        fabric = np.array([[[.8, .8, .8, .75]]])
+        mask = np.zeros_like(fabric)
+        inks, override = fabric_inks(item("stocking", 1), {}, {}, False, [], False, True, True, {})
+        self.assertTrue(override)
+        fixed = upper_albedo(fabric, mask, np.array(inks), mask)
+        self.assertEqual(fixed[0, 0, 0], fixed[0, 0, 1])
+        dyed = fabric_albedo(fabric, inks[0])
+        self.assertGreater(dyed[0, 0, 0], dyed[0, 0, 1])
+        self.assertEqual(dyed[0, 0, 3], .75)
+        _, override = fabric_inks(item("stocking", 0), {}, {}, False, [], False, True, True, {})
+        self.assertFalse(override)
+
+    def test_sock_catalogue_separates_worn_pairs_from_independent_sources(self):
+        from wardrobe import sock_kind
+        self.assertEqual(sock_kind("upper", "bdu_drs_001_03", "F100", False), "attached")
+        self.assertEqual(sock_kind("lower", "bdl_mdn_001_03", "F100", False), "separate")
+        for key in ("bdl_drs_004_06", "bdl_wnt_001_05", "bdl_idd_001_04"):
+            self.assertIsNone(sock_kind("lower", key, "F200", False))
+            self.assertEqual(sock_kind("lower", key, "F200", True), "separate")
+        self.assertIsNone(sock_kind("upper", "bdu_drs_002_02", "F000", False))
+        self.assertIsNone(sock_kind("shoes", "sho_socks", "F000", False))
+
+    def test_hem_extension_only_applies_to_long_stockings(self):
+        from wardrobe_fit import stocking_height
+        self.assertEqual(stocking_height(.508, True), .508)
+        self.assertEqual(stocking_height(.755, False), .755)
+        self.assertGreaterEqual(stocking_height(.755, True), .8845)
+        self.assertEqual(stocking_height(.962, True), .962)
+        self.assertFalse(dye_changes(self.original, dict(self.original, studio_extend_socks=True)))
+
+    def test_wardrobe_foot_variant_respects_each_side(self):
+        from player_parts import Part, stocking_mesh
+        options = ("SK_CH_F000_sho_naked", "SK_CH_F000_sho_socks")
+        native = {"upper": Part(("dress",), (), 0, -1, -1, [], uses_socks=True)}
+        self.assertIsNone(stocking_mesh(options, native, {"sockL": item(""), "sockR": item("")}))
+        self.assertEqual(stocking_mesh(options, native, {"sockL": item("")}), 1)
+        self.assertEqual(stocking_mesh(options, {}, {"sockR": item("stocking")}), 1)
+        self.assertIsNone(stocking_mesh(options, {}, {"sockR": item("")}))
+
+    def test_validate(self):
+        for invalid in ({"upper": item("other")}, {"ring": dict(item("band"), finger="wrist")},
+                        {"ring": dict(item("band"), hand="left")}, {"sockL": item("stocking", -1)},
+                        {"upper": item("dress", 1, 3)}, {"upper": dict(item("dress"), parts_color_s=5)},
+                        {"earR": item("../asset")}, {"hair": item("")}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.apply(invalid)
+
+    def test_mod_paths_match_component_boundaries(self):
+        owners = {"/game/f000_bdu_001/texture/t": "tex", "/game/cp_ch_f000_bdu_001": "cp",
+                  "/game/sk_ch_f000_bdu_001_hl_": "model", "/game/f000_bdu_001_02/t": "other"}
+        self.assertEqual(mod_owners("CP_CH_F000_bdu_001", owners), ["cp", "model", "tex"])
+
+    def test_preview_dye_budget_does_not_affect_exports(self):
+        from dye_textures import dye_size
+        for size, expected in (((2048, 2048), (512, 512)), ((1024, 2048), (256, 512)),
+                               ((256, 128), (256, 128)), ((4096, 1), (512, 1))):
+            self.assertEqual(dye_size(*size, preview=True), expected)
+            self.assertEqual(dye_size(*size), size)
+
+    def test_preview_filter_preserves_mask_coverage_and_source(self):
+        import numpy as np
+        from dye_textures import preview_filter
+        data = np.zeros((2048, 1024, 4), np.float32)
+        data[::2, ::2, 0] = 1
+        data[:, ::2, 3] = 1
+        reduced = preview_filter(data, 256, 512)
+        self.assertEqual(reduced.shape, (512, 256, 4))
+        np.testing.assert_equal(reduced[..., 0], .25)
+        np.testing.assert_equal(reduced[..., 3], .5)
+        self.assertEqual(data[0, 0, 0], 1)
+        self.assertEqual(data[0, 1, 3], 0)
+
+    def test_resources(self):
+        labels = json.loads((ROOT/"studio-text.json").read_text())
+        layout = (ROOT/"wardrobe.xaml").read_text()
+        ElementTree.fromstring(layout)
+        script = (ROOT/"wardrobe.ps1").read_text(encoding="utf-8-sig")
+        keys = set(re.findall(r"DynamicResource T\.(\w+)", layout))
+        keys.update(re.findall(r"\bTr '([^']+)'", script))
+        self.assertFalse(keys - labels.keys())
+        files = set((ROOT/"release-files.txt").read_text().splitlines())
+        self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "wardrobe_fit.py",
+                         "wardrobe_turn.py", "WardrobeTurn.cs"} <= files)

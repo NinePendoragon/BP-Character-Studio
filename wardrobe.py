@@ -1,0 +1,453 @@
+"""Local fitting room. Only game-table keys, never arbitrary asset paths, cross the UI boundary."""
+import json
+import os
+import re
+import sys
+from copy import deepcopy
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+SLOTS = {"Hat": "hat", "Upper": "upper", "Lower": "lower", "Gloves": "gloves",
+         "Shoes": "shoes", "Underwear": "underwear", "UnderwearUpper": "underwear_upper",
+         "AccessoryHeadTop": "top", "AccessoryHeadMid": "glasses", "AccessoryHeadLow": "facewear",
+         "AccessoryHeadEar": "ear", "AccessoryFinger": "ring", "AccessoryBodyBack": "back",
+         "AccessoryHipBack": "tail", "Hair": "hair"}
+FINGERS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+SIDES = ("L", "R")
+ACCESSORIES = ("top", "glasses", "facewear", "earL", "earR", "back", "tail", "ring")
+BARE = {"upper": "bdu_naked", "lower": "bdl_naked", "hat": "hat_naked",
+        "gloves": "glv_naked", "shoes": "sho_naked"}
+DEFAULT = dict(parts_color_id=0, parts_color_s=0, parts_color_v=0, parts_material_id=0)
+
+
+def item(name, color=0, material=0):
+    return dict(DEFAULT, parts_name=name, parts_color_id=color, parts_material_id=material)
+
+
+def local_items(pak, gender, language):
+    """Optional BPO item names, thumbnails and variant IDs. A plain game install needs no BPO."""
+    for parent in (pak, *pak.parents[:4]):
+        pack = parent / "data" / "pack"
+        if (pack / "DecryptedData/BF88559D.json").is_file():
+            break
+    else:
+        return []
+    def read(rel):
+        return json.loads((pack / rel).read_text(encoding="utf-8-sig"))
+    try:
+        locale = ("zh", "ja", "en")[language]
+        if not (pack / f"{locale}_texts.json").exists():
+            locale = "en"
+        names = {t["id"]: t["text"] for group in read(locale + "_texts.json")
+                 if group["name"] == "costume_text" for t in group["texts"]}
+        icons = read("item_icons/index.json")
+        folder = (pack / "item_icons").resolve()
+        rows = []
+        for row in read("DecryptedData/BF88559D.json"):
+            if row["equipable_gender"] != 2 + gender:
+                continue
+            key = row["costume_parts_name"]
+            path = Path(icons.get("3:" + str(row["id"]), ""))
+            icon = ""
+            if not path.anchor and ".." not in path.parts and path.suffix.lower() == ".png":
+                target = folder / path
+                if target.is_file() and target.resolve().is_relative_to(folder):
+                    icon = str(target)
+            rows.append((key, names.get(row["name"], key), icon, row["costume_parts_color_id"],
+                         row["material_id"], row["occupies_slots"]))
+        return rows
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        print("Wardrobe metadata unavailable:", exc, flush=True)
+        return []
+
+
+def mod_owners(package, owners):
+    """Match the CP, model and the model's own material/texture directory, including heel variants."""
+    stem = package.casefold().removeprefix("cp_ch_")
+    result = set()
+    for path, owner in owners.items():
+        if path.endswith("/" + package.casefold()) or "/" + stem + "/" in path or re.search(
+                r"/(?:sk|sm)_ch_" + re.escape(stem) + r"(?:_hl_*a?|_flp)?$", path):
+            result.add(owner)
+    return sorted(result)
+
+
+def sock_sources(exe, cache, pak, sex):
+    """Index small material headers once per pak fingerprint. Mesh validation follows on selection."""
+    from paths import run_umodel, asset_index
+    folder = cache / "wardrobe"
+    folder.mkdir(exist_ok=True)
+    record = folder / (sex + "-socks.json")
+    if record.is_file():
+        try:
+            return set(json.loads(record.read_text()))
+        except (ValueError, TypeError, OSError):
+            pass
+    args = [str(exe), "-save", "-game=ue4.27", "-path="+str(pak), "-out="+str(folder)]
+    if os.getenv("BP_CHARACTER_KEY"):
+        args.append("-aes=" + os.environ["BP_CHARACTER_KEY"])
+    code = run_umodel(args + [f"M_CH_{sex}000_bdl_*"], folder)
+    asset_index.cache_clear()
+    keys = {p.parent.parent.name.casefold() for p in folder.rglob(f"M_CH_{sex}000_bdl_*_socks.uasset")}
+    if not code and keys:
+        temporary = record.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(sorted(keys)))
+        temporary.replace(record)
+    return keys
+
+
+# Original female meshes whose stocking triangles span both hips. MODs
+# are checked against their actual topology when selected.
+JOINED_SOCKS = {
+    "bdl_drs_004_03", "bdl_drs_004_06", "bdl_wnt_001_02", "bdl_wnt_001_05",
+    "bdu_spf_002_03", "bdu_spf_002_06", "bdu_mnt_000_00",
+    "bdu_drs_002_02", "bdu_drs_002_03", "bdu_drs_002_05", "bdu_drs_002_06",
+}
+NO_SOCK_SURFACE = {"bdl_idd_001_04"}
+
+
+def sock_kind(slot, key, variant, modified):
+    if not modified and variant.startswith("F") and key in JOINED_SOCKS | NO_SOCK_SURFACE:
+        return None
+    return {"upper": "attached", "lower": "separate"}.get(slot)
+
+
+def equipped(a, categories):
+    from player_parts import ACCESSORY_SLOTS
+    selections = {s: a[s] for s in (*BARE, "underwear", "underwear_upper", "hair") if a.get(s)}
+    for slot in ACCESSORY_SLOTS:
+        part = a.get(slot) or {}
+        category = categories.get(part.get("parts_name"))
+        if category == "ear":
+            for side in SIDES:
+                if part.get("studio_side", side) == side:
+                    selections["ear"+side] = part
+        elif category in ACCESSORIES:
+            selections[category] = part
+    selections.update(a.get("studio_socks", {}))
+    return selections
+
+
+def catalogue(a, language=0):
+    import character
+    import player_parts as p
+    import save_colors
+    from part_presets import extract
+    from paths import MODS
+    exe, cache, pak, _ = character.resource_tools()
+    folder = cache / "body-shape"
+    folder.mkdir(exist_ok=True)
+    tables = extract([p.MAIN_TABLE, p.INNER_TABLE, p.ACCESSORY_TABLE], folder, exe, pak)
+    rows = {}
+    if missing := {p.MAIN_TABLE, p.INNER_TABLE, p.ACCESSORY_TABLE} - tables.keys():
+        raise ValueError("缺少衣橱部件表 " + ", ".join(sorted(missing)))
+    for path in tables.values():
+        rows.update(p.read_part_table(path))
+    variant = p.body_variant(a)
+    packages, categories = {}, {}
+    for key, (loc, refs) in rows.items():
+        cp = refs.get(variant) or refs.get(variant[0]+"000")
+        if loc in SLOTS and cp:
+            packages[key], categories[key] = cp, SLOTS[loc]
+    selected = equipped(a, categories)
+    metadata = local_items(pak, a["gender"], language)
+    stockings = sock_sources(exe, cache, pak, variant[0])
+    (cache / "part-presets").mkdir(exist_ok=True)
+    save_colors.load_game_palette(cache, exe, pak)
+    def srgb(c):
+        return round(255 * max(0., min(1., 12.92*c if c <= .0031308 else 1.055*c**(1/2.4)-.055)))
+    swatches = ["#%02X%02X%02X" % tuple(map(srgb, rgb)) for rgb in save_colors.PALETTE["costume"].values()]
+    items, seen, attached = [], set(), []
+    for key, name, icon, dye, mat, occupied in metadata + [(k, k, "", 0, 0, []) for k in sorted(packages)]:
+        if key.startswith("udw_") and key not in packages:
+            key = "udp_" + key[4:]
+        if key not in packages or (key, dye, mat) in seen:
+            continue
+        seen.add((key, dye, mat))
+        slot, cp = categories[key], packages[key]
+        mods = mod_owners(cp, MODS.owners)
+        if slot == "hair" and not mods:
+            continue
+        garment = dict(key=key, name=name, icon=icon, color=dye, material=mat,
+                       mod=" / ".join(mods), occupies=occupied)
+        if slot == "ear":
+            items.extend(dict(garment, slot="ear"+side) for side in SIDES)
+        else:
+            items.append(dict(garment, slot=slot))
+        if slot in ("upper", "lower") and cp.casefold().removeprefix("cp_ch_") in stockings and not mat and not dye:
+            # Attached pairs can be tinted while worn. Never offer a one-piece
+            # outfit as a stand-alone stocking, or reuse a garment thumbnail.
+            kind = sock_kind(slot, key, variant, mods)
+            if kind:
+                attached.append(key)
+            if kind == "separate":
+                for side in SIDES:
+                    items.append(dict(garment, slot="sock"+side, occupies=[], icon="",
+                                      name=("配套袜", "セット靴下", "Socks")[language] + " · " + name))
+    return dict(items=items, current=selected, palette=swatches, variant=variant,
+                attached=attached, extend=a.get("studio_extend_socks", True),
+                unindexed=MODS.unindexed), categories
+
+
+def compose(original, changes, categories, allowed):
+    """Rebuild from the immutable original on every request, including resets."""
+    from player_parts import ACCESSORY_SLOTS
+    a = deepcopy(original)
+    updates = {}
+    for slot, spec in changes.items():
+        key = spec["parts_name"]
+        valid = (slot, key, spec.get("parts_material_id", 0)) in allowed
+        if key and not valid:
+            raise ValueError(f"{slot}: {key} 不在本机衣橱中")
+        if not key and slot not in (*ACCESSORIES, "sockL", "sockR", *BARE):
+            raise ValueError("该部位不可留空")
+        part = item(key or BARE.get(slot, ""))
+        for k, limit in (("parts_color_id", (0, 13)), ("parts_color_s", (-4, 4)),
+                         ("parts_color_v", (-4, 4)), ("parts_material_id", (0, 255))):
+            val = spec.get(k, 0)
+            if type(val) is not int or not limit[0] <= val <= limit[1]:
+                raise ValueError(f"{slot}: {k} 超出范围")
+            part[k] = val
+        if slot == "ring":
+            side, finger = spec.get("hand", "R"), spec.get("finger", "Ring")
+            if side not in SIDES or finger not in FINGERS:
+                raise ValueError("戒指挂点无效")
+            part.update(hand=side, finger=finger)
+        if spec.get("studio_tint"):
+            part["studio_tint"] = True
+        if slot in ("sockL", "sockR"):
+            a.setdefault("studio_socks", {})[slot] = part
+        elif slot in ACCESSORIES:
+            updates[slot] = part
+        elif slot == "hair":
+            a[slot] = dict(a[slot], parts_name=key)
+        else:
+            a[slot] = part
+    if not updates:
+        return a
+    # Preserve unrelated accessories, including their slot numbers and cloth chains.
+    previous = equipped(original, categories)
+    if any(k.startswith("ear") for k in updates):
+        for side in SIDES:
+            slot = "ear"+side
+            updates.setdefault(slot, deepcopy(previous.get(slot, item(""))))
+            updates[slot]["studio_side"] = side
+    reusable = {}
+    for slot in ACCESSORY_SLOTS:
+        category = categories.get((a.get(slot) or {}).get("parts_name"))
+        if category in updates or (category == "ear" and "earL" in updates):
+            reusable.setdefault(category, []).append(slot)
+            a.pop(slot)
+    # Claim the previous locations first. Empty/removed items then free their
+    # slots for other accessories even when all nine were originally used.
+    pending = []
+    for slot in ACCESSORIES:
+        part = updates.get(slot)
+        if not part or not part["parts_name"]:
+            continue
+        pool = reusable.get("ear" if slot.startswith("ear") else slot)
+        if pool:
+            a[pool.pop(0)] = part
+        else:
+            pending.append(part)
+    for part in pending:
+        dest = next((k for k in ACCESSORY_SLOTS if (a.get(k) or {}).get("parts_name") in (None, "", "None")), None)
+        if not dest:
+            raise ValueError("配饰槽位已满，请先移除一件配饰")
+        a[dest] = part
+    return a
+
+
+def finger_anchor(part, original):
+    side, finger = part["hand"], part["finger"]
+    if side not in SIDES or finger not in FINGERS:
+        raise ValueError("戒指挂点无效")
+    segment = "2" if original.endswith("2_J") else "1"
+    return f"{side}_{finger}{segment}_J"
+
+
+def read_character(source, index, digest):
+    if source.suffix.lower() == ".json":
+        from save_input import appearances
+        rows = appearances(source, digest)
+        if not 1 <= index <= len(rows):
+            raise ValueError("请选择单个角色")
+        return rows[index-1]
+    import bpy
+    from vrc.studio_export import validate_scene
+    if source.suffix.lower() != ".blend" or not source.is_file():
+        raise ValueError("请选择 Studio 角色 .blend 或 JSON 存档")
+    bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
+    validate_scene(bpy.context.scene, bpy.data, False)
+    return json.loads(bpy.context.scene["bp_appearance"])
+
+
+# Relative key energy and RGB response for the fitting room's five display conditions.
+LIGHTS = ((.56, (.50, .70, 1.36)), (.81, (1., .78, 1.06)), (1., (1., 1., 1.)),
+          (.98, (1.15, .81, .75)), (.89, (.65, 1.02, 1.36)))
+
+
+def preview(body, dest, light, angle):
+    import bpy
+    import math
+    from mathutils import Vector
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE_NEXT'
+    camera = scene.camera
+    if camera is None:
+        camera = bpy.data.objects.new("Fitting", bpy.data.cameras.new("Fitting"))
+        scene.collection.objects.link(camera)
+        scene.camera = camera
+    camera.data.type = "ORTHO"
+    visible = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    points = [visible.matrix_world @ Vector(p) for p in visible.bound_box]
+    center = sum(points, Vector()) / len(points)
+    height = max(v.z for v in points)-min(v.z for v in points)
+    if height <= 0:
+        raise ValueError("角色高度无效")
+    camera.data.ortho_scale = height * 1.12
+    rad = math.radians(angle)
+    camera.location = center + Vector((math.sin(rad), -math.cos(rad), .045)) * (height * 3)
+    camera.rotation_euler = (center-camera.location).to_track_quat('-Z','Y').to_euler()
+    power, rgb = LIGHTS[light]
+    for sun in bpy.data.lights:
+        if sun.type == "SUN":
+            sun.energy = 4.5 * power
+    settings = scene.view_settings
+    settings.use_curve_mapping = light != 2
+    if light != 2:
+        settings.curve_mapping.white_level = tuple(1/(v*power) for v in rgb)
+        settings.curve_mapping.update()
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.film_transparent = True
+    scene.render.resolution_percentage = 100
+    scene.render.resolution_x, scene.render.resolution_y = 574, 756
+    scene.eevee.taa_render_samples = 4
+    scene.render.use_high_quality_normals = True
+    scene.render.filepath = str(dest)
+    if 'FINISHED' not in bpy.ops.render.render(write_still=True):
+        raise RuntimeError("EEVEE 预览失败")
+
+
+def event(kind, **payload):
+    print("BP_ROOM " + json.dumps(dict(type=kind, **payload), ensure_ascii=True), flush=True)
+
+
+def outfit_sock(appearance, hidden, allowed):
+    """Match the lower-first order of bind_shoe_stockings, ignoring covered garments."""
+    for slot in ("lower", "upper"):
+        key = (appearance.get(slot) or {}).get("parts_name")
+        if slot not in hidden and ("sockL", key, 0) in allowed:
+            return item(key)
+    return None
+
+
+def dye_changes(before, after):
+    """Any geometry, placement, variant, or occupancy change requires rebuilding the outfit."""
+    def flatten(a):
+        return {**{k: v for k, v in a.items() if k != "studio_socks"}, **a.get("studio_socks", {})}
+    if before is None:
+        return set()
+    old, new = flatten(before), flatten(after)
+    if old.keys() != new.keys():
+        return set()
+    changes = set()
+    for key, val in new.items():
+        prev = old[key]
+        if prev == val:
+            continue
+        if not isinstance(prev, dict) or not isinstance(val, dict):
+            return set()
+        different = {k for k in prev.keys() | val.keys() if prev.get(k) != val.get(k)}
+        if different - {"parts_color_id", "parts_color_s", "parts_color_v", "studio_tint"}:
+            return set()
+        changes.add(key)
+    return changes
+
+
+def worker(source, folder, index, digest, language):
+    import character
+    import traceback
+    from paths import STUDIO_HOME, quality_notes
+    from studio_progress import progress
+    os.environ.update(BP_ACCESSORIES="1", BP_EXPORT_VRC="0", BP_GAME_ACTIONS="0")
+    from save_colors import refresh_fabric
+    recipes = {}
+    original = read_character(source, index, digest)
+    info, categories = catalogue(original, language)
+    allowed = {(i["slot"], i["key"], i["material"]) for i in info["items"]}
+    allowed.update(("sock"+side, key, 0) for side in SIDES for key in info["attached"])
+    allowed.update((k, v["parts_name"], v.get("parts_material_id", 0)) for k, v in info["current"].items())
+    (folder/"catalog.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf8")
+    event("ready")
+    last, body = None, None
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            action = request["action"]
+            if action == "close":
+                return
+            appearance = compose(original, request["changes"], categories, allowed)
+            appearance["studio_extend_socks"] = request.get("extend", info["extend"]) is True
+            base = source.stem.split("-wardrobe")[0].split("-outline")[0]
+            stem = re.sub(r"[^\w-]", "_", base[:24]).rstrip("-") + "-wardrobe"
+            if action == "preview":
+                os.environ["BP_GAME_ACTIONS"] = "0"
+                rebuilt = appearance != last
+                if rebuilt:
+                    changed = dye_changes(last, appearance)
+                    last = None
+                    if refresh_fabric(appearance, changed, recipes):
+                        print("Updated dye images:", sorted(changed), flush=True)
+                    else:
+                        recipes.clear()
+                        body = character.export_character(appearance, stem, preview_dyes=recipes)
+                    last = appearance
+                progress("生成角色头像")
+                preview(body, folder/"preview.png", int(request["light"]), float(request["angle"]))
+                turntable = None
+                if rebuilt:
+                    try:
+                        from wardrobe_turn import write_turntable
+                        write_turntable(body, folder/"turn.bin")
+                        turntable = True
+                    except Exception:
+                        turntable = False
+                        traceback.print_exc()  # The full preview remains available.
+                hidden = json.loads(body["bp_room_occupied"])
+                event("preview", turn=turntable, warnings=sorted(quality_notes), hidden=hidden,
+                      sock=outfit_sock(appearance, hidden, allowed))
+            elif action in ("blend", "vrc"):
+                last, body = None, None
+                recipes.clear()
+                actions = request.get("actions") is True
+                os.environ["BP_GAME_ACTIONS"] = "1" if actions else "0"
+                model = character.export_character(appearance, stem)
+                notes = sorted(quality_notes)
+                if action == "vrc":
+                    from vrc.studio_export import export_package
+                    model, extra = export_package(model, actions, output=STUDIO_HOME/"output")
+                    notes.extend(extra)
+                event("saved", path=str(model), warnings=notes)
+            else:
+                raise ValueError(action)
+        except Exception as exc:
+            last, body = None, None
+            traceback.print_exc()
+            event("error", message=str(exc))
+
+
+if __name__ == "__main__":
+    import traceback
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace", line_buffering=True)
+    try:
+        src, folder, index, digest, language = sys.argv[sys.argv.index("--")+1:]
+        worker(Path(src).resolve(), Path(folder).resolve(), int(index), digest or None, int(language))
+    except Exception as exc:
+        traceback.print_exc()
+        event("error", message=str(exc))
+        raise

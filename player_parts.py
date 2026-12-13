@@ -198,12 +198,15 @@ def read_part(asset, *, accessory=False):
                 "Lower" in sub_locations(names, fields))
 
 
-def stocking_mesh(options, equipped):
+def stocking_mesh(options, equipped, socks=None):
     """Choose only verified sock-foot variants of an otherwise bare foot."""
     upper, lower = equipped.get("upper"), equipped.get("lower")
     if upper and upper.covers_lower:
         lower = None
-    if not any(p and p.uses_socks for p in (lower, upper)):
+    native = any(p and p.uses_socks for p in (lower, upper))
+    socks = socks or {}
+    if not any(bool(socks[side].get("parts_name")) if side in socks else native
+               for side in ("sockL", "sockR")):
         return None
     if len(options) != 2 or not all(options):
         return None
@@ -217,7 +220,7 @@ def stocking_mesh(options, equipped):
     return None
 
 
-def outfit_mesh(slot, part, equipped, locations, mirrored):
+def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
     options = part.mirrored if mirrored and part.mirrored else part.meshes
     if not options:
         return None
@@ -236,7 +239,7 @@ def outfit_mesh(slot, part, equipped, locations, mirrored):
             break
     else:
         if slot == "shoes" and index == 0:
-            sock = stocking_mesh(options, equipped)
+            sock = stocking_mesh(options, equipped, socks)
             if sock is not None:
                 index = sock
     if len(options) > 1:
@@ -289,7 +292,8 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     parts = {}
     for slot, cp in packages.items():
         part = equipped[slot]
-        ref = outfit_mesh(slot, part, equipped, locations, slot == "hair" and appearance.get("hair_mirror"))
+        ref = outfit_mesh(slot, part, equipped, locations, slot == "hair" and appearance.get("hair_mirror"),
+                          appearance.get("studio_socks"))
         if ref is None:
             print(f"{slot}: {cp} 未指定可见网格", flush=True)
             continue

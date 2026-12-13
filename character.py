@@ -342,7 +342,7 @@ def export_mesh_package(exe, cache, pak, package):
     return code
 
 
-def export_character(appearance, stem, *, portrait=None):
+def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
     import bpy
     from ear_outline import style
     style.cache_clear()
@@ -450,11 +450,18 @@ def export_character(appearance, stem, *, portrait=None):
         if slot in locations:
             from accessory_fit import bind_accessory, mount
             anchor, offset, info = mount(packages[slot], locations[slot], appearance, cache, exe, pak)
+            selection = appearance[slot]
+            if locations[slot] == "AccessoryFinger" and "finger" in selection:
+                from wardrobe import finger_anchor
+                anchor = info["anchor"] = finger_anchor(selection, anchor)
             owner = next((r for r in rigs if not r["bp_slot"].startswith("accessory")
                           and anchor in r.data.bones), None)
             if owner is None:
                 raise CharacterResourceError(f"{stem}：{slot} / {name} 缺少配饰挂点 {anchor}")
             count = bind_accessory(objects, rig, owner, parts[owner["bp_slot"]], anchor, offset)
+            if locations[slot] == "AccessoryHeadEar" and selection.get("studio_side") in ("L", "R"):
+                from wardrobe_fit import trim_ear
+                count = trim_ear(objects, selection["studio_side"])
             if rig is not None:
                 rig["bp_mount_scale"] = info["scale"]
             info.update(mesh=name, vertices=count, skinned=rig is not None)
@@ -564,7 +571,8 @@ def export_character(appearance, stem, *, portrait=None):
             if parts[s] not in assets:
                 warn(f"{parts[s]}：缺少原始蒙皮数据，使用 glTF 权重")
         rebuild_face(parts, adjustments, neutral,
-                     {s: assets[parts[s]] for s in weighted_slots if parts[s] in assets}, expression_nodes)
+                     {s: assets[parts[s]] for s in weighted_slots if parts[s] in assets}, expression_nodes,
+                     store_native=preview_dyes is None)
     else:
         warn("面部组件不完整，已跳过面部重建")
     from functools import lru_cache
@@ -575,10 +583,18 @@ def export_character(appearance, stem, *, portrait=None):
     def skin_mask_space(path):
         return skin_mask_colorspace(path, exe, pak)
 
+    from clothing_fit import bind_shoe_stockings
+    custom_socks = appearance.get("studio_socks")
+    old_trim = 0
+    if custom_socks or appearance.get("studio_extend_socks"):
+        from wardrobe_fit import dress_legs
+        if custom_socks:
+            bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
+        old_trim = dress_legs(bpy.context.scene, appearance, cache, exe, pak)
     restore_materials(export_texture, skin_mask_space=skin_mask_space)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
-    from clothing_fit import bind_shoe_stockings, covered_leg_skin, covered_stockings, covered_underwear, mask_covered_cloth
+    from clothing_fit import covered_leg_skin, covered_stockings, covered_underwear, mask_covered_cloth
     from assemble import add_pose_controls, join_character
     from hair_shader import bind_coordinates
     for obj in bpy.context.scene.objects:
@@ -589,7 +605,7 @@ def export_character(appearance, stem, *, portrait=None):
     from save_colors import load_game_palette
     eye_rows = load_game_palette(cache, exe, pak)
     apply_colors(appearance, presets, hair_tables, eye_rows, parts.get("hair"),
-                 meshes=parts, occupied_by=occupied_by)
+                 meshes=parts, occupied_by=occupied_by, preview_dyes=preview_dyes)
     from makeup import apply as apply_makeup
     makeup_layers = apply_makeup(appearance, cache, export_texture, exe, pak)
     cut_lashes(appearance)
@@ -599,7 +615,8 @@ def export_character(appearance, stem, *, portrait=None):
             for slot in ("upper", "lower")):
         duplicate_legs = covered_leg_skin(bpy.context.scene)
     covered_socks = covered_stockings(bpy.context.scene, limb_cuts)
-    bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
+    if not custom_socks:
+        bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import smooth_body_seams
     smooth_body_seams(bpy.context.scene)
@@ -616,6 +633,8 @@ def export_character(appearance, stem, *, portrait=None):
     if duplicate_legs:
         mask_covered_cloth(body, "bp_duplicate_leg_skin", "下装遮挡重复腿部")
         print(f"MOD 下装与上衣内置腿部重合，隐藏 {duplicate_legs} 个重复面", flush=True)
+    if old_trim:
+        mask_covered_cloth(body, "bp_old_sock_trim", "移除旧袜装饰")
     if covered_socks:
         mask_covered_cloth(body, "bp_covered_sock", "鞋筒遮挡袜子")
         print(f"Shoe-covered stocking faces: {covered_socks}", flush=True)
@@ -641,6 +660,12 @@ def export_character(appearance, stem, *, portrait=None):
         bpy.context.scene.render.use_high_quality_normals = True
         render_portrait(body, portrait)
         return
+    if preview_dyes is not None:
+        hidden = {target: owner for owner, targets in occupied_by.items() for target in targets}
+        if omit_inner_mesh:
+            hidden["underwear"] = next(k for k, cp in costume_packages.items() if cp == replacement)
+        body["bp_room_occupied"] = json.dumps(hidden)
+        return body
     controls = add_pose_controls(body)
     from garment_motion import neutral_cloth_transforms
     cloth_shape = neutral_cloth_transforms(body)
@@ -792,6 +817,7 @@ def export_character(appearance, stem, *, portrait=None):
 
     if os.environ.get("BP_EXPORT_VRC") == "1":
         package_vrc(dest, want_actions)
+    return dest
 
 
 def package_vrc(model, actions, *, output=None):

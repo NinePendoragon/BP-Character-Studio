@@ -34,7 +34,8 @@ def verified_face(objects, expected_lashes):
     return mesh, rig
 
 
-def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=None, expression_nodes=None):
+def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=None, expression_nodes=None,
+          *, store_native=True):
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = {"eye","line","mouth","nose","brow"}
@@ -71,9 +72,6 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
         # and wardrobe filtering. Zero is reserved for non-facial geometry.
         ids = mesh.data.attributes.new("bp_face_vertex_id", "INT", "POINT")
         ids.data.foreach_set("value", np.arange(1, len(points) + 1, dtype=np.int32))
-        import base64
-        import zlib
-        native = bpy.data.texts.new("BP native facial skin")
         from gltf_arrays import brow_ink_uvs
         glb = asset.read_bytes()
         brow = brow_ink_uvs(glb)
@@ -81,9 +79,14 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
             mask = np.zeros(len(points), np.float32)
             mask[list(brow)] = 1
             mesh.data.attributes.new("bp_inner_brow", "FLOAT", "POINT").data.foreach_set("value", mask)
-        native.write(base64.b85encode(zlib.compress(glb)).decode("ascii"))
-        native.use_fake_user = True
-        scene["bp_native_face_skin"] = native.name
+        # Only persisted scenes need the embedded facial rig for later conversion.
+        if store_native:
+            import base64
+            import zlib
+            native = bpy.data.texts.new("BP native facial skin")
+            native.write(base64.b85encode(zlib.compress(glb)).decode("ascii"))
+            native.use_fake_user = True
+            scene["bp_native_face_skin"] = native.name
         lids = np.concatenate(lid_points)
         if lids.any():
             lid = mesh.data.attributes.new("bp_upper_lid", "FLOAT", "POINT")
