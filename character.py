@@ -608,6 +608,8 @@ def export_character(appearance, stem, *, portrait=None):
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
     apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"))
     mark_surfaces(bpy.context.scene)
+    from toon_lighting import apply_creation_preview
+    apply_creation_preview(bpy.context.scene)
     body = join_character()
     link_character_shadows(bpy.context.scene, preview_sun, body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
@@ -621,7 +623,7 @@ def export_character(appearance, stem, *, portrait=None):
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
         mask_covered_cloth(body)
     outlines_enabled = os.environ.get("BP_OUTLINE", "0") == "1"
-    add_outline_switch(body, outlines_enabled)
+    add_outline_switch(body, outlines_enabled, turn_root=body.parent)
     from ear_post import CONTROL, composite_ears
     ear_pass = bpy.context.view_layer.aovs.get(CONTROL) is not None
     if ear_pass:
@@ -714,7 +716,7 @@ def export_character(appearance, stem, *, portrait=None):
                 area.spaces.active.context = "MODIFIER"
             except (TypeError, RuntimeError):
                 # Background export can lack the UI context for switching tabs.
-                print("Outline control: Character > Modifiers > 角色描边 > 启用描边", flush=True)
+                print("Character > Modifiers > 角色控制 > 旋转 ° / 启用描边", flush=True)
         if area.type == "VIEW_3D":
             space = area.spaces.active
             space.region_3d.view_location = center

@@ -1,4 +1,4 @@
-"""Toggle only outline faces supplied by the source character meshes."""
+"""Character preview controls for rotation and native outline faces."""
 import re
 
 from ear_outline import EAR_REGION, PREFIX, style
@@ -75,20 +75,40 @@ def count_outline_faces(mesh):
     return int(np.count_nonzero(flags))
 
 
-def add_outline_switch(body, enabled):
+def _add_turn_slider(tree):
+    # A factor gives Blender a filled slider. Expose degrees so dragging and
+    # typing an angle both work regardless of the scene's rotation units.
+    angle = tree.interface.new_socket(name="旋转 °", in_out="INPUT", socket_type="NodeSocketFloat")
+    angle.subtype = "FACTOR"
+    angle.min_value, angle.max_value = -180., 180.
+    angle.default_value = 0.
+    angle.force_non_field = True
+    angle.description = "水平旋转整个角色，输入 0 恢复原朝向。仅用于 Blender 预览和渲染"
+    # Blender dims unused inputs even when a driver reads them. Forward the
+    # scalar without writing an attribute or transforming the mesh a second time.
+    out = tree.interface.new_socket(name="Turn angle", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    out.hide_in_modifier = True
+    return angle, out
+
+
+def add_outline_switch(body, enabled, *, turn_root=None):
     import bpy
 
-    tree = bpy.data.node_groups.new("BP 角色描边", "GeometryNodeTree")
+    tree = bpy.data.node_groups.new("BP 角色控制", "GeometryNodeTree")
     tree.is_modifier = True
     interface = tree.interface
     interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     option = interface.new_socket(name="启用描边", in_out="INPUT", socket_type="NodeSocketBool")
     option.default_value = enabled
     interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    if turn_root is not None:
+        angle, angle_output = _add_turn_slider(tree)
     nodes = tree.nodes
     link = tree.links.new
     source = nodes.new("NodeGroupInput")
     output = nodes.new("NodeGroupOutput")
+    if turn_root is not None:
+        link(source.outputs[angle.name], output.inputs[angle_output.name])
 
     native = nodes.new("GeometryNodeInputNamedAttribute")
     native.data_type = "BOOLEAN"
@@ -113,8 +133,17 @@ def add_outline_switch(body, enabled):
     link(off_geometry, switch.inputs["False"])
     link(source.outputs["Geometry"], switch.inputs["True"])
     link(switch.outputs["Output"], output.inputs["Geometry"])
-    modifier = body.modifiers.new("角色描边", "NODES")
+    modifier = body.modifiers.new("角色控制", "NODES")
     modifier.node_group = tree
     modifier[option.identifier] = bool(enabled)
+    if turn_root is not None:
+        # Leave ordinary rotation channels free for manual posing and animation.
+        driver = turn_root.driver_add("delta_rotation_euler", 2).driver
+        var = driver.variables.new()
+        var.type = "SINGLE_PROP"
+        var.name = "bp_turn_degrees"
+        var.targets[0].id = body
+        var.targets[0].data_path = f'{modifier.path_from_id()}["{angle.identifier}"]'
+        driver.expression = "radians(bp_turn_degrees)"
     for item in body.modifiers:
         item.show_expanded = item == modifier

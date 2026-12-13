@@ -85,6 +85,14 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
     controls = bpy.data.objects.get(body.get("bp_pose_controls", ""))
     if not controls or controls.type != "ARMATURE":
         raise ValueError("请使用正式版 v0.1.0 重新导出含 Character Pose 的角色。")
+    # Only remove the Studio turntable offset in this disposable conversion.
+    # Keep authored root transforms and older .blend files intact.
+    root = body.parent
+    if root and root.animation_data:
+        turn = root.animation_data.drivers.find("delta_rotation_euler", index=2)
+        if turn and turn.driver.expression == "radians(bp_turn_degrees)":
+            turn.mute = True
+            root.delta_rotation_euler.z = 0.
     controls.animation_data_clear()
     controls.data.pose_position = "POSE"
     for pose in controls.pose.bones:

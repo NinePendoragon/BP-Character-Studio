@@ -31,7 +31,7 @@ def avatar_family(name):
     return None
 
 
-def character_creation_sky(tree, background, tint):
+def character_creation_sky(tree, background, tint, *, backdrop=None):
     """Rebuild the two constant hemispheres of the creation sky light capture."""
     new, link = tree.nodes.new, tree.links.new
     # CharaCreateMap_SKY uses SLS_SpecifiedCubemap. All six 512x512 faces of
@@ -58,7 +58,7 @@ def character_creation_sky(tree, background, tint):
     visible.label = "Studio background"
     link(new("ShaderNodeLightPath").outputs["Is Camera Ray"], visible.inputs[0])
     link(sky.outputs[0], visible.inputs[1])
-    visible.inputs[2].default_value = (*tint, 1)
+    visible.inputs[2].default_value = (*(tint if backdrop is None else backdrop), 1)
     link(visible.outputs[0], background.inputs["Color"])
     background.inputs["Strength"].default_value = .8
 
@@ -78,7 +78,10 @@ def create_preview_light(scene):
     lamp = bpy.data.objects.new(sun.name, sun)
     scene.collection.objects.link(lamp)
     lamp.rotation_euler = ray.to_track_quat("-Z", "Y").to_euler()
-    lamp.location = -ray * 3
+    # The character faces -Y in the exported studio. Align the creation
+    # stage with that front view, keeping the authored altitude.
+    lamp.rotation_euler.z += math.pi / 2
+    lamp.location = lamp.rotation_euler.to_matrix() @ Vector((0, 0, 3))
     sun.color = srgb_to_linear(np.array([255, 251, 227]) / 255)
     sun.energy = 4.5
     world = scene.world or bpy.data.worlds.new("BP 捏脸场景环境光")
@@ -86,11 +89,15 @@ def create_preview_light(scene):
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        character_creation_sky(world.node_tree, bg, srgb_to_linear(np.array([182, 229, 255]) / 255))
+        character_creation_sky(world.node_tree, bg, srgb_to_linear(np.array([182, 229, 255]) / 255),
+                               backdrop=(1.17, 1.034, .822))
+    # The presentation curves below target the sRGB display directly.
+    scene.view_settings.view_transform = "Standard"
 
     group = bpy.data.node_groups.new(KEY_GROUP, "ShaderNodeTree")
     group.interface.new_socket(name="Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Direction", in_out="OUTPUT", socket_type="NodeSocketVector")
+    group.interface.new_socket(name="Hair Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
     angles = group.nodes.new("ShaderNodeCombineXYZ")
     for socket, axis in zip(angles.inputs, "XYZ"):
         driver = socket.driver_add("default_value").driver
@@ -111,15 +118,17 @@ def create_preview_light(scene):
     geometry = group.nodes.new("ShaderNodeNewGeometry")
     group.links.new(geometry.outputs["Normal"], dot.inputs[0])
     group.links.new(direction.outputs[0], dot.inputs[1])
-    # The angle is independent of HDRI intensity. The narrow transition is
-    # a Blender preview approximation to the game's filtered toon terminator.
-    band = group.nodes.new("ShaderNodeMapRange")
-    band.interpolation_type = "SMOOTHERSTEP"
-    band.inputs["From Min"].default_value = -.05
-    band.inputs["From Max"].default_value = .05
-    group.links.new(dot.outputs["Value"], band.inputs["Value"])
+    # The bun stays lit farther around its silhouette than the cheek.
+    # Filter the two terminators independently on the same animated normal.
     output = group.nodes.new("NodeGroupOutput")
-    group.links.new(band.outputs[0], output.inputs["Light"])
+    for name, center in (("Light", 0.), ("Hair Light", -.215)):
+        band = group.nodes.new("ShaderNodeMapRange")
+        band.label = name
+        band.interpolation_type = "SMOOTHERSTEP"
+        band.inputs["From Min"].default_value = center - .022
+        band.inputs["From Max"].default_value = center + .022
+        group.links.new(dot.outputs["Value"], band.inputs["Value"])
+        group.links.new(band.outputs[0], output.inputs[name])
     group.links.new(direction.outputs[0], output.inputs["Direction"])
     return lamp
 
@@ -145,11 +154,11 @@ def link_character_shadows(scene, lamp, body):
     environment.light_linking.receiver_collection = stage
 
 
-def key_factor(tree):
+def key_factor(tree, *, hair=False):
     import bpy
     group = tree.nodes.new("ShaderNodeGroup")
     group.node_tree = bpy.data.node_groups[KEY_GROUP]
-    return group.outputs[0]
+    return group.outputs["Hair Light" if hair else "Light"]
 
 
 def shadow_stops(index):
@@ -350,3 +359,229 @@ def apply_shadow_tables(scene, *, lip_gloss=None):
         tree.links.new(shadow.outputs[0], mix.inputs[1])
         tree.links.new(mix.outputs[0], base)
         mat["bp_shadow_color_table"] = int(index)
+
+
+# Approximate the middle daylight setting in the character creator. Values
+# are linear-light knots fitted to the supplied stills, not texture data.
+DAYLIGHT_CURVES = {
+    "Hair": ((.10, .05), (.27, .182), (.34, .297), (.50, .555),
+             (.58, .617), (.80, .742), (1., .86)),
+    "Skin": ((.12, .10), (.42, .39), (.58, .565), (.68, .639),
+             (.87, .72), (1., .81)),
+    "Costume": ((.06, .002), (.11, .01), (.14, .024), (.20, .063), (.26, .115),
+                (.36, .22), (.53, .486), (.68, .61), (.84, .745), (1., .83)),
+}
+# Compress only the irradiance of a white diffuse probe. Bright surfaces
+# retain their painted values while shadows and colored lights still respond.
+IRRADIANCE = ((.10, .70), (.24, .948), (.45, .97), (.78, .992), (1., 1.))
+
+
+def _curve(tree, source, knots, label, location):
+    node = tree.nodes.new("ShaderNodeRGBCurve")
+    node.label, node.location = label, location
+    curve = node.mapping.curves[3]
+    curve.points[-1].location = knots[-1]
+    for x, y in knots[:-1]:
+        curve.points.new(x, y)
+    for point in curve.points:
+        point.handle_type = "VECTOR"
+    node.mapping.extend = "HORIZONTAL"
+    node.mapping.update()
+    tree.links.new(source, node.inputs["Color"])
+    return node.outputs[0]
+
+
+def _connect(tree, source, target):
+    if not hasattr(source, "is_output"):
+        target.default_value = source
+    elif source.is_output:
+        tree.links.new(source, target)
+    elif source.is_linked:
+        tree.links.new(source.links[0].from_socket, target)
+    else:
+        target.default_value = source.default_value
+
+
+def _daylight_group(role):
+    import bpy
+
+    name = "BP 捏脸日光 · " + role
+    if group := bpy.data.node_groups.get(name):
+        return group
+    group = bpy.data.node_groups.new(name, "ShaderNodeTree")
+    new, link = group.nodes.new, group.links.new
+    group.interface.new_socket(name="Palette", in_out="INPUT", socket_type="NodeSocketColor")
+    if role in ("Skin", "Costume", "Hair"):
+        control = "Highlight" if role == "Hair" else "Light"
+        group.interface.new_socket(name=control, in_out="INPUT", socket_type="NodeSocketFloat")
+    if role == "Costume":
+        group.interface.new_socket(name="Albedo", in_out="INPUT", socket_type="NodeSocketColor")
+    group.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+    entry = new("NodeGroupInput")
+    entry.location = (-1250, 300)
+
+    def mix(label, location, a, b, factor=1., mode="MULTIPLY"):
+        n = new("ShaderNodeMixRGB")
+        n.label, n.location, n.blend_type = label, location, mode
+        for source, socket in zip((factor, a, b), n.inputs):
+            _connect(group, source, socket)
+        return n.outputs[0]
+
+    curve = {"Iris": "Skin", "Ink": "Costume"}.get(role, role)
+    color = _curve(group, entry.outputs[0], DAYLIGHT_CURVES[curve], "Daylight response", (-1010, 400))
+    if role in ("Skin", "Costume"):
+        # Generated coordinates follow the joined rest mesh through posing.
+        # The same cloth gets cooler and darker from shoulder to hem.
+        coords = new("ShaderNodeTexCoord")
+        coords.location = (-1260, -20)
+        axis = new("ShaderNodeSeparateXYZ")
+        axis.location = (-1020, -20)
+        link(coords.outputs["Generated"], axis.inputs[0])
+        height = new("ShaderNodeMapRange")
+        height.location = (-810, -20)
+        height.inputs["From Min"].default_value = .025
+        height.inputs["From Max"].default_value = .82
+        height.clamp = True
+        link(axis.outputs["Z"], height.inputs[0])
+        level = height.outputs[0]
+        if role == "Skin":
+            low, high = (.78, .82, .90, 1), (1.045, 1.05, 1.05, 1)
+            shade = (.945, .93, .95, 1)
+        else:
+            low, high = (.50, .555, .67, 1), (.99, 1.08, 1.04, 1)
+            shade = (.57, .57, .695, 1)
+        fill = mix("Height tint", (-580, -20), low, high, level, "MIX")
+        color = mix("Vertical falloff", (-350, 350), color, fill)
+        light = entry.outputs["Light"]
+        if role == "Costume":
+            lift = new("ShaderNodeMath")
+            lift.operation, lift.location = "MULTIPLY", (-340, 0)
+            link(level, lift.inputs[0])
+            link(level, lift.inputs[1])
+            # Only lift sky-facing fabric. Preserve the dark authored AO
+            # under the collar and avoid adding light to zero reflectance.
+            visible = new("ShaderNodeMath")
+            visible.operation, visible.location = "MULTIPLY", (-120, 0)
+            link(lift.outputs[0], visible.inputs[0])
+            link(light, visible.inputs[1])
+            fill = mix("Sky fill", (110, 20), (.010, .014, .019, 1), color, 1., "DARKEN")
+            color = mix("Reflected light", (120, 370), color, fill, visible.outputs[0], "ADD")
+        dark = mix("Shadow tint", (350, 350), color, shade)
+        if role == "Costume":
+            # Keep white frills and light trim distinct in shade. The bounce
+            # fades near the ground, where the lining receives less skylight.
+            bounce = new("ShaderNodeMapRange")
+            bounce.label, bounce.location = "Light fabric", (340, 0)
+            bounce.inputs["From Min"].default_value = .14
+            bounce.inputs["From Max"].default_value = .82
+            bounce.inputs["To Max"].default_value = .32
+            bounce.clamp = True
+            link(entry.outputs["Albedo"], bounce.inputs[0])
+            amount = new("ShaderNodeMath")
+            amount.operation, amount.location = "MULTIPLY", (550, 0)
+            link(lift.outputs[0], amount.inputs[0])
+            link(bounce.outputs[0], amount.inputs[1])
+            dark = mix("Diffuse bounce", (770, 30), dark, entry.outputs["Albedo"], amount.outputs[0], "MIX")
+        color = mix("Sun visibility", (990, 350), dark, color, light, "MIX")
+    if role == "Hair":
+        color = mix("Atlas glint", (350, 350), color, (1., 1., 1., 1.), entry.outputs["Highlight"], "MIX")
+
+    white = new("ShaderNodeBsdfDiffuse")
+    white.location = (-450, -430)
+    white.inputs["Color"].default_value = (1., 1., 1., 1.)
+    rgb = new("ShaderNodeShaderToRGB")
+    rgb.location = (-210, -430)
+    link(white.outputs[0], rgb.inputs[0])
+    light = _curve(group, rgb.outputs[0], IRRADIANCE, "Scene illumination", (80, -410))
+    result = mix("Scene light", (1210, 350), color, light)
+    out = new("NodeGroupOutput")
+    out.location = (1420, 350)
+    link(result, out.inputs[0])
+    return group
+
+
+def _preview_material(tree, shader, role, source, control=None):
+    # The original Principled path stays on ALL for Cycles and atlas baking.
+    # Only replace the EEVEE surface. Leave displacement and AOV links intact.
+    new, link = tree.nodes.new, tree.links.new
+    output = tree.get_output_node("EEVEE")
+    if output is None:
+        return
+    if output.target != "EEVEE":
+        output = new("ShaderNodeOutputMaterial")
+        output.target = "EEVEE"
+    output.location = (1540, -480)
+    group = new("ShaderNodeGroup")
+    group.node_tree = _daylight_group(role)
+    group.name, group.location = "BP creation daylight", (490, -480)
+    _connect(tree, source, group.inputs[0])
+    if control is not None:
+        _connect(tree, control, group.inputs[1])
+    if role == "Costume":
+        _connect(tree, tree.nodes["BP lit and shadow palettes"].inputs[2], group.inputs["Albedo"])
+    pigment = new("ShaderNodeEmission")
+    pigment.location = (740, -480)
+    link(group.outputs[0], pigment.inputs[0])
+    surface = pigment.outputs[0]
+    if role == "Hair":
+        # Retain a small physical lobe for highlights in colored stage light.
+        blend = new("ShaderNodeMixShader")
+        blend.location = (1150, -480)
+        blend.inputs[0].default_value = .025
+        link(surface, blend.inputs[1])
+        link(output.inputs[0].links[0].from_socket, blend.inputs[2])
+        surface = blend.outputs[0]
+    else:
+        power = shader.inputs["Emission Strength"]
+        if power.is_linked or power.default_value > 0:
+            glow = new("ShaderNodeEmission")
+            glow.location = (740, -700)
+            _connect(tree, shader.inputs["Emission Color"], glow.inputs[0])
+            _connect(tree, power, glow.inputs[1])
+            add = new("ShaderNodeAddShader")
+            add.location = (980, -480)
+            link(surface, add.inputs[0])
+            link(glow.outputs[0], add.inputs[1])
+            surface = add.outputs[0]
+        alpha = shader.inputs["Alpha"]
+        if alpha.is_linked or alpha.default_value < 1:
+            clear = new("ShaderNodeBsdfTransparent")
+            clear.location = (980, -800)
+            coverage = new("ShaderNodeMixShader")
+            coverage.location = (1230, -480)
+            _connect(tree, alpha, coverage.inputs[0])
+            link(clear.outputs[0], coverage.inputs[1])
+            link(surface, coverage.inputs[2])
+            surface = coverage.outputs[0]
+    link(surface, output.inputs["Surface"])
+    output.is_active_output = True
+
+
+def apply_creation_preview(scene):
+    materials = {m for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
+                 for m in obj.data.materials if m and m.use_nodes}
+    for mat in materials:
+        tree = mat.node_tree
+        if tree.nodes.get("BP creation daylight"):
+            continue
+        labels = {n.label: n for n in tree.nodes if n.label}
+        shader = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if shader is None or mat.get("bp_glasses"):
+            continue
+        active = tree.nodes.active
+        if hair := labels.get("Hair palette under scene lighting"):
+            highlight = next((n.inputs["Color"] for n in tree.nodes
+                              if n.bl_idname in {"ShaderNodeBsdfGlossy", "ShaderNodeBsdfAnisotropic"}
+                              and n.inputs["Color"].is_linked), None)
+            _preview_material(tree, shader, "Hair", hair.inputs[0], highlight)
+        elif palette := tree.nodes.get("BP lit and shadow palettes"):
+            name = mat.name.lower().split(".")[0]
+            if "_brw_" in name or name.endswith("_mouth"):
+                _preview_material(tree, shader, "Ink", shader.inputs["Base Color"])
+            else:
+                role = "Skin" if "_skin_" in name else "Costume"
+                _preview_material(tree, shader, role, shader.inputs["Base Color"], palette.inputs[0])
+        elif "BP iris diffuse" in labels or "Filtered eyelash coverage" in labels:
+            role = "Iris" if "BP iris diffuse" in labels else "Ink"
+            _preview_material(tree, shader, role, shader.inputs["Base Color"])
+        tree.nodes.active = active

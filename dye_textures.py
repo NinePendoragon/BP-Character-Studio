@@ -211,7 +211,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     if shadows is not None and shader:
         from toon_lighting import key_factor
         mix = tree.nodes.new("ShaderNodeMixRGB")
-        tree.links.new(key_factor(tree), mix.inputs[0])
+        tree.links.new(key_factor(tree, hair=True), mix.inputs[0])
         from hair_shader import strand_coverage, surface_palette
         if mask_image and (hair_mesh or gradient is None):
             patterned = gradient and gradient.stem.lower() != "c000_gra_000_mask"

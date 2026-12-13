@@ -41,14 +41,17 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip) · [版本说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1)
+[下载 Windows x64 测试版 v0.1.2-beta.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2-beta.1/BP-Character-Studio-v0.1.2-beta.1.zip) · [测试版说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2-beta.1) · [稳定版 v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip)
 
-完整解压 ZIP，保留 `BP-Character-Studio.exe` 旁边的脚本和子目录。稳定版的「检查更新」只接收正式发布的版本。
+稳定版的「检查更新」只接收正式版。试用测试版时，请将 ZIP 完整解压到单独的文件夹，运行 `BP-Character-Studio.exe`，然后从 JSON 存档重新导出。旧 `.blend` 不会自动更新。
 
-- 本版包含三语界面、角色头像、配饰、本机 MOD 支持，以及可选的 VRChat PC 试穿包和游戏动作包。
-- VRChat 桌面模式新增原地跳、前跳、冲刺跳、下落和落地动作。修复远看腿部出现横向黑线、埃德尔铠甲后摆出现黑块和男款接缝开裂的问题。
-- 请重新生成并导入 `.unitypackage`。要使用桌面跳跃，同时勾选试穿包和游戏动作包，在 Unity 中打开新生成的 `surface19` 角色目录。旧场景不会自动更新。
-- 跳跃和腿部修复已在 Unity 2022.3.22f1 中检查，尚未在 VRChat 客户端试穿。
+**测试版更新**
+
+- 按游戏捏脸界面的日光效果调整 Blender EEVEE 着色，改善发丝高光、肤色、眼镜反光和服装明暗层次。
+- 选中 `Character`，在「修改器 → 角色控制」中拖动「旋转 °」即可查看不同角度。输入 `0` 复位。转为 VRChat 模型时自动忽略这一角度。
+- 修复女款埃德尔铠甲「卡瓦莱里斯特」裙摆没有跟随上装染色的问题。
+
+已在 Blender 4.4.1 中检查导出、旋转和 VRChat 骨架转换。日光效果根据游戏截图和录像校准。此次着色调整面向 Blender，尚未在 VRChat 客户端试穿。
 
 ## 需要准备什么
 
@@ -84,7 +87,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 | 导出选项 | 首次默认 | 勾选后的效果 |
 | --- | --- | --- |
-| 使用游戏原版描边 | 开 | 使用能解析的游戏描边面、颜色和顶点权重。可在 Blender 的「角色描边」修改器中切换。 |
+| 使用游戏原版描边 | 开 | 使用能解析的游戏描边面、颜色和顶点权重。可在 Blender 的「角色控制」修改器中切换。 |
 | 导出配饰 | 关 | 按所选角色的实际穿戴装配头饰、耳饰、背饰、尾巴、戒指等。 |
 | 同时生成 VRChat PC 试穿包 | 关 | 在 `.blend` 旁生成带人形绑定、材质和基础面部控制的 `.unitypackage`。 |
 | 包含游戏动作包 | 关 | 将匹配的身体动作和脸部姿势写入 `.blend`。同时导出 VRChat 时，还会加入角色动作菜单。 |
@@ -101,6 +104,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 在 Blender 使用模型
 
+- **旋转角色**　选中 `Character`，在右侧扳手图标下展开「角色控制」，左右拖动「旋转 °」。范围为 −180° 到 180°，输入 `0` 恢复原朝向。场景灯光保持固定。此角度会保存在 Blender 文件中，转为 VRChat 模型时会自动忽略。旧文件需要从存档重新导出才能使用滑条。
 - **移动和摆姿**　移动 `Character root` 可整体移动角色。`Character` 是合并后的角色网格。选中 `Character Pose` 进入姿态模式即可摆姿势，骨骼集合里可显示脸部、发型与辅助骨。
 - **查看外观**　建议使用材质预览。工具按存档选择体型、五官、发型、妆容和染色，处理服装占用、内搭遮挡、手套与手臂接缝，并按可用材质数据重建头发暗纹、高光和描边。
 - **播放动作**　勾选动作包后，有连续预览动作时按空格播放或暂停。切换时选中 `Character Pose`，打开「摄影表 → 动作编辑器」，搜索 `EMO` 或 `Dance`。动作被截短时选择「设置场景帧范围到动作」。

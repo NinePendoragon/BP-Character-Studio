@@ -81,6 +81,12 @@ def garment_region(slot, material, part_name, mesh="", occupied=()):
         if family and "_" + family[1] + "_" in name:
             return "main"
         return "main" if "_" + part + "_" in name + "_" else None
+    # The female Edel 06 outer panel is named 076 in the game, but shares
+    # the 06 upper D, DI and ID textures. Keep the actual asset name for lookup.
+    if (slot == "upper" and part == "bdu_pkt_001_06"
+            and name == "m_ch_f000_bdu_pkt_001_076_out"
+            and (not mesh or mesh.lower() == "sk_ch_f000_bdu_pkt_001_06")):
+        return "main"
     # Use the actual selected mesh as well as the save key (high heels,
     # underwear aliases and alternate body meshes can have different names).
     stems = {part}

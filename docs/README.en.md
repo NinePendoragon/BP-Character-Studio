@@ -12,14 +12,17 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1)
+[Windows x64 beta v0.1.2-beta.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2-beta.1/BP-Character-Studio-v0.1.2-beta.1.zip) · [Beta release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2-beta.1) · [Stable v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1/BP-Character-Studio-v0.1.1.zip)
 
-Extract the entire ZIP and keep the scripts and folders next to `BP-Character-Studio.exe`. Stable installations receive stable updates only.
+The stable updater only offers stable releases. To try the beta, extract the entire ZIP into a separate folder, run `BP-Character-Studio.exe` and export again from your JSON save. Existing `.blend` files do not update automatically.
 
-- This release includes a three-language interface, character portraits, accessories, local MOD support, and optional VRChat PC avatar and game animation packages.
-- VRChat desktop mode now supports standing, forward and sprint jumps, falling and landing. Fixes cover dark horizontal lines on legs at a distance, black patches on the back panels of Edel armor and a separating seam on the male version.
-- Rebuild and import the `.unitypackage`. For desktop jumps, enable both the avatar and animation packages and open the new avatar folder ending in `surface19` in Unity. Existing scenes do not update automatically.
-- The jump and leg changes were checked in Unity 2022.3.22f1. Testing in the VRChat client is still pending.
+**Beta changes**
+
+- Adjusted Blender EEVEE shading to match daylight in the character creator more closely, including hair highlights, skin tones, lens reflections and clothing shadows.
+- Select `Character` and drag `旋转 °` under Modifiers → `角色控制`. Enter `0` to reset. VRChat conversion ignores this preview angle.
+- Fixed the rear panels of the female Edel armor variant `bdu_pkt_001_06` so they follow the upper armor dye.
+
+Export, rotation and VRChat rig conversion were checked in Blender 4.4.1. The daylight changes target Blender and were calibrated using screenshots and video. In-client VRChat testing is pending.
 
 ## Requirements
 
@@ -55,7 +58,7 @@ For an offline BPO save, look in `data\state` next to `BPLocalRun.exe`. Once you
 
 | Export setting | Initial value | Effect |
 | --- | --- | --- |
-| Use game outlines | On | Uses available outline faces, colors and vertex weights. Toggle them in Blender with the `角色描边` modifier. |
+| Use game outlines | On | Uses available outline faces, colors and vertex weights. Toggle them in Blender with the `角色控制` modifier. |
 | Include accessories | Off | Adds the selected character’s headwear, earrings, back accessories, tail, rings and other equipped items. |
 | Also create a VRChat PC test package | Off | Writes a `.unitypackage` beside the `.blend` with a humanoid rig, materials and basic facial controls. |
 | Include the game animation pack | Off | Adds matching body animations and facial poses to the `.blend`. When you also export for VRChat, Studio adds an action menu. |
@@ -108,6 +111,7 @@ With mods off, Studio skips the mod index and replacements and uses the original
 
 Some modifiers, text blocks and Unity commands have Chinese names. The instructions below retain those names so you can find them in the interface.
 
+- **Rotate the character.** Select `Character`, open Modifiers (wrench icon) and drag `旋转 °` under `角色控制` from −180° to 180°. Enter `0` to reset. The lights stay fixed. Blender saves this angle, and VRChat conversion ignores it. Re-export older characters from the save to get this slider.
 - **Move or pose.** Move `Character root` to move the whole character. `Character` is the combined mesh. Select `Character Pose` and enter Pose Mode. Use bone collections to show facial, hair and helper bones.
 - **Check appearance.** Use Material Preview. Studio reads proportions, facial features, hair, makeup and dyes from the save. It handles occupied clothing slots, hidden underlayers and glove seams, and reconstructs hair shading, highlights and outlines from available materials.
 - **Play animations.** If you exported animations and a continuous preview is available, press Space to play or pause. To switch clips, select `Character Pose` and go to **Dope Sheet → Action Editor**. Search for `EMO` or `Dance`. If a clip ends early, set the scene frame range to the action.

@@ -106,3 +106,40 @@ class BodyOutlineTests(unittest.TestCase):
                         self.assertLess(red, .5)  # Authored ink still renders.
                 finally:
                     bpy.data.images.remove(image)
+
+
+class CharacterControlTests(unittest.TestCase):
+    def test_turn_slider_keeps_manual_rotation_and_outline_switch(self):
+        try:
+            import bpy
+        except ImportError:
+            self.skipTest("Requires Blender")
+        import math
+        from character_outline import add_outline_switch
+
+        mesh = bpy.data.meshes.new("Control test")
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        root = bpy.data.objects.new("Control test root", None)
+        body = bpy.data.objects.new("Control test mesh", mesh)
+        for obj in (root, body):
+            bpy.context.scene.collection.objects.link(obj)
+            self.addCleanup(bpy.data.objects.remove, obj, do_unlink=True)
+        body.parent = root
+        root.rotation_euler.z = .25
+        add_outline_switch(body, False, turn_root=root)
+        modifier = body.modifiers["角色控制"]
+        group = modifier.node_group
+        self.addCleanup(bpy.data.node_groups.remove, group, do_unlink=True)
+        inputs = group.interface.items_tree
+        angle = inputs["旋转 °"]
+        self.assertEqual((angle.subtype, angle.min_value, angle.max_value), ("FACTOR", -180., 180.))
+        self.assertEqual(modifier[angle.identifier], 0.)
+        source = next(n for n in group.nodes if n.type == "GROUP_INPUT")
+        self.assertTrue(source.outputs[angle.name].is_linked)
+        for value in (90., -90., 180., 0.):
+            modifier[angle.identifier] = value
+            body.update_tag()
+            bpy.context.view_layer.update()
+            self.assertAlmostEqual(root.delta_rotation_euler.z, math.radians(value), places=5)
+            self.assertAlmostEqual(root.rotation_euler.z, .25)
+            self.assertFalse(modifier[inputs["启用描边"].identifier])

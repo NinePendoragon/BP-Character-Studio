@@ -9,6 +9,59 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 
 
 class ShadowTableTests(unittest.TestCase):
+    def test_daylight_tone_curves_have_a_smooth_ordered_range(self):
+        from toon_lighting import DAYLIGHT_CURVES, IRRADIANCE
+
+        for knots in (*DAYLIGHT_CURVES.values(), IRRADIANCE):
+            samples = np.array(((0., 0.), *knots))
+            self.assertTrue(np.all(np.diff(samples, axis=0) > 0))
+            self.assertEqual(samples[-1, 0], 1.)
+            self.assertLessEqual(samples[-1, 1], 1.)
+        self.assertEqual(IRRADIANCE[-1], (1., 1.))
+
+    def test_preview_routes_only_supported_materials_and_preserves_active_texture(self):
+        from types import SimpleNamespace
+        from toon_lighting import apply_creation_preview
+
+        for name, special, palette, role in (
+            ("M_CH_skin_F000_fac_000.002", "", True, "Skin"),
+            ("M_CH_F000_bdu_test", "", True, "Costume"),
+            ("M_CH_cmn_brw_000.001", "", True, "Ink"),
+            ("Iris", "BP iris diffuse", False, "Iris"),
+            ("Lashes", "Filtered eyelash coverage", False, "Ink"),
+            ("Pony", "Hair palette under scene lighting", False, "Hair"),
+            ("Unknown", "", False, None),
+            ("Lens", "", True, None),
+            ("Already graded", "", True, None),
+        ):
+            with self.subTest(name=name):
+                mat = MagicMock()
+                mat.name = name
+                mat.get.return_value = name == "Lens"
+                tree = mat.node_tree
+                shader = MagicMock(type="BSDF_PRINCIPLED", label="")
+                tex = MagicMock(type="TEX_IMAGE", label=special)
+                tree.nodes.active = tex
+                tree.nodes.__iter__.return_value = [shader, tex]
+                mix = MagicMock()
+                tree.nodes.get.side_effect = {
+                    "BP lit and shadow palettes": mix if palette else None,
+                    "BP creation daylight": name == "Already graded",
+                }.get
+                mesh = MagicMock(type="MESH")
+                mesh.data.materials = [mat, mat]
+                with patch("toon_lighting._preview_material") as output:
+                    output.side_effect = lambda *args: setattr(tree.nodes, "active", shader)
+                    apply_creation_preview(SimpleNamespace(objects=[mesh]))
+                    if role is None:
+                        output.assert_not_called()
+                    else:
+                        output.assert_called_once()
+                        self.assertEqual(output.call_args.args[2], role)
+                        if role in {"Skin", "Costume"}:
+                            self.assertIs(output.call_args.args[4], mix.inputs[0])
+                    self.assertIs(tree.nodes.active, tex)
+
     def test_lookup_knots_and_achromatic_value_offset(self):
         # Client's linear-RGB conversion. YR is centered at 27 degrees and
         # the first intermediate position is 17 degrees, not 13.5.

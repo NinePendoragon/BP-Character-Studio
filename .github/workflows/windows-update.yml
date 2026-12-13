@@ -13,43 +13,43 @@ jobs:
         shell: powershell
         run: ./tests/test-update.ps1
 
-  publish-stable:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.1'
+  publish-beta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.2-beta.1'
     needs: check-update
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Publish and verify the stable Windows release
+      - name: Publish and verify the Windows beta
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag=$(cat VERSION)
-          test "$tag" = v0.1.1
+          test "$tag" = v0.1.2-beta.1
           python3 tools/package_release.py
           asset="BP-Character-Studio-$tag.zip"
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 稳定版。请下载 BP-Character-Studio-v0.1.1.zip，完整解压后运行 BP-Character-Studio.exe。
+          Windows x64 测试版。下载 `BP-Character-Studio-v0.1.2-beta.1.zip`，完整解压到单独的文件夹并运行 `BP-Character-Studio.exe`。稳定版用户可继续使用 [v0.1.1](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1)。
 
           ### 本版更新
-          - 稳定版加入中、日、英三语界面、角色头像、配饰、本机 MOD 支持，以及可选的 VRChat PC 试穿包和游戏动作包。
-          - VRChat 桌面模式新增原地跳、前跳、冲刺跳、下落和落地。动作随前进速度和触地状态切换。VR 模式或缺少关键动作时保留默认跳跃。
-          - 修复远看腿部出现的横向黑线，改善埃德尔铠甲后摆的黑块和男款接缝开裂。
 
-          ### 更新已有角色
-          1. 重新生成 VRChat PC 试穿包。要使用桌面跳跃，请同时勾选游戏动作包。使用已有带动作的 Studio `.blend` 时，工具会尝试从本机补入跳跃动作，原文件保持不变。
-          2. 将新的 `.unitypackage` 导入 Unity。在 `Assets/BPCharacterStudio/Exports` 下选中本次生成的角色目录。含跳跃动作的目录以 `surface19` 结尾。
-          3. 选择「Tools → BP Character Studio → 打开导出的 VRChat 角色」。旧场景不会自动更新。
+          - 按游戏捏脸界面的日光效果调整 Blender EEVEE 着色，改善发丝高光、肤色、眼镜反光和服装明暗层次。
+          - 选中 `Character`，在「修改器 → 角色控制」中拖动「旋转 °」即可查看不同角度。输入 `0` 复位。转为 VRChat 模型时自动忽略这一角度。
+          - 修复女款埃德尔铠甲「卡瓦莱里斯特」裙摆没有跟随上装染色的问题。
 
-          跳跃和腿部修复已在 Unity 2022.3.22f1 中检查，尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
+          ### 如何使用
 
-          日本語 · [ご利用ガイド](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1/docs/README.ja.md)　デスクトップ用ジャンプを追加し、遠くから見た脚の黒い横線を修正しました。試着パッケージとモーションパックを有効にして再出力し、Unity で新しいキャラクターを開いてください。
+          从 JSON 存档重新导出，在 Blender 材质预览或 EEVEE 渲染模式下查看。已有 `.blend` 不会自动更新。需要在 VRChat 使用染色修复时，请从存档重新生成并导入试穿包。
 
-          English · [User guide](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.1/docs/README.en.md)　Added desktop jumps and fixed dark lines on legs at a distance. Rebuild with both avatar and animation packages enabled, then open the new avatar in Unity.
+          已在 Blender 4.4.1 中检查导出、旋转滑条和 VRChat 骨架转换。日光着色根据游戏截图和录像校准，适用于 Blender。尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
 
-          BP Character Studio 可读取 BPO 离线模式保存的本地角色 JSON 并导出 Blender 模型。导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/README.md#需要准备什么)。
+          日本語 · [ご利用ガイド](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.2-beta.1/docs/README.ja.md)　Blender の昼光表現を調整し、回転スライダーを追加しました。女性用エーデルアーマーの後ろ裾の染色を修正しました。JSON セーブから再出力してください。
+
+          English · [User guide](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.2-beta.1/docs/README.en.md)　Updated Blender daylight shading, added a rotation slider and fixed dye on the rear panels of female Edel armor variant 06. Re-export from your JSON save.
+
+          BP Character Studio 可读取 BPO 离线模式保存的本地角色 JSON 并导出 Blender 模型。导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.2-beta.1/README.md#需要准备什么)。
 
           本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，游戏资源与第三方软件另行授权。
 
@@ -57,8 +57,8 @@ jobs:
 
           感谢 epstomai 及各位贡献者开发和维护《蓝色协议》离线启动器 BPO。
           NOTES
-          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --latest \
-            --title "BP Character Studio $tag · 稳定版" \
+          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "BP Character Studio $tag · Blender 日光着色、角色旋转与裙摆染色修复" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
           cmp "../$asset" "$RUNNER_TEMP/$asset"
@@ -66,7 +66,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
           jq '{html_url,tag_name,draft,prerelease,assets:[.assets[] | {name,size,digest,browser_download_url}]}' "$RUNNER_TEMP/release.json"
           jq -e --arg name "$asset" --arg commit "$GITHUB_SHA" --arg digest "sha256:$(sha256sum "../$asset" | cut -d' ' -f1)" '
-            .draft == false and .prerelease == false and .target_commitish == $commit and
+            .draft == false and .prerelease == true and .target_commitish == $commit and
             any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)
           ' "$RUNNER_TEMP/release.json"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" != "$tag"

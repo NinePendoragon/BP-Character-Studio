@@ -299,7 +299,7 @@ def apply_glasses(mat, lens, fetch_missing):
     sweep = node("Math", -720, -340)
     sweep.operation = "MULTIPLY_ADD"
     link(angle.outputs[0], sweep.inputs[0])
-    sweep.inputs[1].default_value = lens["scale"] / math.tau
+    sweep.inputs[1].default_value = lens["scale"] * 1.8 / math.tau
     sweep.inputs[2].default_value = lens["offset"]
     mask = node("TexImage", -520, -340)
     mask.label = "BP LensTexture"
@@ -308,7 +308,7 @@ def apply_glasses(mat, lens, fetch_missing):
     link(sweep.outputs[0], mask.inputs["Vector"])
     # Keep the reflection visible on fully clear lenses too.
     glint = node("Emission", -200, -450)
-    glint.inputs["Strength"].default_value = 0.04 * lens["intensity"]
+    glint.inputs["Strength"].default_value = 0.16 * lens["intensity"]
     link(mask.outputs["Color"], glint.inputs["Color"])
     add = node("AddShader", 180, 150)
     link(shader.outputs[0], add.inputs[0])

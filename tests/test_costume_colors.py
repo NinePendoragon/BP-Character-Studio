@@ -99,6 +99,17 @@ class CostumeColors(unittest.TestCase):
             self.assertEqual(authored_colors("Fabric.001"), {"Black": (0.5, 0, 0), "Red": (0, 1, 0)})
             self.assertIsNone(paths.material_asset(root, "Fabric", ".props.txt"))
 
+    def test_edel_outer_panel_uses_the_selected_upper_dye(self):
+        part = "bdu_pkt_001_06"
+        mesh = "SK_CH_F000_bdu_pkt_001_06"
+        outer = "M_CH_F000_bdu_pkt_001_076_out"
+        for name in (outer, outer + ".001", "M_CH_F000_bdu_pkt_001_06"):
+            self.assertEqual(garment_region("upper", name, part, mesh), "main")
+        self.assertIsNone(garment_region("upper", outer, "bdu_pkt_001_05", mesh))
+        self.assertIsNone(garment_region("upper", outer, part, mesh.replace("F000", "M000")))
+        self.assertIsNone(garment_region("lower", outer, part, mesh))
+        self.assertIsNone(garment_region("upper", outer.replace("076", "086"), part, mesh))
+
     def test_dye_only_owned_garment_panels(self):
         for suffix in ("", "_out", "_outer.001", "_A", "_B.002"):
             self.assertEqual(garment_region("upper", "M_CH_F000_bdu_test" + suffix, "bdu_test"), "main")

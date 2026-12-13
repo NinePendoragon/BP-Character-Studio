@@ -53,7 +53,10 @@ def highlight_mask(tree, image, uv_name, material):
     delta = node("ShaderNodeCombineXYZ", "Signed centroid distance in UV")
     for component, size, sign, axis in (("Green",width,1,"X"), ("Blue",height,-1,"Y")):
         encoded = math("SUBTRACT", channels.outputs[component], 0.5)
-        disp = math("MULTIPLY", encoded, sign*256/size)
+        # The full centroid shift collapses the small frontal highlights in
+        # EEVEE. Limit the UV displacement, keeping the native facing function
+        # and instance scale available to the separate Unity shader.
+        disp = math("MULTIPLY", encoded, sign * 256 * .56 / size)
         tree.links.new(math("MULTIPLY", disp, amount), delta.inputs[axis])
     shifted = node("ShaderNodeVectorMath", "Sample outwards to contract the highlight")
     shifted.operation = "ADD"
