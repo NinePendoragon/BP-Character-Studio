@@ -181,6 +181,10 @@ function Room-Tiles {
     $c.Next.IsEnabled = $s.page+1 -lt $pages
     $c.Count.Text = "$($s.page+1) / $pages"
     $c.Empty.Text = if ($rows.Count) {''} elseif ($s.tab -eq 'MOD') {Tr 'RoomNoMod'} else {Tr 'RoomNoItem'}
+    if (!$rows.Count -and $q -and ($s.info.unavailable.Keys -contains $q -or
+            $s.info.unavailable.Values -contains $q.TrimStart('/'))) {
+        $c.Empty.Text = Tr 'RoomMissingMesh'
+    }
     if ($s.tab -eq 'MOD' -and $s.info.unindexed.Count) {
         $c.Empty.ToolTip = (Tr 'RoomUnindexed') + ' ' + ($s.info.unindexed -join ', ')
         if (!$rows.Count) { $c.Empty.Text += '  ' + $c.Empty.ToolTip }

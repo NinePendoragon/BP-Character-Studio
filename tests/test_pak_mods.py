@@ -353,6 +353,38 @@ class ModMaterialTests(unittest.TestCase):
             resolve_parts(appearance, self.cache, None, None, part_sources=sources)
         self.assertEqual(self.mods.report(sources.values())["matched"], {"Game/Character/Upper/CP_top":"unlock.pak"})
 
+    def test_enpc_costume_uses_painted_base_only_when_unmasked(self):
+        from materials import npc_fabric_base
+        base = {"Base Color": self.cache / "upper_D.tga"}
+        parent = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_{0}.MI_CH_{0}'"
+        for family in ("EnpcArmor", "EnpcArmorOuter", "EnpcCostume", "AvatarArmor", "EnpcHair"):
+            with self.subTest(family=family), patch("materials.clothing_layers", return_value=[parent.format(family)]):
+                self.assertEqual(npc_fabric_base("coat", base), family in {"EnpcArmor", "EnpcArmorOuter", "EnpcCostume"})
+                self.assertFalse(npc_fabric_base("coat", base | {"Dye mask": "coat_ID.tga"}))
+                self.assertFalse(npc_fabric_base("coat", {}))
+        missing_mask = "ParameterInfo = { Name=IdMask } ParameterValue = Texture2D'/Game/coat_ID.coat_ID'"
+        with patch("materials.clothing_layers", return_value=[parent.format("EnpcArmor") + "\n" + missing_mask]):
+            self.assertFalse(npc_fabric_base("coat", base))
+
+    def test_enpc_black_default_does_not_multiply_painted_colors(self):
+        from save_colors import fabric_inks, PALETTE
+        from wardrobe import item
+        from dye_textures import upper_albedo, linear_to_srgb
+        import numpy as np
+        authored = {key: (0., 0., 0.) for key in ("Red", "Green", "Blue", "Black")}
+        args = (authored, {}, False, (), False, False, True, {"Base Color": "upper_D.tga"})
+        base = np.array([[[.3, .04, .25, .75]]])
+        for part in (item("coat"), item("coat", 1), dict(item("coat"), studio_tint=True)):
+            inks, override = fabric_inks(part, *args, fixed_base=True)
+            self.assertFalse(override)
+            result = upper_albedo(base, np.zeros_like(base), np.array(inks), np.ones_like(base))
+            np.testing.assert_allclose(result[..., :3], linear_to_srgb(base[..., :3]))
+            self.assertEqual(result[0, 0, 3], .75)
+        inks, override = fabric_inks(dict(item("coat", 1), studio_tint=True), *args, fixed_base=True)
+        self.assertTrue(override)
+        self.assertEqual(inks, [PALETTE["costume"]["1"]] * 4)
+        self.assertEqual(fabric_inks(item("coat"), *args)[0][0], (0., 0., 0.))
+
     def test_npc_custom_base_color_only_for_direct_skin_instances(self):
         from materials import has_upper_shader
         parent = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarSkin.MI_CH_AvatarSkin'"

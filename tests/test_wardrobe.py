@@ -231,3 +231,46 @@ class WardrobeMetadataTest(unittest.TestCase):
         self.assertEqual(rows["b", 2, 5], ("染色", "red.png"))
         self.assertEqual(rows["udu_c", 0, 0], ("内搭", "set.png"))
         self.assertEqual(rows["none", 0, 0], ("帽子 001", ""))
+
+
+class WardrobeMeshTest(unittest.TestCase):
+    def test_exact_packages_and_alternative_meshes(self):
+        from wardrobe import listed_packages, missing_meshes
+        lines = [b"Loading package: /Game/Lower/SK_CH_missing.uasset Ver: 522",
+                 b"/Game/Elsewhere/SK_CH_missing.uasset\r\n",
+                 b"\\Game\\Lower\\SK_CH_other.uasset", b"0 100 400 SkeletalMesh SK_CH_wrong"]
+        inventory = {"sk_ch_": listed_packages(lines, "sk_ch_"), "sm_ch_": set()}
+        self.assertEqual(inventory["sk_ch_"], {"/game/elsewhere/sk_ch_missing", "/game/lower/sk_ch_other"})
+        missing = "/Game/Lower/SK_CH_missing"
+        other = "/Game/Lower/SK_CH_other.SK_CH_shared"
+        definitions = {"CP_absent": (missing,), "CP_choice": (missing, None, other),
+                       "CP_alias": (other,), "CP_accessory": ("/Game/SM_CH_missing",),
+                       "CP_mod": ("/Game/MOD/SK_custom",), "CP_hidden": (None,)}
+        self.assertEqual(missing_meshes(definitions, inventory), {"CP_absent": [missing.lower()]})
+        self.assertEqual(missing_meshes(definitions, {}), {})
+
+    def test_inventory_failure_does_not_hide_or_cache(self):
+        from wardrobe import unavailable_parts
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with patch("wardrobe.scan_meshes", side_effect=[None, {"cp": ["/game/sk_ch_x"]}]) as scan:
+                def check():
+                    return unavailable_parts(__file__, root, root, {}, {"key": "CP"})
+                self.assertEqual(check(), {})
+                self.assertEqual(check(), {"key": "CP"})
+                self.assertEqual(check(), {"key": "CP"})
+                self.assertEqual(scan.call_count, 2)
+                with patch.dict("paths.MODS.owners", {"game/sk_ch_x": "replacement.pak"}):
+                    self.assertEqual(check(), {})
+                (root / "game").mkdir()
+                (root / "game/sk_ch_x.gltf").touch()
+                self.assertEqual(check(), {})
+
+    def test_same_key_different_body_uses_its_own_model(self):
+        from wardrobe import unavailable_parts
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with patch("wardrobe.scan_meshes", return_value={"cp_f": ["/game/sk_ch_absent"]}):
+                for cp in ("CP_F", "CP_M"):
+                    unavailable = unavailable_parts(__file__, root, root, {}, {"pants": cp})
+                    self.assertEqual(bool(unavailable), cp == "CP_F")

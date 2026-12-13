@@ -4,7 +4,7 @@ import json
 import re
 import struct
 from paths import iris_texture_stem, ROOT, CACHE, selected_texture, material_asset, warn
-from materials import clothing_layers, hair_extension, textures
+from materials import clothing_layers, hair_extension, npc_fabric_base, textures
 from part_presets import color_label
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
@@ -156,9 +156,17 @@ def costume_inks(part, authored, preset, primary, ranges=()):
     return [authored.get(k, main) if use_defaults or k!="Black" else main for k in CHANNELS]
 
 
-def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fabric, maps):
+def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fabric, maps, fixed_base=False):
     """Identical dye resolution for a full export and a color-only fitting-room refresh."""
     color_id = part.get("parts_color_id", 0)
+    if color_id and (sock or (mod_fabric and part.get("studio_tint") and
+                              (not primary or "Dye mask" not in maps))):
+        rgb = PALETTE["costume"].get(str(color_id))
+        if rgb:
+            return [adjusted_ink(rgb, part, ranges)] * 4, True
+    if fixed_base and not sock:
+        # No ID mask means no dye regions, not full coverage of BaseColor_Black.
+        return [(1., 1., 1.)] * 4, False
     preset = palette.get(color_label(color_id))
     if sock:
         # An independent sock must not inherit the parent outfit's dye.
@@ -167,11 +175,6 @@ def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fa
         inks = costume_inks(part, authored, preset, primary, ranges)
         if stocking and preset and color_id:
             inks[1] = preset[3]
-    if color_id and (sock or (mod_fabric and part.get("studio_tint") and
-                              (not primary or "Dye mask" not in maps))):
-        rgb = PALETTE["costume"].get(str(color_id))
-        if rgb:
-            return [adjusted_ink(rgb, part, ranges)] * 4, True
     return inks, False
 
 
@@ -186,11 +189,11 @@ def refresh_fabric(appearance, changed, recipes):
         for mat, args, game_upper in recipes[slot]:
             if mat is None or not mat.node_tree or "BP dyed texture" not in mat.node_tree.nodes:
                 return False
-            inks, override = fabric_inks(part, *args)
+            inks, override = fabric_inks(part, **args)
             if inks[0] is None:
                 return False
             rgb = np.asarray([v or inks[0] for v in inks], dtype=np.float32)
-            if not bake(mat, args[-1], rgb, game_upper=game_upper, outfit=True, pixels_only=True, preview=True,
+            if not bake(mat, args["maps"], rgb, game_upper=game_upper, outfit=True, pixels_only=True, preview=True,
                         fabric_tint=override):
                 return False
             mat.diffuse_color = (*inks[0], mat.diffuse_color[3])
@@ -237,6 +240,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             source = "save palette (approximate)"
             details = {}
             recipe = None
+            fixed_base = False
             if eye:
                 part = a["eye_left" if eye[1]=="l" else "eye_right"]
                 iris = re.fullmatch(r"[fm]_Iris_(\d+)", part["parts_name"], re.I)
@@ -319,8 +323,14 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 sock = mat.get("bp_sock_side")
                 if sock:
                     part = json.loads(mat["bp_sock_dye"])
-                recipe = (authored, palette, primary, ranges, stocking, bool(sock), "skin" not in lower, maps)
-                inks, override = fabric_inks(part, *recipe)
+                fixed_base = not sock and npc_fabric_base(name, maps)
+                recipe = dict(authored=authored, palette=palette, primary=primary, ranges=ranges,
+                              stocking=stocking, sock=bool(sock), mod_fabric="skin" not in lower,
+                              maps=maps, fixed_base=fixed_base)
+                inks, override = fabric_inks(part, **recipe)
+                if fixed_base:
+                    source = "NPC base color texture"
+                    details["region"] = "fixed"
                 if override or sock:
                     details.update(color_id=part["parts_color_id"], saturation=part["parts_color_s"],
                                    value=part["parts_color_v"], region=sock or "wardrobe")
@@ -351,7 +361,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                             offset = float(setting[1])
                 from materials import has_upper_shader
                 outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
-                game_upper = outfit and (({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
+                game_upper = outfit and (fixed_base
+                                         or ({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
                                          or (accessory and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      preview=preview_dyes is not None,
@@ -370,6 +381,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                     preview_dyes.setdefault(sock or slot, []).append((mat, recipe, game_upper))
                 if not baked:
                     warn(f"{name}：未能烘焙染色贴图")
+                elif fixed_base:
+                    mat["bp_albedo_method"] = "NPC D × wardrobe tint" if override else "NPC D"
                 elif game_upper:
                     mat["bp_albedo_method"] = "Game D × lerp(white, ID dye, DI blue)"
                 elif outfit and {"Dye mask", "Packed detail"} <= maps.keys():

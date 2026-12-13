@@ -6,6 +6,8 @@
   "RoomRemove": ["卸下", "外す", "Remove"],
   "RoomUndo": ["还原此处", "元に戻す", "Revert"],
   "RoomSearch": ["按名称或部件编号搜索", "名前またはIDで検索", "Search by name or part ID"],
+  "RoomScan": ["正在核对本机衣橱模型…", "衣装のモデルを確認中…", "Checking local wardrobe meshes…"],
+  "RoomMissingMesh": ["本机游戏包缺少此款模型，暂时无法试穿。", "この衣装のモデルが見つからないため、試着できません。", "The model for this item is missing from the local game files."],
   "RoomNoItem": ["没有匹配的部件", "該当するパーツがありません", "No matching parts"],
   "RoomNoMod": ["未找到匹配的替换部件。请在主窗口启用 MOD，检查 Paks\\~mods。", "主画面で MOD を有効にし、Paks\\~mods を確認してください。", "No matching replacements. Enable MODs and check Paks\\~mods."],
   "RoomSat": ["饱和度", "彩度", "Saturation"],

@@ -51,7 +51,7 @@ CACHE = version_cache(Path(_override) if _override else STUDIO_HOME / "character
                       mods=MODS, compact=None if _override else STUDIO_HOME / ".c")
 
 
-def run_umodel(args, destination):
+def run_umodel(args, destination, *, stdout=subprocess.DEVNULL):
     """Keep UModel's working directory and output short even in a legacy installation."""
     def invoke(folder):
         command = ["-out=" + str(folder) if arg.startswith("-out=") else arg for arg in args]
@@ -59,7 +59,7 @@ def run_umodel(args, destination):
             command = ["-path=" + MODS.view(args)
                        if arg.startswith("-path=") and Path(arg[6:]).absolute() == MODS.pak else arg
                        for arg in command]
-        return subprocess.run(command, cwd=folder, stdout=subprocess.DEVNULL, check=False).returncode
+        return subprocess.run(command, cwd=folder, stdout=stdout, check=False).returncode
 
     # Leave room for UmodelSaved and nested package paths. UModel has a
     # shorter limit than Python and can silently omit files in deep trees.

@@ -91,6 +91,19 @@ def material_switch(name, key):
     return False
 
 
+def npc_fabric_base(name, maps):
+    """ENPC armor without an ID map stores the final colors in its D texture."""
+    if "Base Color" not in maps or "Dye mask" in maps:
+        return False
+    for props in clothing_layers(name):
+        if any(key == "IdMask" for key, _ in PARAM.findall(props)):
+            return False  # A missing texture file is not a fixed-color material.
+        if re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Enpc(?:Armor(?:Outer)?|Costume)\.",
+                     props, re.M):
+            return True
+    return False
+
+
 def has_upper_shader(name):
     families = [match[1] for props in material_chain(name)
                 if (match := re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", props, re.M))]

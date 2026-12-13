@@ -161,6 +161,120 @@ def mod_owners(package, owners):
     return sorted(result)
 
 
+def listed_packages(output, prefix):
+    """UModel -list prints the complete package path before each export table."""
+    packages = set()
+    for line in output:
+        path = line.strip().decode("utf-8", "replace").replace("\\", "/").casefold()
+        if (path.startswith("/game/") and path.endswith(".uasset")
+                and path.rsplit("/", 1)[-1].startswith(prefix)):
+            packages.add(path[:-7])
+    return packages
+
+
+def missing_meshes(definitions, inventory):
+    """A CP can share meshes, use another name, or select them by outfit/shape."""
+    prefixes = tuple(prefix for prefix, paths in inventory.items() if paths)
+    listed = set().union(*inventory.values())
+    unavailable = {}
+    for cp, refs in definitions.items():
+        packages = {ref.partition(".")[0].casefold() for ref in refs if ref}
+        # Only decide for families whose wildcard listing succeeded. A single
+        # usable alternative or a custom MOD path keeps the part selectable.
+        if not packages or packages & listed:
+            continue
+        if all(path.rsplit("/", 1)[-1].startswith(prefixes) for path in packages):
+            unavailable[cp] = sorted(packages)
+    return unavailable
+
+
+def scan_meshes(exe, pak, rows):
+    import struct
+    import tempfile
+    from paths import run_umodel
+    from player_parts import read_part
+    from studio_progress import progress
+
+    args = [str(exe), "-game=ue4.27", "-path=" + str(pak)]
+    if os.getenv("BP_CHARACTER_KEY"):
+        args.append("-aes=" + os.environ["BP_CHARACTER_KEY"])
+    wanted = {cp.casefold() for loc, variants in rows.values() if loc in SLOTS for cp in variants.values()}
+    with tempfile.TemporaryDirectory(prefix="bp-w-") as work:
+        folder = Path(work)
+        progress("RoomScan", 0, 3)
+        # Read the small CP definitions, not the model payloads. Keep them
+        # separate from the export cache so partial scans cannot affect export.
+        if run_umodel([*args, "-save", "-out=" + work, "CP_CH_*"], folder):
+            return None
+        definitions = {}
+        for path in folder.rglob("*.uasset"):
+            cp = path.stem.casefold()
+            if cp not in wanted:
+                continue
+            if cp in definitions:
+                definitions[cp] = ()  # ambiguous package name
+                continue
+            try:
+                part = read_part(path, accessory=True)
+                definitions[cp] = part.meshes + part.mirrored
+            except (OSError, ValueError, IndexError, KeyError, struct.error):
+                definitions[cp] = ()
+        if not definitions:
+            return None
+        inventory = {}
+        for step, pattern in enumerate(("SK_CH_", "SM_CH_"), 1):
+            progress("RoomScan", step, 3)
+            with tempfile.TemporaryFile(dir=work) as output:
+                if run_umodel([*args, "-list", pattern + "*"], folder, stdout=output):
+                    return None
+                output.seek(0)
+                packages = listed_packages(output, pattern.casefold())
+            if not packages:
+                return None
+            inventory[pattern.casefold()] = packages
+        missing = missing_meshes(definitions, inventory)
+        # A partial listing or incompatible UModel must never empty the wardrobe.
+        if len(missing) > len(definitions) // 10:
+            return None
+        progress("RoomScan", 3, 3)
+        return missing
+
+
+def unavailable_parts(exe, cache, pak, rows, packages):
+    """CACHE is already scoped to the installed PAKs, patches and active MODs."""
+    from paths import MODS
+    folder = cache / "wardrobe"
+    folder.mkdir(exist_ok=True)
+    record = folder / "missing-meshes-v1.json"
+    try:
+        stamp = Path(exe).stat().st_mtime_ns
+        saved = optional_json(record, dict)
+        missing = saved.get("missing") if saved.get("tool") == stamp else None
+        if not isinstance(missing, dict) or not all(
+                isinstance(v, list) and v and all(isinstance(s, str) and s.startswith("/game/") for s in v)
+                for v in missing.values()):
+            missing = scan_meshes(exe, pak, rows)
+            if missing is None:
+                print("Wardrobe: incomplete mesh inventory, keeping all parts", flush=True)
+                return {}
+            temporary = record.with_suffix(f".{os.getpid()}.tmp")
+            temporary.write_text(json.dumps(dict(tool=stamp, missing=missing)), encoding="utf-8")
+            temporary.replace(record)
+    except (OSError, ValueError) as exc:
+        print("Wardrobe: mesh inventory unavailable:", exc, flush=True)
+        return {}
+    result = {}
+    for key, cp in packages.items():
+        refs = missing.get(cp.casefold())
+        if not refs:
+            continue
+        if any(ref.lstrip("/") in MODS.owners or (cache / (ref.lstrip("/") + ".gltf")).is_file()
+               for ref in refs):
+            continue
+        result[key] = cp
+    return result
+
+
 def sock_sources(exe, cache, pak, sex):
     """Index small material headers once per pak fingerprint. Mesh validation follows on selection."""
     from paths import run_umodel, asset_index
@@ -305,7 +419,12 @@ def catalogue(a, language=0, source=None, explicit=None):
         return round(255 * max(0., min(1., 12.92*c if c <= .0031308 else 1.055*c**(1/2.4)-.055)))
     swatches = ["#%02X%02X%02X" % tuple(map(srgb, rgb)) for rgb in save_colors.PALETTE["costume"].values()]
     items, attached = wardrobe_items(packages, categories, metadata, variant, stockings, MODS.owners, language)
-    return dict(items=items, pack=pack, hasNames=any(row[1] for row in metadata),
+    unavailable = unavailable_parts(exe, cache, pak, rows, packages)
+    if unavailable:
+        print("Wardrobe: missing mesh packages:", ", ".join(sorted(unavailable.values())), flush=True)
+        items = [entry for entry in items if entry["key"] not in unavailable]
+        attached = [key for key in attached if key not in unavailable]
+    return dict(items=items, unavailable=unavailable, pack=pack, hasNames=any(row[1] for row in metadata),
                 hasIcons=any(row["icon"] for row in items), current=selected, palette=swatches, variant=variant,
                 attached=attached, extend=a.get("studio_extend_socks", True),
                 unindexed=MODS.unindexed), categories
