@@ -12,14 +12,15 @@ BP Character Studio は『BLUE PROTOCOL』のローカルセーブとゲーム�
 
 ## ダウンロード
 
-[Windows x64 ベータ版 v0.1.1-beta.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.14/BP-Character-Studio-v0.1.1-beta.14.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.14) · [Blender 向け安定版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+[Windows x64 ベータ版 v0.1.1-beta.15](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.15/BP-Character-Studio-v0.1.1-beta.15.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.15) · [Blender 向け安定版 v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
 
-日本語を含む 3 言語の UI、キャラクター画像、アクセサリー、VRChat での試着を利用するには、**beta.14** の Windows 用 ZIP をお使いください。安定版の更新機能では安定版のみが表示されます。ZIP はすべて展開し、EXE と同じ場所にあるスクリプトやサブフォルダーはそのまま残してください。
+日本語を含む 3 言語の UI、キャラクター画像、アクセサリー、VRChat での試着を利用するには、**beta.15** の Windows 用 ZIP をお使いください。安定版の更新機能では安定版のみが表示されます。ZIP はすべて展開し、EXE と同じ場所にあるスクリプトやサブフォルダーはそのまま残してください。
 
-**beta.14 の変更点**
+**beta.15 の変更点**
 
-- 初期ボトムスを白いタイツに置き換える MOD と、普段着の下半身の装備制限を解除する MOD などを併用した際に、VRChat 用の変換で `Unattached skeleton root` と表示される問題を修正しました。余分なノードの親子関係とウェイトを確認し、メッシュの変形に使うボーンを残します。
-- 前回の処理で `.blend` が保存されていれば、新版でそのファイルから再変換できます。変換にはコピーを使い、元のファイルは変更しません。Blender モデル自体に修正を反映する場合や、MOD を変更した場合は JSON から再出力してください。
+- エーデルアーマー（男女の基本タイプ）で、Unity 上で足を踏み出すと背面の裾に黒い斑点が出る問題を修正しました。外側の輪郭線を残したまま、裾の硬さを調整し、男性用の裾の縫い目が開く問題も修正しました。
+- 保存済みの Studio の `.blend` から `.unitypackage` を再作成し、Unity にインポートしてください。Exports 内で末尾が `surface17` の新しいフォルダーを選び、エクスポートした VRChat アバターを開きます。既存のシーンは自動更新されません。
+- Unity 2022.3.22f1 の再生モードで確認しました。VRChat クライアントでは未確認です。
 
 ## 必要なもの
 

@@ -12,14 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 beta v0.1.1-beta.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.14/BP-Character-Studio-v0.1.1-beta.14.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.14) · [Stable Blender release v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
+[Windows x64 beta v0.1.1-beta.15](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.1-beta.15/BP-Character-Studio-v0.1.1-beta.15.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.1-beta.15) · [Stable Blender release v0.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.0)
 
-For the multilingual interface, portraits, accessories or VRChat support, download the **beta.14** ZIP. The stable updater only offers stable releases. Extract the entire archive and keep the scripts and folders alongside the EXE.
+For the multilingual interface, portraits, accessories or VRChat support, download the **beta.15** ZIP. The stable updater only offers stable releases. Extract the entire archive and keep the scripts and folders alongside the EXE.
 
-**Changes in beta.14**
+**Changes in beta.15**
 
-- Fixed `Unattached skeleton root` during VRChat conversion when combining mods such as the white tights replacement for the starter trousers and the lower-body equipment unlock. Studio checks the hierarchy and skin weights of extra nodes and keeps bones that deform the mesh.
-- If the previous export saved a `.blend`, you can retry conversion with that file. Studio works on a copy. To update the Blender model itself or apply a different set of mods, export again from the JSON save.
+- Fixed black patches on the back panels of the standard male and female Edel armor during strides in Unity. The outer outline remains visible. The panels are stiffer, and the seam on the male armor stays together.
+- Generate a new `.unitypackage` from your existing Studio `.blend` and import it into Unity. Select the new folder ending in `surface17` under Exports, then open the exported VRChat avatar. Existing scenes do not update automatically.
+- Tested in Unity 2022.3.22f1 Play Mode. Testing in the VRChat client is still pending.
 
 ## Requirements
 

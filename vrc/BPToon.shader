@@ -24,6 +24,7 @@ Shader "BP Character Studio/PC Toon" {
         [HideInInspector] _DepthWrite ("Depth write", Float) = 1
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
+        [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowDI ("Face line control (alpha)", 2D) = "white" {}
         [HideInInspector] _BrowInk ("Face line color", Vector) = (0,0,0,1)
@@ -342,6 +343,7 @@ Shader "BP Character Studio/PC Toon" {
             half _Shade, _UseShadowPalette;
             float4 _MainTex_ST;
             float _Cutoff;
+            float _ClothContourDepth;
             struct ContourData {
                 float4 pos : SV_POSITION;
                 float2 uv : TEXCOORD0;
@@ -374,6 +376,12 @@ Shader "BP Character Studio/PC Toon" {
                 float2 projected = (normalClip.xy * o.pos.w - o.pos.xy * normalClip.w) * pixels;
                 float2 direction = projected * rsqrt(max(dot(projected, projected), 1e-12));
                 o.pos.xy += direction * (2 * width * o.pos.w) / pixels;
+                // A folded lining can overtake the outer panel. Bias only the
+                // back-face outline in view space, leaving its pixel width intact.
+                if (_ClothContourDepth > 0 && o.pos.w > 0) {
+                    float4 behind = UnityWorldToClipPos(world - UNITY_MATRIX_V[2].xyz * _ClothContourDepth);
+                    o.pos.z = behind.z * (o.pos.w / behind.w);
+                }
                 o.widthDistance = float2(width, distanceToEye);
                 o.uv = _NativeCostumeUV > .5 ? v.texcoord2.xy : TRANSFORM_TEX(v.texcoord, _MainTex);
                 UNITY_TRANSFER_FOG(o, o.pos);

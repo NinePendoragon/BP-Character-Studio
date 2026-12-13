@@ -16,7 +16,8 @@ internal static class BPGarmentPhysics
         public string asset, status;
         public int sourceParticles, particles, fixedParticles, collisionShapes, selfContactParticles, backstopParticles;
         public float maximumDistanceMeters, selfDistanceMeters;
-        public int limitedParticles;
+        public int limitedParticles, alignedSeamVertices;
+        public float contourClearance;
         public bool denseCoat;
     }
     [Serializable] class Garment
@@ -187,6 +188,60 @@ internal static class BPGarmentPhysics
         return limited;
     }
 
+    // Restrict the adjustment to the two lined Edel panel meshes. Other
+    // variants use different cages, including some that have no Cloth at all.
+    static bool Edel(Garment g) =>
+        (g.asset == "SK_CH_F000_bdu_pkt_001_01_Clothing_1" && g.nativeParticles == 210 &&
+            (g.faces == 708 || g.faces == 706)) ||
+        (g.asset == "SK_CH_M000_bdu_pkt_001_01_Clothing_0" && g.nativeParticles == 236 && g.faces == 523);
+
+    static Mesh AlignEdelSeam(Mesh source, Result result)
+    {
+        // Float round-off after FBX skinning splits a single seam into
+        // independent Cloth particles. Keep UV splits, skin weights and faces.
+        var vertices = source.vertices;
+        var tolerance = source.bounds.size.magnitude * 1e-6f;
+        for (int i = 0; i < vertices.Length; i++)
+        for (int j = 0; j < i; j++)
+        {
+            float d = (vertices[i] - vertices[j]).sqrMagnitude;
+            if (d > tolerance * tolerance) continue;
+            if (d > 0)
+            {
+                vertices[i] = vertices[j];
+                result.alignedSeamVertices++;
+            }
+            break;
+        }
+        if (result.alignedSeamVertices == 0) return source;
+        var copy = UnityEngine.Object.Instantiate(source);
+        copy.name = source.name;
+        copy.vertices = vertices;
+        return copy;
+    }
+
+    static void FitEdel(SkinnedMeshRenderer skin, Cloth cloth, string dir, Result result)
+    {
+        cloth.stretchingStiffness = 1f;
+        cloth.bendingStiffness = 1f;
+        cloth.clothSolverFrequency = Mathf.Max(600f, cloth.clothSolverFrequency);
+        cloth.stiffnessFrequency = Mathf.Max(600f, cloth.stiffnessFrequency);
+        // The chest can share the panel material. Keep its contours unchanged.
+        var materials = skin.sharedMaterials;
+        for (int i = 0; i < materials.Length; i++)
+        {
+            var original = materials[i];
+            if (!original || !original.IsKeywordEnabled("BP_SURFACE_INK") ||
+                !original.HasProperty("_ClothContourDepth")) continue;
+            var mat = new Material(original);
+            result.contourClearance = .05f * skin.sharedMesh.bounds.size.magnitude;
+            mat.SetFloat("_ClothContourDepth", result.contourClearance);
+            AssetDatabase.CreateAsset(mat, AssetDatabase.GenerateUniqueAssetPath(dir + "/EdelHem.mat"));
+            materials[i] = mat;
+        }
+        if (result.contourClearance > 0) skin.sharedMaterials = materials;
+    }
+
     static bool Winter(Garment g) => BPWinterHem.Supports(g.asset, g.nativeParticles, g.faces);
 
     [MenuItem("Tools/BP Character Studio/修复冬装衣摆 R3")]
@@ -281,6 +336,13 @@ internal static class BPGarmentPhysics
                 result.collisionShapes = 2;
                 continue;
             }
+            var originalMesh = mesh;
+            bool edel = Edel(garment);
+            if (edel)
+            {
+                mesh = AlignEdelSeam(mesh, result);
+                if (mesh != originalMesh) skin.sharedMesh = mesh;
+            }
             var baked = new Mesh();
             Vector3[] neutral;
             try { skin.BakeMesh(baked, false); neutral = baked.vertices; }
@@ -307,6 +369,12 @@ internal static class BPGarmentPhysics
                 (limits.Any(uv => uv.x == 0) && !coefficients.Any(v => v.maxDistance == 0)))
             {
                 UnityEngine.Object.DestroyImmediate(cloth);
+                if (mesh != originalMesh)
+                {
+                    skin.sharedMesh = originalMesh;
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    result.alignedSeamVertices = 0;
+                }
                 result.status = "solver positions did not match the imported surface";
                 Debug.LogWarning("Unity 未匹配到布料粒子，保留蒙皮服装：" + garment.asset);
                 continue;
@@ -350,6 +418,12 @@ internal static class BPGarmentPhysics
                 result.limitedParticles = Stabilize(cloth, garment, false);
                 coefficients = cloth.coefficients;
                 result.selfDistanceMeters = cloth.selfCollisionDistance;
+            }
+            if (edel)
+            {
+                if (mesh != originalMesh && AssetDatabase.Contains(originalMesh))
+                    AssetDatabase.CreateAsset(mesh, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + mesh.name + ".asset"));
+                FitEdel(skin, cloth, dir, result);
             }
             result.particles = particles.Length;
             result.fixedParticles = coefficients.Count(c => c.maxDistance == 0);

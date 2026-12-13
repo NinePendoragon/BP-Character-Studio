@@ -283,7 +283,11 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if (stage / "AccessorySurfaces.json").is_file():
+    if any(g.get("asset") in {"SK_CH_F000_bdu_pkt_001_01_Clothing_1",
+                              "SK_CH_M000_bdu_pkt_001_01_Clothing_0"} for g in garments):
+        # The lined Edel panels need a new Cloth binding and their own contour material.
+        surface = "surface17"
+    elif (stage / "AccessorySurfaces.json").is_file():
         surface = "surface16"
     elif (stage / "Eyes.json").is_file() and any(row.get("lensTint") for row in read(stage / "Eyes.json")["materials"]):
         # Rebuild old scenes whose opaque atlas included the lenses.

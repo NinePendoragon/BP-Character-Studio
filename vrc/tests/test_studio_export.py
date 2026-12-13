@@ -12,6 +12,27 @@ from vrc import studio_export as studio
 
 
 class StudioExportTests(unittest.TestCase):
+    def test_lined_edel_panels_rebuild_even_with_accessories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            (stage / "Avatar.fbx").write_bytes(b"model")
+            studio.write(stage / "AccessorySurfaces.json", {"materials": []})
+            target = Path(tmp) / "test.unitypackage"
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                for asset, version in (("F000_bdu_pkt_001_01_Clothing_1", 17),
+                                       ("M000_bdu_pkt_001_01_Clothing_0", 17),
+                                       ("F000_bdu_pkt_001_03_Clothing_0", 16)):
+                    studio.write(stage / "Garments.json", {"garments": [{"asset": "SK_CH_" + asset}]})
+                    studio.pack_scene(stage, target, "Edel", "1234", fixed_gaze=True)
+                    with tarfile.open(target) as archive:
+                        paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
+                                 if n.endswith("/pathname")]
+                    self.assertTrue(any(p.endswith(f"-{mode}-fixed-surface{version}/Avatar.fbx")
+                                        for p in paths), asset)
+
     def test_panel_pins_force_new_cloth_for_both_modes_with_accessories(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"
