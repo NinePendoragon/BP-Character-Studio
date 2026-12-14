@@ -273,8 +273,13 @@ def _section_slots(data, start, model, count):
     return slots
 
 
+def mod_material_candidate(name):
+    return name.startswith("dummy_material_") or bool(
+        re.fullmatch(r"M_CH_(?:[FM]\d{3}_)?(?:bdu|bdl|cloak)_[\w-]+", name, re.I))
+
+
 def skeletal_materials(asset, model):
-    """Resolve dummy glTF materials through the original FSkeletalMaterial imports."""
+    """Verify glTF placeholders and NPC variant slots against FSkeletalMaterial imports."""
     from garment_asset import override_reference, package_exports
     from part_presets import names_from_header
     from player_parts import properties
@@ -292,12 +297,20 @@ def skeletal_materials(asset, model):
     slots = _section_slots(data, pos + count * 40, model, count)
     result = {}
     for index, slot in slots.items():
-        if not model["materials"][index].get("name", "").startswith("dummy_material_"):
+        imported = model["materials"][index].get("name", "")
+        if not mod_material_candidate(imported):
             continue
         ref, = struct.unpack_from("<i", data, pos + slot * 40)
         if ref >= 0:
             continue  # Null material or a local export, not an external package.
         package, name = override_reference(header, names, ref)
+        if not imported.startswith("dummy_material_"):
+            # A repacked mesh can retain the base slot name while referencing an
+            # _exNN instance. Never replace an unrelated named material.
+            if not (package.startswith("/Game/Character/Enpc/") and
+                    (re.fullmatch(re.escape(imported) + r"_ex\d+", name, re.I) or
+                     (imported == "M_CH_bdl_gca_000" and name == imported + "_1"))):
+                continue
         if (not re.fullmatch(r"/Game/(?:[\w-]+/)+[\w-]+", package)
                 or package.rsplit("/", 1)[1] != name):
             raise ValueError("MOD 材质引用路径无效")

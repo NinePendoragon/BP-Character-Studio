@@ -8,12 +8,18 @@ PARAM = re.compile(r"ParameterInfo\s*=\s*\{\s*Name=([^ }]+)\s*\}\s*ParameterValu
 ROLES = {"BaseColorTexture": "Base Color", "DiffuseMap": "Diffuse fallback", "IdMask": "Dye mask", "HighlightTexture": "Highlight mask", "SpecularMap": "Specular mask"}
 
 
-def clothing_layers(name):
+def clothing_layers(name, fetch_missing=None):
     """Follow garment instance overrides only, stopping before shared shader defaults."""
     for props in material_chain(name):
         yield props
-        if not re.search(r"^Parent = [^']+'/Game/Character/Creation/[^/]+/"
-                         r"(?:Upper|Lower|Gloves|Shoes|Hat|Underwear|Accessory)/", props, re.M):
+        npc = re.search(r"^Parent = [^']+'(/Game/Character/Enpc/[\w-]+/Material/[\w-]+)[.']", props, re.M)
+        if npc:
+            # An NPC variant may only override a swatch. Its parent owns the maps.
+            path = CACHE / (npc[1].lstrip("/") + ".props.txt")
+            if fetch_missing and not path.is_file():
+                fetch_missing(npc[1], path)
+        elif not re.search(r"^Parent = [^']+'/Game/Character/Creation/[^/]+/"
+                           r"(?:Upper|Lower|Gloves|Shoes|Hat|Underwear|Accessory)/", props, re.M):
             break
 
 
@@ -26,7 +32,7 @@ def hair_extension(name):
 def textures(name, fetch_missing=None):
     refs = {}
     seen = set()
-    for props in clothing_layers(name):
+    for props in clothing_layers(name, fetch_missing):
         entries = PARAM.findall(props)
         for key, asset in entries:
             if key in seen:
@@ -91,17 +97,40 @@ def material_switch(name, key):
     return False
 
 
-def npc_fabric_base(name, maps):
-    """ENPC armor without an ID map stores the final colors in its D texture."""
-    if "Base Color" not in maps or "Dye mask" in maps:
+def npc_garment(name):
+    source = material_asset(CACHE, name, ".props.txt") or material_asset(CACHE, name, ".mat")
+    return bool(source and source.is_relative_to(CACHE / "Game/Character/Enpc")
+                and re.search(r"_(?:bdu|bdl|cloak|hair_hat)_", source.name, re.I)
+                and "_skin_" not in source.name.lower())
+
+
+def npc_dye_channel(name, maps):
+    """Only repurposed NPC clothing with a real ID texture uses its own dye regions."""
+    if not {"Base Color", "Dye mask"} <= maps.keys() or not npc_garment(name):
+        return None
+    # Default solid masks have no black region. Otherwise black is the main fabric.
+    return {"default_red_id": 1, "default_green_id": 2, "default_blue_id": 3}.get(
+        Path(maps["Dye mask"]).stem.lower(), 0)
+
+
+def npc_fabric_base(name, maps, authored=None):
+    """ENPC armor with no usable dye regions stores its colors in the D texture."""
+    if "Base Color" not in maps:
+        return False
+    # GCA ex02 binds a black placeholder ID and an all-zero DI blue channel.
+    # The painted S_D texture is the only source of colour in this case.
+    placeholder = ("Dye mask" in maps and Path(maps["Dye mask"]).stem.lower() == "default_id"
+                   and Path(maps["Base Color"]).stem.lower().endswith("_s_d"))
+    if "Dye mask" in maps and not placeholder:
         return False
     for props in clothing_layers(name):
-        if any(key == "IdMask" for key, _ in PARAM.findall(props)):
+        if not placeholder and any(key == "IdMask" for key, _ in PARAM.findall(props)):
             return False  # A missing texture file is not a fixed-color material.
-        if re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Enpc(?:Armor(?:Outer)?|Costume)\.",
+        if re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Enpc(?:Armor(?:Outer)?|CostumeP?)\.",
                      props, re.M):
             return True
-    return False
+    # A diffuse-only NPC export has no swatch. Costume 0 would multiply it by grey.
+    return not placeholder and authored == {} and npc_garment(name)
 
 
 def has_upper_shader(name):
@@ -501,7 +530,7 @@ def apply(export_texture=None, *, skin_mask_space=None):
             attempted.add(ref)
             export_texture(ref)
             if not expected.is_file():
-                export_texture(expected.stem)
+                export_texture(expected.stem.removesuffix(".props"))
 
     accessories = {m for o in bpy.context.scene.objects if o.type == "MESH"
                    for m in o.data.materials if m and

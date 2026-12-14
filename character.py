@@ -57,10 +57,10 @@ def mod_mesh(asset):
 def restore_mod_materials(asset, model, export, hidden_helpers=None):
     """Some MODs reference material instances as Material, which UModel drops."""
     import struct
-    from pak_mods import skeletal_materials
+    from pak_mods import mod_material_candidate, skeletal_materials
     from part_presets import extract
-    if not MODS.files or not any(m.get("name", "").startswith("dummy_material_")
-                                for m in model.get("materials", ())):
+    if not MODS.files or not any(mod_material_candidate(m.get("name", ""))
+                                 for m in model.get("materials", ())):
         return {}
     package = mod_mesh(asset)
     if not package:
@@ -213,6 +213,13 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         and any("_acc_" in m.get("name", "").lower() for m in model.get("materials", [])))
     prepared = (has_outline or glove_upper or accessory) and prepare(
         model, asset.parent, glove_upper, head_back=slot == "head_back", accessory=accessory, export=export)
+    if (slot == "upper" and asset.stem == "SK_CH_F000_bdu_gud_001_01" and mod_mesh(asset)
+            and not (glove_mask or shoe_mask)):
+        from clothing_fit import fit_gacha_costume
+        raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
+        if fit_gacha_costume(model, raw):
+            prepared = True
+            print("扭蛋娘服装：调整袖口、肩部和腿部内层间距", flush=True)
     if slot == "shoes" and outer_parts and asset.stem == "SK_CH_F000_sho_cmn_002":
         from clothing_fit import fit_boot_buckle
         raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
@@ -642,6 +649,8 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     if daylight:
         from toon_lighting import apply_creation_preview
         apply_creation_preview(bpy.context.scene)
+    from material_labels import tag_materials
+    tag_materials(bpy.context.scene)
     body = join_character()
     if daylight:
         link_character_shadows(bpy.context.scene, preview_sun, body)

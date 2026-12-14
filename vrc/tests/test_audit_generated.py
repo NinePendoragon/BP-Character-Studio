@@ -44,6 +44,18 @@ class UnityAuditTest(unittest.TestCase):
         self.assertTrue(entry["assignedInPrefab"])
         self.assertFalse(entry["parametersMatch"])
 
+    def test_labelled_material_matches_original_slot_and_active_guid(self):
+        self.put("BP Character 1.prefab", "propertyPath: m_Materials.Array.data[0]\n  value: \n"
+                 "  objectReference: {fileID: 2100000, guid: " + "c"*32 + ", type: 2}", "a")
+        self.put("Outline.json", json.dumps({"materials": [
+            {"slot": "BP_Ink_0", "label": "描边_饰品", "color": [.1, .2, .3]}]}))
+        self.put("BP_Ink_0.mat", "", "d")
+        self.put("描边_饰品__BP_Ink_0 1.mat", "- _Ink: {r: 0.1, g: 0.2, b: 0.3, a: 1}", "c")
+        entry, = audit(self.root)["materials"]["Outline"]["entries"]
+        self.assertEqual(entry["materialFiles"], ["描边_饰品__BP_Ink_0 1.mat"])
+        self.assertTrue(entry["assignedInPrefab"])
+        self.assertTrue(entry["parametersMatch"])
+
     def test_desktop_jump_checks_only_attached_tracking_and_restores_head(self):
         self.put("BP Character 1.prefab", "animatorController: {fileID: 9100000, guid: " + "c"*32 + "}", "a")
         self.put("Emotes.json", json.dumps({"clips": [{"jump": name, "take": name}

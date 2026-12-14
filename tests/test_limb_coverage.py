@@ -65,6 +65,17 @@ class LimbCoverageTests(unittest.TestCase):
             cp.with_suffix(".uexp").write_bytes(flag("Lower", 1) + tag + data + fname(names, "None"))
             self.assertEqual(occupied_locations(cp), {"Gloves"})
 
+    def test_costume_can_claim_a_separate_upper_inner_mesh(self):
+        parts = dict(upper="dress", underwear_upper="top", underwear="bottom")
+        packages = dict(upper="CP_dress", underwear_upper="CP_top", underwear="CP_bottom")
+        owners = {}
+        with patch("clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
+             patch("clothing_fit.occupied_locations", return_value={"UnderwearUpper"}):
+            resolve_limb_coverage(parts, packages, Path("."), occupied_by=owners)
+        self.assertEqual(owners, {"upper":{"underwear_upper"}})
+        self.assertEqual(parts, dict(upper="dress", underwear="bottom"))
+        self.assertNotIn("underwear_upper", packages)
+
     def test_only_the_split_cloth_boundary_moves(self):
         from clothing_fit import inset_rims
         angle=np.arange(8)*np.pi/4
@@ -168,6 +179,36 @@ class LimbCoverageTests(unittest.TestCase):
                                    polygons=[SimpleNamespace(material_index=0, vertices=(0,1,2))])
         scene = SimpleNamespace(objects=[Obj(bp_slot="shoes"), Obj(bp_slot="upper")])
         self.assertEqual(covered_stockings(scene, {"upper": {"M_CH_F000_bdl_dress_socks": 88}}), 0)
+
+    def test_gacha_fit_matches_entire_variant_and_preserves_shared_positions(self):
+        from clothing_fit import fit_gacha_costume
+        names = ["thigh", "arms", "other_thigh"] + [
+            f"M_CH_F000_{part}_gca_000_ex02" for part in ("bdu", "bdl", "cloak")]
+        model, raw = fixture(names, [255] * 6)
+        positions = np.array([[.16,.93,.01],[.48,1.11,.02],[-.16,.93,.01],
+                              [.03,1.59,.02],[.15,.20,.04],[.50,1.35,.03]], "<f4")
+        raw = positions.tobytes() + raw[positions.nbytes:]
+        sections = model["meshes"][0]["primitives"]
+        for i, count in enumerate((166, 1614, 165, 11016, 7359, 5964)):
+            values = np.full(3*count, i, "<u2")
+            sections[i]["indices"] = len(model["accessors"])
+            model["accessors"].append(dict(bufferView=len(model["bufferViews"]), count=len(values),
+                                           componentType=5123, type="SCALAR"))
+            model["bufferViews"].append(dict(buffer=0, byteOffset=len(raw), byteLength=values.nbytes))
+            raw += values.tobytes()
+        model["buffers"][0]["byteLength"] = len(raw)
+        model["materials"][5]["name"] = "other"
+        self.assertFalse(fit_gacha_costume(model, raw))
+        model["materials"][5]["name"] = names[5]
+        self.assertTrue(fit_gacha_costume(model, raw))
+        for i, section in enumerate(sections):
+            key = section["attributes"]["POSITION"]
+            if i >= 3:
+                self.assertEqual(key, 0)
+                continue
+            delta = np.linalg.norm(embedded(model, key) - positions, axis=1)
+            self.assertEqual(np.flatnonzero(delta).tolist(), [i])
+            self.assertLess(delta[i], .006)
 
     def test_buckle_keeps_original_sock_opening_and_only_changes_matching_shoe(self):
         from clothing_fit import fit_boot_buckle

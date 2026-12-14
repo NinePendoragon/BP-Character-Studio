@@ -310,14 +310,14 @@ public static class BPAvatarBuilder
     [Serializable] class NativeManifest { public NativeMaterial[] materials; }
     [Serializable] class NativeMaterial
     {
-        public string slot, di, hi, lash, iris, spec, bodyDI, earDI, lensMask;
+        public string slot, label, di, hi, lash, iris, spec, bodyDI, earDI, lensMask;
         public float[] lensTint;
         public string accessoryMask;
         public float[] glow, glow2;
         public float opacity;
         public bool blend;
         public float lensOffset;
-        public bool shadowDetail, atlasOpaque, bodySkin, skinSRGB;
+        public bool shadowDetail, atlasOpaque, bodySkin, skinSRGB, accessoryInk;
         public string skinSP;
         public float skinThreshold, skinGain;
         public float[] emission, earDistances, earWidths, earColor;
@@ -361,6 +361,34 @@ public static class BPAvatarBuilder
         }
         importer.SaveAndReimport();
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    // The FBX still binds against the original slot. Prefix only the final asset.
+    internal static void SaveMaterial(Material material, string dir, string slot, string label)
+    {
+        if (!string.IsNullOrEmpty(label) && System.Text.RegularExpressions.Regex.IsMatch(label, @"\A[\w-]{1,20}\z"))
+            slot = label + "__" + slot;
+        string path = AssetDatabase.GenerateUniqueAssetPath(dir + "/" + slot + ".mat");
+        material.name = Path.GetFileNameWithoutExtension(path);
+        AssetDatabase.CreateAsset(material, path);
+    }
+
+    internal static bool MaterialSlot(Material material, string prefix) =>
+        material && (material.name.StartsWith(prefix, StringComparison.Ordinal) ||
+                     material.name.Contains("__" + prefix));
+
+    static string MaterialLabel(NativeMaterial source)
+    {
+        // Older packages have shader inputs and slot IDs, but no part labels.
+        if (source.lensTint?.Length == 4) return "眼镜_镜片";
+        if (!string.IsNullOrEmpty(source.lash)) return "眼睫毛";
+        if (!string.IsNullOrEmpty(source.earDI)) return "皮肤_耳部";
+        if (!string.IsNullOrEmpty(source.label) && source.label != "角色") return source.label;
+        if (!string.IsNullOrEmpty(source.iris)) return "眼睛_虹膜";
+        if (source.bodySkin) return "皮肤_身体";
+        if (source.accessoryInk || source.slot.StartsWith("BP_Accessory_", StringComparison.Ordinal)) return "饰品";
+        if (source.slot.StartsWith("BP_Hair_", StringComparison.Ordinal)) return "头发";
+        return "身体与服装";
     }
 
     static void AssignMaterials(SkinnedMeshRenderer[] skins, Material body, string dir)
@@ -479,7 +507,7 @@ public static class BPAvatarBuilder
                 material.SetVector("_HairFresnel", new Vector4(source.exponent, source.fraction, source.power, source.scale));
                 material.SetFloat("_HairIntensity", source.intensity);
             }
-            AssetDatabase.CreateAsset(material, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + source.slot + ".mat"));
+            SaveMaterial(material, dir, source.slot, MaterialLabel(source));
             materials[source.slot] = material;
         }
         foreach (var skin in skins)
@@ -495,7 +523,7 @@ public static class BPAvatarBuilder
     }
     [Serializable] class OutlineMaterial
     {
-        public string slot;
+        public string slot, label;
         public float[] color, distances, widthSteps;
         public float normalScale, depthShift;
         public int triangleCount, collapsedCount;
@@ -585,7 +613,7 @@ public static class BPAvatarBuilder
                 material.SetVector("_Profile", new Vector4(item.widthSteps[0], item.widthSteps[1],
                     item.normalScale, item.depthShift));
             }
-            AssetDatabase.CreateAsset(material, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + item.slot + ".mat"));
+            SaveMaterial(material, dir, item.slot, string.IsNullOrEmpty(item.label) ? "描边" : item.label);
             assigned[slot.Key] = material;
         }
         shell.sharedMaterials = assigned;
@@ -957,7 +985,7 @@ public static class BPAvatarBuilder
                 if (File.Exists(dir + "/AccessorySurfaces.json"))
                     mat.SetFloat("_UseCostumeShadowDetail", 1);
             }
-            AssetDatabase.CreateAsset(mat, AssetDatabase.GenerateUniqueAssetPath(dir + "/Avatar.mat"));
+            SaveMaterial(mat, dir, "Avatar", "全身_基础图集");
             var surfaces = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s == skin || BPGarmentPhysics.IsGarment(s)).ToArray();
             AssignMaterials(surfaces, mat, dir);
             RestoreStandingSkeleton(skin, obj.transform, false);

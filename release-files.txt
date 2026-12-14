@@ -52,6 +52,7 @@ lash_mask.py
 makeup.py
 makeup_mapping.py
 materials.py
+material_labels.py
 mesh-names.json
 part_presets.py
 paths.py

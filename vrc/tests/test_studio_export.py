@@ -93,7 +93,7 @@ class StudioExportTests(unittest.TestCase):
                          for n in archive.getnames() if n.endswith("/pathname")}
                 self.assertTrue(any(k.endswith("/Editor/BPExportPicker.cs") for k in paths))
                 key = next(k for k in paths if k.endswith("/StudioExport.json"))
-                self.assertIn("/02-小蓝_星海_261214-194927-a1b2c3d4e5f6-lil-actions-fixed-", key)
+                self.assertIn("/02-小蓝_星海_261214-194927-a1b2c3d4e5f6-mat-lil-actions-fixed-", key)
                 manifest = json.load(archive.extractfile(paths[key] + "/asset"))
                 self.assertNotIn("private-save", str(manifest))
                 self.assertEqual(manifest["name"], identity["name"])

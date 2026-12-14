@@ -80,8 +80,8 @@ internal static class BPGroundMotion
                     toAvatar.MultiplyPoint3x4(rest[i]).y > headY * .5f;
             }
             indices = Enumerable.Range(0, skin.sharedMesh.subMeshCount)
-                .Where(i => !slots[i] || (!slots[i].name.StartsWith("BP_Ink_", StringComparison.Ordinal)
-                    && !slots[i].name.StartsWith("BP_Hair_", StringComparison.Ordinal)))
+                .Where(i => !slots[i] || (!BPAvatarBuilder.MaterialSlot(slots[i], "BP_Ink_")
+                    && !BPAvatarBuilder.MaterialSlot(slots[i], "BP_Hair_")))
                 .SelectMany(i => skin.sharedMesh.GetIndices(i)).Distinct()
                 .Where(Contact).ToArray();
             if (Count == 0 || !(Scale > 0)) throw new InvalidDataException("无法识别接地检查所需的身体蒙皮或人形比例。");

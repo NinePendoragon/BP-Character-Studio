@@ -3,8 +3,9 @@ import colorsys
 import json
 import re
 import struct
+from pathlib import Path
 from paths import iris_texture_stem, ROOT, CACHE, selected_texture, material_asset, warn
-from materials import clothing_layers, hair_extension, npc_fabric_base, textures
+from materials import clothing_layers, hair_extension, npc_dye_channel, npc_fabric_base, textures
 from part_presets import color_label
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
@@ -156,11 +157,43 @@ def costume_inks(part, authored, preset, primary, ranges=()):
     return [authored.get(k, main) if use_defaults or k!="Black" else main for k in CHANNELS]
 
 
-def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fabric, maps, fixed_base=False):
+def npc_stocking_inks(name, maps, authored, appearance):
+    """Approximate the sheer NPC stocking over the saved skin, independently of the coat."""
+    mask = maps.get("Dye mask")
+    if not mask or mask.stem.lower() != "common02_f_socks_id" or "Red" not in authored:
+        return None
+    for props in clothing_layers(name):
+        if "/Game/Character/Material/MI_CH_AvatarStockings." not in props:
+            continue
+        opacity = re.search(r"Name=StockingsOpacity\s*\}\s*ParameterValue\s*=\s*([\d.eE+-]+)", props)
+        skin = skin_rgb(appearance["skin"]) if appearance.get("skin") else None
+        if opacity and skin is not None:
+            alpha = max(0., min(1., float(opacity[1])))
+            return [tuple(s + (d - s) * alpha for s,d in zip(skin, authored.get(k, skin)))
+                    for k in CHANNELS]
+    return None
+
+
+def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fabric, maps,
+                fixed_base=False, npc_channel=None, sheer_inks=None):
     """Identical dye resolution for a full export and a color-only fitting-room refresh."""
     color_id = part.get("parts_color_id", 0)
+    if sheer_inks is not None:
+        return sheer_inks, False
+    # The GCA outfit's single swatch belongs to the cape. Its other painted
+    # textures include the white gloves, shoe panels, metalwork and dark suit.
+    if fixed_base and not sock and Path(maps["Base Color"]).stem.lower() in {
+            "gca_000_upper_s_d", "gca_000_lower_s_d"}:
+        return [(1., 1., 1.)] * 4, False
+    if npc_channel is not None and not sock:
+        # The replaced player's presets describe a different outfit. Keep the NPC's
+        # trim and let both saved and preview dyes change only the fabric region.
+        inks = [authored.get(key, (1., 1., 1.)) for key in CHANNELS]
+        if color_id and (rgb := PALETTE["costume"].get(str(color_id))):
+            inks[npc_channel] = adjusted_ink(rgb, part, ranges)
+        return inks, False
     if color_id and (sock or (mod_fabric and part.get("studio_tint") and
-                              (not primary or "Dye mask" not in maps))):
+                              (fixed_base or not primary or "Dye mask" not in maps))):
         rgb = PALETTE["costume"].get(str(color_id))
         if rgb:
             return [adjusted_ink(rgb, part, ranges)] * 4, True
@@ -323,11 +356,22 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 sock = mat.get("bp_sock_side")
                 if sock:
                     part = json.loads(mat["bp_sock_dye"])
-                fixed_base = not sock and npc_fabric_base(name, maps)
+                fixed_base = not sock and npc_fabric_base(name, maps, authored)
+                npc_channel = None if sock or fixed_base else npc_dye_channel(name, maps)
+                sheer = npc_stocking_inks(name, maps, authored, a) if npc_channel is not None else None
+                if sheer is not None:
+                    # GCA's lower DI belongs to the boots, not the stocking's colour mask.
+                    maps.pop("Packed detail", None)
                 recipe = dict(authored=authored, palette=palette, primary=primary, ranges=ranges,
                               stocking=stocking, sock=bool(sock), mod_fabric="skin" not in lower,
-                              maps=maps, fixed_base=fixed_base)
+                              maps=maps, fixed_base=fixed_base, npc_channel=npc_channel, sheer_inks=sheer)
                 inks, override = fabric_inks(part, **recipe)
+                if sheer is not None:
+                    source = "NPC stocking over saved skin (approximate)"
+                    details["region"] = "stocking"
+                elif npc_channel is not None:
+                    source = "NPC masked dye" if color_id else "NPC material channels"
+                    details["region"] = CHANNELS[npc_channel]
                 if fixed_base:
                     source = "NPC base color texture"
                     details["region"] = "fixed"
@@ -335,6 +379,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                     details.update(color_id=part["parts_color_id"], saturation=part["parts_color_s"],
                                    value=part["parts_color_v"], region=sock or "wardrobe")
                     source = "wardrobe fabric tint" if override else "stocking material"
+                    if override and fixed_base and maps["Base Color"].stem.lower() == "gca_000_cloak_s_d":
+                        source = "GCA cloak red fabric"
+                        details["region"] = "cloak"
             else:
                 continue
             if inks[0] is None:
@@ -362,6 +409,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 from materials import has_upper_shader
                 outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
                 game_upper = outfit and (fixed_base
+                                         or (recipe is not None and recipe["npc_channel"] is not None)
                                          or ({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
                                          or (accessory and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
@@ -381,6 +429,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                     preview_dyes.setdefault(sock or slot, []).append((mat, recipe, game_upper))
                 if not baked:
                     warn(f"{name}：未能烘焙染色贴图")
+                elif source == "GCA cloak red fabric":
+                    mat["bp_albedo_method"] = "NPC D with red cloak recolored"
                 elif fixed_base:
                     mat["bp_albedo_method"] = "NPC D × wardrobe tint" if override else "NPC D"
                 elif game_upper:

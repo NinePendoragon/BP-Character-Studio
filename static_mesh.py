@@ -95,6 +95,7 @@ def sections(data, indices, count):
 
 def convert(asset, output, info=None):
     refs, data0 = info or metadata(asset)
+    mismatch = None
     for path in (asset.with_suffix(".ubulk"),asset.with_suffix(".uexp")):
         if not path.exists():
             continue
@@ -106,12 +107,22 @@ def convert(asset, output, info=None):
                 break
             try:
                 pos,norm,uv,idx,rgba=lod(data,offset)
-                break
             except (ValueError,struct.error):
                 offset+=1
+                continue
+            # A replacement PAK may inline LOD0 in .uexp while the original
+            # .ubulk still supplies valid buffers for a different mesh.
+            try:
+                groups = sections(data0, idx, len(refs))
+                break
+            except ValueError as exc:
+                mismatch = str(exc)
+                offset += 1
         if offset>=0:
             break
     else:
+        if mismatch:
+            raise ValueError(f"{asset.stem}：{mismatch}")
         return False
     pos=pos[:,[0,2,1]].astype("<f4")*.01
     norm=norm[:,[0,2,1]].astype("<f4")
@@ -125,7 +136,7 @@ def convert(asset, output, info=None):
         blob.extend(arr.tobytes())
         return len(access)-1
 
-    for slot, faces in sections(data0, idx, len(refs)):
+    for slot, faces in groups:
         # Do not import unrelated vertices for every material or leave loose hull vertices.
         ids, local = np.unique(faces.ravel(), return_inverse=True)
         points = pos[ids]

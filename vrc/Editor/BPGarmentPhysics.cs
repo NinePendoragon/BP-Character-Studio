@@ -244,7 +244,7 @@ internal static class BPGarmentPhysics
             var mat = new Material(original);
             result.contourClearance = .05f * skin.sharedMesh.bounds.size.magnitude;
             mat.SetFloat("_ClothContourDepth", result.contourClearance);
-            AssetDatabase.CreateAsset(mat, AssetDatabase.GenerateUniqueAssetPath(dir + "/EdelHem.mat"));
+            BPAvatarBuilder.SaveMaterial(mat, dir, "EdelHem", "裙摆_布料");
             materials[i] = mat;
         }
         if (result.contourClearance > 0) skin.sharedMaterials = materials;

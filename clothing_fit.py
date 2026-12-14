@@ -41,17 +41,19 @@ def glove_opacity_mask(package, cache):
 
 def resolve_limb_coverage(parts, packages, cache, *, occupied_by=None):
     """Resolve SubLocation before using the remaining equipment's masks."""
-    for owner, targets in (("upper", ("lower", "gloves", "shoes")), ("lower", ("gloves", "shoes"))):
+    for owner, targets in (("upper", ("lower", "gloves", "shoes", "underwear_upper")),
+                           ("lower", ("gloves", "shoes"))):
         if owner not in parts or owner not in packages:
             continue
         asset = unique_asset(cache / "part-presets", packages[owner] + ".uasset", companion=".uexp")
         if asset is None:
             continue
         occupied = occupied_locations(asset)
+        claimed = {slot for slot in targets if slot.title().replace("_", "") in occupied}
         if occupied_by is not None:
-            occupied_by[owner] = {slot for slot in targets if slot.title() in occupied}
+            occupied_by[owner] = claimed
         for slot in targets:
-            if slot in parts and slot.title() in occupied:
+            if slot in parts and slot in claimed:
                 print(f"{packages[owner]} occupies {slot.title()}: skipping {parts.pop(slot)}", flush=True)
                 packages.pop(slot, None)
     return {slot: equipment_opacity_mask(packages[slot], cache)
@@ -320,6 +322,61 @@ def bind_shoe_stockings(scene, packages, cache):
 def _smoothstep(value):
     t = np.clip(value, 0, 1)
     return t*t*(3-2*t)
+
+
+def fit_gacha_costume(model, binary):
+    """Fit the GCA ex02 inner surfaces only. Preserve vertex order, UVs and weights."""
+    from gltf_arrays import array
+    if len(model["meshes"]) != 1:
+        return False
+    sections = model["meshes"][0]["primitives"]
+    # The same player outfit is also used by the stock costume and other MODs.
+    # Match the donor's LOD and actual materials, independent of glTF slot order.
+    by_count = {model["accessors"][p["indices"]]["count"] // 3: p for p in sections if "indices" in p}
+    if len(sections) != 6 or set(by_count) != {166, 1614, 165, 11016, 7359, 5964}:
+        return False
+    for count, part in ((11016, "bdu"), (7359, "bdl"), (5964, "cloak")):
+        name = model["materials"][by_count[count]["material"]].get("name")
+        if name != f"M_CH_F000_{part}_gca_000_ex02":
+            return False
+    changes = []
+    for count in (166, 1614, 165):
+        attrs = by_count[count]["attributes"]
+        positions = array(model, binary, attrs["POSITION"])
+        used = np.unique(array(model, binary, by_count[count]["indices"]))
+        source = positions[used]
+        # glTF is Y-up in metres. Work in cm and fade into the exposed edges.
+        x, z, y = (source * 100).T
+        ax = np.abs(x)
+        if count == 1614:
+            # Leave the neck seam and the cuff geometry itself in place.
+            wrist = _smoothstep((ax - 41) / 6)
+            arm_height = 111.2 - (ax - 47) * .98
+            chest = _smoothstep((z - 124) / 9) * _smoothstep((150 - z) / 5) * _smoothstep((18 - ax) / 6)
+            shoulder = _smoothstep((ax - 10) / 7) * _smoothstep((32 - ax) / 7) * _smoothstep((z - 128) / 9)
+            collar = .04 * _smoothstep((z - 145) / 3) * _smoothstep((155 - z) / 2.5) * _smoothstep((9 - ax) / 3)
+            y -= (y + .1) * wrist * .12 + (y + .2) * chest * .065 + (y + .5) * shoulder * .06
+            z -= (z - arm_height) * wrist * .09 + shoulder * .26
+            x -= (x - np.sign(x) * 47) * wrist * .048 + x * chest * .021
+            x *= 1 - collar
+            y *= 1 - collar
+        else:
+            # The 165-triangle section is the opposite thigh, not a helper mesh.
+            hip = _smoothstep((z - 86) / 6) * _smoothstep((104 - z) / 5)
+            band = _smoothstep((z - 77) / 4) * _smoothstep((88 - z) / 5)
+            inset = .04 * np.maximum(hip, band * .75)
+            x -= (x - np.sign(x) * 9.7) * inset
+            y -= (y + 1) * inset
+        fitted = np.column_stack((x, z, y)) * .01
+        distance = np.linalg.norm(fitted - source, axis=1)
+        if np.max(distance) > .006:
+            return False  # Unrecognised scale or a different bind pose.
+        moved = distance > 1.e-6
+        positions[used[moved]] = fitted[moved]
+        changes.append((attrs, positions))
+    for attrs, fitted in changes:
+        _store_fit(model, attrs, fitted)
+    return True
 
 
 def fit_inner_layer(points):

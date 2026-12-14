@@ -49,6 +49,22 @@ def fabric_albedo(base, ink, detail=None):
     return out
 
 
+def gca_cloak_albedo(base, ink):
+    """Recolour the red cloth of GCA ex02 while retaining the painted gold lining and ribbon."""
+    # The red panels and their shadows have nearly equal green and blue.
+    # Fade the selection at filtered edges rather than tinting adjacent piping.
+    red, green, blue = np.moveaxis(base[..., :3], -1, 0)
+    chroma = red - np.maximum(green, blue)
+    weight = np.clip((chroma - .06) / .14, 0., 1.)
+    weight *= np.clip((.24 * red - np.abs(green - blue)) / (.14 * red + 1.e-6), 0., 1.)
+    # Normalize against the flat red swatch (about 228/255 sRGB). Multiplying
+    # the original red by the selected colour would turn green dyes brown.
+    cloth = red[..., None] * (ink / .776)
+    out = base.copy()
+    out[..., :3] = linear_to_srgb(base[..., :3] + weight[..., None] * (cloth - base[..., :3]))
+    return out
+
+
 def upper_albedo(base, mask, inks, detail):
     """Avatar clothing shader's linear albedo before lighting and MatCap."""
     # The original shader lerps black -> blue -> green -> red, in that order.
@@ -211,7 +227,9 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     shadow_pixels = None
     if shadows is not None:
         shadow_pixels = composite(base, mask, np.asarray(shadows, dtype=np.float32))
-    if fabric_tint:
+    if fabric_tint and game_upper and maps["Base Color"].stem.lower() == "gca_000_cloak_s_d":
+        out = gca_cloak_albedo(base, inks[0])
+    elif fabric_tint:
         # The outfit's DI blue channel protects some fixed-color stockings
         # entirely. A separate user-selected stocking owns its own fabric.
         layers = pixels(detail, True) if detail is not None and not game_upper else None

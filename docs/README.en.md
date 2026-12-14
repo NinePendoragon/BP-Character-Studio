@@ -86,7 +86,9 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.10
+## Wardrobe · v0.1.3-beta.11
+
+**Material names and NPC outfits**　New Unity material assets start with a Chinese body part label. Blender material names stay unchanged. Shared atlases remain combined. NPC outfit variants inherit textures and colors from their parent. With a dye mask, changing the color affects the main region and ↺ restores the original colors. GCA ex02 has no usable dye mask. The wardrobe estimates the cape’s red outer panels from the texture, keeping the gold lining, gloves and shoes unchanged. The outfit has a specific fit adjustment at the cuffs, shoulders, chest and thighs. Enable the mod and export again from the save.
 
 **Accessory outlines**　Backpacks and opaque ornaments, including the shell ornament embedded in a modded hairstyle, now use the game’s outline weights. Existing outlines are preserved and transparent lenses stay clear. Enable game outlines and export again from the save. For VRChat, generate a new full package and open the new `surface25` avatar folder in Unity.
 

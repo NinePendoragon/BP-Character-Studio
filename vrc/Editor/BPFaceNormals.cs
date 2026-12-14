@@ -163,7 +163,7 @@ internal static class BPFaceNormals
         var body = new Material(materials[slot]);
         body.SetTexture("_BrowDI", mask);
         body.SetVector("_BrowInk", new Vector4(ink.color[0], ink.color[1], ink.color[2], 1));
-        AssetDatabase.CreateAsset(body, AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Face Ink.mat"));
+        BPAvatarBuilder.SaveMaterial(body, dir, "BP Face Ink", "面部_眉间描线");
         if (!AssetDatabase.Contains(body)) throw new IOException("无法保存眉间描线材质。");
         materials[slot] = body;
         mesh.uv2 = uv;

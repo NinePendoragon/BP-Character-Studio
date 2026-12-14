@@ -381,7 +381,9 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     if fixed_gaze:
         surface = "fixed-" + surface
     # A previously generated PC Toon scene skips material creation on reopen.
-    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-lil-{mode}-{surface}"
+    # Keep pre-label TryOn scenes intact when reconverting the same .blend.
+    revision = "-mat" if identity else ""
+    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}{revision}-lil-{mode}-{surface}"
     manifest = {"name": model_name}
     if identity:
         manifest = {k: v for k, v in identity.items() if k != "label"}
@@ -455,6 +457,12 @@ def export_package(model, actions, *, output=None):
         add_missing_jump(controls, parts, appearance, CACHE, umodel(), PAK_DIR)
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    # Pre-label Studio blends still carry the original UE identifiers.
+    from material_labels import material_label
+    for mat in scene.objects["Character"].data.materials:
+        if mat and not mat.get("bp_material_label"):
+            mat["bp_material_label"] = material_label(mat.name, "", lens=mat.get("bp_glasses"),
+                                                       embedded=mat.get("bp_embedded_accessory"))
     fixed_gaze = os.environ.get("BP_FIXED_GAZE") == "1"
     identity = export_identity(scene, model, digest, actions, fixed_gaze)
     folder = output if output is not None else model.parent

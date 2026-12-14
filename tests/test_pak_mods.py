@@ -189,6 +189,21 @@ class ModMeshTests(unittest.TestCase):
             model["materials"][1]["name"] = "Existing"
             self.assertEqual(self.resolve(asset, data, model), {0:"/Game/Shared/M_Flower"})
 
+    def test_named_slot_only_follows_verified_npc_variant(self):
+        from pak_mods import skeletal_materials
+        with tempfile.TemporaryDirectory() as tmp:
+            asset, data, model = self.fixture(tmp)
+            base = "M_CH_F000_cloak_gca_000"
+            variant = base + "_ex02"
+            path = "/Game/Character/Enpc/F000_gca00/Material/" + variant
+            model["materials"] = [dict(name=base), dict(name="M_CH_F000_bdu_other_000")]
+            with patch("part_presets.names_from_header", return_value=["None"]), \
+                 patch("garment_asset.package_exports", return_value={1: ("SkeletalMesh", asset.stem, data)}), \
+                 patch("garment_asset.override_reference", return_value=(path, variant)):
+                self.assertEqual(skeletal_materials(asset, model), {0:path})
+                model["materials"][0]["name"] = variant
+                self.assertEqual(skeletal_materials(asset, model), {})
+
     def test_reject_unverified_slots_and_unsafe_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             for options in (dict(last=7), dict(index=1)):
@@ -352,6 +367,172 @@ class ModMaterialTests(unittest.TestCase):
                 patch("player_parts.read_part", return_value=Part((), (), 0, -1, -1, [])):
             resolve_parts(appearance, self.cache, None, None, part_sources=sources)
         self.assertEqual(self.mods.report(sources.values())["matched"], {"Game/Character/Upper/CP_top":"unlock.pak"})
+
+    def test_npc_variant_loads_parent_maps_and_preserves_override(self):
+        from materials import textures, npc_dye_channel
+        from save_colors import authored_colors
+        base = self.target.with_name("M_CH_F000_bdu_gca_000")
+        name = base.name + "_ex02"
+        ref = "/" + base.relative_to(self.cache).as_posix()
+        base.with_name(name + ".props.txt").write_text(
+            f"Parent = MaterialInstanceConstant'{ref}.{base.name}'\n"
+            "ParameterInfo = { Name=BaseColor_Black } ParameterValue = { R=0.3, G=0.5, B=1 }\n"
+            "ParameterInfo = { Name=BaseColorTexture } ParameterValue = Texture2D'/Game/variant_D.variant_D'")
+        for key in ("variant_D", "cloth_ID", "cloth_DI"):
+            (self.cache / "Game" / (key + ".tga")).touch()
+        def fetch(package, target):
+            self.assertEqual(package, ref)
+            self.calls.append(package)
+            target.write_text(
+                "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_EnpcArmor.MI_CH_EnpcArmor'\n"
+                "ParameterInfo = { Name=BaseColorTexture } ParameterValue = Texture2D'/Game/other_D.other_D'\n"
+                "ParameterInfo = { Name=IdMask } ParameterValue = Texture2D'/Game/cloth_ID.cloth_ID'\n"
+                "ParameterInfo = { Name=DiffuseMap } ParameterValue = Texture2D'/Game/cloth_DI.cloth_DI'\n"
+                "ParameterInfo = { Name=BaseColor_Black } ParameterValue = { R=0, G=0, B=0 }\n"
+                "ParameterInfo = { Name=BaseColor_Red } ParameterValue = { R=1, G=0.1, B=0 }")
+        with patch("materials.CACHE", self.cache), patch.dict(paths.material_dirs):
+            paths.material_dirs[self.cache, name] = base.with_name(name)
+            maps = textures(name, fetch)
+            self.assertEqual(maps, textures(name, fetch))
+            self.assertEqual(self.calls, [ref])
+            self.assertEqual({k:v.stem for k,v in maps.items()},
+                             {"Base Color":"variant_D", "Packed detail":"cloth_DI", "Dye mask":"cloth_ID"})
+            self.assertEqual(authored_colors(name), {"Black":(.3,.5,1.), "Red":(1.,.1,0.)})
+            self.assertEqual(npc_dye_channel(name, maps), 0)
+            self.assertEqual(npc_dye_channel(name, maps | {"Dye mask":"Default_Red_ID.tga"}), 1)
+            self.assertIsNone(npc_dye_channel(name, {"Base Color":maps["Base Color"]}))
+            for path in (self.cache/"Game/Character/Creation"/name, base.with_name("M_CH_skin_F000_bdu_mnq")):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.with_suffix(".props.txt").touch()
+                paths.material_dirs[self.cache, name] = path
+                self.assertIsNone(npc_dye_channel(name, maps))
+
+    def test_npc_diffuse_only_does_not_inherit_grey_costume_zero(self):
+        from materials import npc_fabric_base
+        name = "M_CH_F000_cloak_gca_000_ex02"
+        target = self.target.with_name(name)
+        target.with_suffix(".mat").write_text("Diffuse=cloak_D")
+        maps = {"Base Color":self.cache/"cloak_D.tga"}
+        with patch("materials.CACHE", self.cache), patch.dict(paths.material_dirs):
+            paths.material_dirs[self.cache, name] = target
+            self.assertTrue(npc_fabric_base(name, maps, {}))
+            self.assertFalse(npc_fabric_base(name, maps, {"Black": (.1,.2,.3)}))
+            target.with_suffix(".props.txt").write_text(
+                "ParameterInfo = { Name=IdMask } ParameterValue = Texture2D'/Game/missing_ID.missing_ID'")
+            self.assertFalse(npc_fabric_base(name, maps, {}))
+
+    def test_painted_npc_placeholder_id_uses_explicit_tint_and_preserves_reset(self):
+        from materials import npc_fabric_base
+        from save_colors import fabric_inks, PALETTE
+        from wardrobe import item
+        maps = {"Base Color": Path("upper_S_D.tga"), "Dye mask": Path("Default_ID.tga")}
+        for family in ("EnpcCostumeP", "EnpcArmor", "AvatarArmor"):
+            layer = f"Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_{family}.MI_CH_{family}'"
+            layer += "\nParameterInfo = { Name=IdMask } ParameterValue = Texture2D'/Game/Default_ID.Default_ID'"
+            with patch("materials.clothing_layers", return_value=[layer]):
+                self.assertEqual(npc_fabric_base("upper", maps), family.startswith("Enpc"))
+                self.assertFalse(npc_fabric_base("upper", maps | {"Dye mask":Path("paint_ID.tga")}))
+        for color in (0,4):
+            inks, override = fabric_inks(dict(item("upper",color),studio_tint=True),
+                                        {"Black":(1.,.94,.96)}, {}, True, (), False, False, True,
+                                        maps, fixed_base=True)
+            self.assertEqual(override, bool(color))
+            self.assertEqual(inks[0], PALETTE["costume"]["4"] if color else (1.,1.,1.))
+
+    def test_gca_palette_only_changes_red_cloth_and_keeps_shadows(self):
+        import numpy as np
+        from dye_textures import gca_cloak_albedo, srgb_to_linear
+        from save_colors import fabric_inks
+        from wardrobe import item
+        part = dict(item("bdu_gud_001_01", 4), studio_tint=True)
+        for region in ("upper", "lower", "cloak"):
+            maps = {"Base Color":Path(f"gca_000_{region}_S_D.tga"), "Dye mask":Path("Default_ID.tga")}
+            inks, override = fabric_inks(part, {}, {}, False, (), False, False, True, maps, fixed_base=True)
+            self.assertEqual(override, region == "cloak")
+        samples = np.array([[[228,92,92], [164,68,68], [220,172,76], [220,180,140],
+                             [124,212,196], [44,44,44], [255,255,255]]], dtype="f") / 255
+        base = np.dstack((srgb_to_linear(samples), np.full(samples.shape[:2], .5, dtype="f")))
+        result = gca_cloak_albedo(base, np.array(inks[0], dtype="f"))
+        self.assertGreater(result[0,0,1], result[0,0,0])
+        self.assertTrue((result[0,1,:3] < result[0,0,:3]).all())
+        np.testing.assert_allclose(result[0,2:,:3], samples[0,2:], atol=1.e-6)
+        np.testing.assert_array_equal(result[...,3], base[...,3])
+
+    def test_sheer_stocking_is_independent_of_the_outfit_tint(self):
+        from save_colors import fabric_inks, npc_stocking_inks
+        from wardrobe import item
+        maps = {"Dye mask":Path("common02_f_socks_ID.tga")}
+        layer = ("Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarStockings.MI_CH_AvatarStockings'\n"
+                 "ParameterInfo = { Name=StockingsOpacity } ParameterValue = 0.2")
+        with patch("save_colors.clothing_layers", return_value=[layer]), \
+             patch("save_colors.skin_rgb", return_value=(.8,.6,.5)):
+            sheer = npc_stocking_inks("leg", maps, {"Red":(.2,.1,0.)}, {"skin":{"id":1}})
+        for c in (0,4):
+            inks, override = fabric_inks(dict(item("upper",c),studio_tint=True),
+                                        {}, {}, False, (), False, False, True, maps,
+                                        npc_channel=0, sheer_inks=sheer)
+            self.assertFalse(override)
+            for v, expected in zip(inks[1], (.68,.50,.40)):
+                self.assertAlmostEqual(v, expected)
+
+    def test_npc_dye_respects_trim_detail_and_reset(self):
+        import numpy as np
+        from dye_textures import upper_albedo
+        from save_colors import fabric_inks, PALETTE
+        from wardrobe import item
+        part = item("bdu_gud_001_01")
+        args = dict(authored={"Black": (.2,.3,.4), "Red": (.9,.6,.4)},
+                    palette={"Default": [(0.,0.,0.)]*4}, primary=True, ranges=(),
+                    stocking=False, sock=False, mod_fabric=True, maps={"Dye mask":"cloth_ID.tga"})
+        base = np.full((1,5,4), .5)
+        detail = np.ones_like(base)
+        detail[0,4,2] = 0
+        mask = np.zeros_like(base)
+        mask[0,1:4,:3] = np.eye(3)
+        def render(p, channel=0):
+            inks, override = fabric_inks(p, **args, npc_channel=channel)
+            self.assertFalse(override)
+            return inks, upper_albedo(base, mask, np.array(inks), detail)
+        default, original = render(part)
+        self.assertEqual(default, [(.2,.3,.4),(.9,.6,.4),(1.,)*3,(1.,)*3])
+        for manual in (False, True):
+            dyed = dict(part, parts_color_id=1, studio_tint=manual)
+            inks, result = render(dyed)
+            self.assertEqual(inks[0], PALETTE["costume"]["1"])
+            self.assertFalse(np.allclose(result[0,0], original[0,0]))
+            np.testing.assert_array_equal(result[0,1:], original[0,1:])
+            np.testing.assert_array_equal(result[...,3], base[...,3])
+            self.assertEqual(render(dyed, 1)[0][:2], [default[0], inks[0]])
+            np.testing.assert_array_equal(render(dict(dyed, parts_color_id=0))[1], original)
+
+    def test_material_names_keep_source_and_part_after_join(self):
+        from material_labels import material_label, tag_materials
+        class Entry(dict):
+            def __bool__(self):
+                return True
+        scene = SimpleNamespace(objects=[])
+        mats = []
+        for slot, source, label in (
+            ("upper", "M_CH_F000_bdu_gca_000_ex02", "上装"),
+            ("upper", "M_CH_F000_bdl_gca_000_ex02", "下装_鞋袜"),
+            ("upper", "M_CH_F000_cloak_gca_000_ex02", "服装_披风"),
+            ("upper", "M_CH_skin_F000_bdu_mnq", "皮肤_上身"),
+            ("accessory1", "M_CH_acc_bdb_test_001_01", "背饰"),
+            ("accessory2", "M_CH_F000_hair_hat_gca00_ex02", "发饰_帽子"),
+            ("eye", "M_CH_eye_L_" + "test"*12 + ".001", "眼睛_左眼"),
+        ):
+            mat = Entry()
+            mat.name = source
+            mats.append((mat, source, label))
+            obj = Entry(bp_slot=slot)
+            obj.type = "MESH"
+            obj.data = SimpleNamespace(materials=[mat])
+            scene.objects.append(obj)
+        tag_materials(scene)
+        for mat, source, label in mats:
+            self.assertEqual(mat.name, source)
+            self.assertEqual(mat["bp_material_label"], label)
+        self.assertEqual(material_label("M_CH_acc_hdm_gls_001", "", lens=True), "眼镜_镜片")
 
     def test_enpc_costume_uses_painted_base_only_when_unmasked(self):
         from materials import npc_fabric_base

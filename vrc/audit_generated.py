@@ -18,8 +18,9 @@ def guid(path):
 def referenced_files(folder, stem, suffix, references):
     # GenerateUniqueAssetPath appends " 1", " 2", etc. after a failed build.
     # Never trust an older file just because it has the unsuffixed name.
+    label = r"(?:[\w-]{1,20}__)?" if suffix == ".mat" else ""
     return [p for p in folder.glob(f"*{suffix}")
-            if re.fullmatch(re.escape(stem) + r"(?: \d+)?", p.stem) and guid(p) in references]
+            if re.fullmatch(label + re.escape(stem) + r"(?: \d+)?", p.stem) and guid(p) in references]
 
 
 def menu_commands(folder, root):

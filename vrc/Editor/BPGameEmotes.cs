@@ -373,7 +373,7 @@ internal static class BPGameEmotes
         var materials = skin.sharedMaterials;
         for (int i = 0; i < mesh.subMeshCount; ++i)
         {
-            if (i < materials.Length && materials[i] && materials[i].name.StartsWith("BP_Ink_", StringComparison.Ordinal))
+            if (i < materials.Length && BPAvatarBuilder.MaterialSlot(materials[i], "BP_Ink_"))
                 continue;
             foreach (int index in mesh.GetIndices(i)) visible[index] = true;
         }

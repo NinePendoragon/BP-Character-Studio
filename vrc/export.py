@@ -383,6 +383,9 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
     accessories = accessories or {}
     surfaces = {**{mat: (item, original) for mat, item in ink.items()}, **hair, **{mat: (item, original) for mat, item in eyes.items()}}
     surfaces.update({mat: (item, original) for mat, item in accessories.items()})
+    for mat, (entry, _) in surfaces.items():
+        if mat.get("bp_material_label"):
+            entry["label"] = mat["bp_material_label"]
     has_accessories = any(slot.material and slot.material.get("bp_accessory_family") for slot in obj.material_slots)
     slots = [surfaces.get(slot.material) for slot in obj.material_slots]
     # Snapshot per-corner coordinates before clearing the source UV layers or materials.
@@ -506,6 +509,8 @@ def separate_outline(obj, dest):
     for index in used:
         mat = mesh.materials[int(index)]
         info = outline_parameters(mat)
+        if mat.get("bp_material_label"):
+            info["label"] = mat["bp_material_label"]
         placeholder = bpy.data.materials.new(f"BP_Ink_{len(entries)}")
         info["slot"] = placeholder.name
         placeholders.append(placeholder)

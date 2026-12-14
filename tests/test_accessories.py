@@ -297,6 +297,27 @@ class AccessoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sections(data,np.vstack((tri,tri)),2)
 
+    def test_static_mod_can_override_lod0_without_replacing_original_bulk(self):
+        section = bytearray(48+38)
+        struct.pack_into("<6I", section, 44, 1, 0, 0, 1, 0, 2)
+        info = ([("/Game/hat", "hat")], section)
+        def buffers(indices):
+            return np.eye(3), np.eye(3), np.zeros((3,1,2)), np.array(indices), None
+        stale = buffers([[0,1,2],[2,1,0]])
+        matching = buffers([[0,1,2]])
+        with TemporaryDirectory() as tmp:
+            asset = Path(tmp)/"hat.uasset"
+            out = asset.with_suffix(".glb")
+            for ext in (".ubulk", ".uexp"):
+                asset.with_suffix(ext).write_bytes(struct.pack("<I",12))
+            with patch("static_mesh.lod", return_value=stale):
+                with self.assertRaisesRegex(ValueError, "LOD0"):
+                    convert(asset, out, info)
+                self.assertFalse(out.exists())
+            with patch("static_mesh.lod", side_effect=[stale, matching]):
+                self.assertTrue(convert(asset, out, info))
+            self.assertTrue(out.is_file())
+
     def test_static_glb_preserves_uv_layers_and_colors(self):
         from gltf_arrays import array
         section = bytearray(48+38)

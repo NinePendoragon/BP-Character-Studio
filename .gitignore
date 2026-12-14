@@ -51,6 +51,7 @@
 !/makeup_mapping.py
 !/tests/test_makeup.py
 !/materials.py
+!/material_labels.py
 !/mesh-names.json
 !/orbital_weights.py
 !/part_presets.py
