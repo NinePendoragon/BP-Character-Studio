@@ -342,6 +342,11 @@ def export_mesh_package(exe, cache, pak, package):
     return code
 
 
+def creation_daylight_enabled(portrait, preview_dyes):
+    # Portraits and the fitting room render disposable preview scenes.
+    return portrait is not None or preview_dyes is not None or os.getenv("BP_CREATION_DAYLIGHT") != "0"
+
+
 def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
     import bpy
     from ear_outline import style
@@ -394,7 +399,9 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
         asset_index.cache_clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
-    preview_sun = create_preview_light(bpy.context.scene)
+    daylight = creation_daylight_enabled(portrait, preview_dyes)
+    bpy.context.scene["bp_creation_daylight"] = daylight
+    preview_sun = create_preview_light(bpy.context.scene) if daylight else None
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
@@ -623,12 +630,14 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
-    apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"))
+    apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"), daylight=daylight)
     mark_surfaces(bpy.context.scene)
-    from toon_lighting import apply_creation_preview
-    apply_creation_preview(bpy.context.scene)
+    if daylight:
+        from toon_lighting import apply_creation_preview
+        apply_creation_preview(bpy.context.scene)
     body = join_character()
-    link_character_shadows(bpy.context.scene, preview_sun, body)
+    if daylight:
+        link_character_shadows(bpy.context.scene, preview_sun, body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
     if duplicate_legs:
         mask_covered_cloth(body, "bp_duplicate_leg_skin", "下装遮挡重复腿部")
@@ -754,13 +763,13 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
                 space.shading.show_backface_culling = True
             if ear_pass or body_ink_materials:
                 space.shading.use_compositor = "ALWAYS"
-            space.shading.use_scene_lights = True
-            space.shading.use_scene_world = True
+            space.shading.use_scene_lights = daylight
+            space.shading.use_scene_world = daylight
             space.overlay.show_relationship_lines = False
             space.overlay.show_bones = True
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
-    report = {"pose_controls": controls.name, "pose_bones": len(controls.data.bones),
+    report = {"creation_daylight": daylight, "pose_controls": controls.name, "pose_bones": len(controls.data.bones),
               "limb_coverage": {"masks": limb_masks, "occupied_slots": occupied,
                                 "removed_faces": limb_cuts, "duplicate_leg_faces": duplicate_legs,
                                 "stocking_fallback_faces": covered_socks},

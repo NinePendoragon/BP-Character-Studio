@@ -27,6 +27,11 @@ $ui.Accessories.IsChecked = if ($env:BP_ACCESSORIES -in '0','1') {
     $env:BP_ACCESSORIES -eq '1'
 } else { $saved.accessories -eq $true }
 $ui.UseMods.IsChecked = $useMods -ne $false
+$ui.Daylight.IsChecked = if ($env:BP_CREATION_DAYLIGHT -in '0','1') {
+    $env:BP_CREATION_DAYLIGHT -eq '1'
+} elseif ($saved.daylight -is [bool]) {
+    $saved.daylight
+} else { $true }
 $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
     $env:BP_OUTLINE -eq '1'
 } elseif ($saved.outlines -is [bool]) {
@@ -518,7 +523,7 @@ function New-StudioProcessInfo($save, $scriptFile, $actions) {
     if (!$paks) { throw (Tr 'PaksError') }
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw (Tr 'KeyError') }
-    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked)
+    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked) ([bool]$ui.Daylight.IsChecked)
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --disable-autoexec --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
@@ -539,6 +544,7 @@ function New-StudioProcessInfo($save, $scriptFile, $actions) {
     $info.EnvironmentVariables['BP_FIXED_GAZE'] = if ($ui.FixedGaze.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_GAME_ACTIONS'] = if ($actions) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_CREATION_DAYLIGHT'] = if ($ui.Daylight.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
     $info.EnvironmentVariables['BP_DEPENDENCY_PROMPT'] = '0'

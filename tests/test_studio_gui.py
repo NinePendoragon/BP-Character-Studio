@@ -15,6 +15,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class StudioGuiTests(unittest.TestCase):
+    def test_daylight_only_changes_saved_blender_materials(self):
+        import os
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(character.creation_daylight_enabled(None, None))
+            os.environ["BP_CREATION_DAYLIGHT"] = "0"
+            self.assertFalse(character.creation_daylight_enabled(None, None))
+            self.assertTrue(character.creation_daylight_enabled(Path("portrait.png"), None))
+            self.assertTrue(character.creation_daylight_enabled(None, {}))
+            os.environ["BP_CREATION_DAYLIGHT"] = "1"
+            self.assertTrue(character.creation_daylight_enabled(None, None))
+
+        layout = (ROOT / "studio.xaml").read_text(encoding="utf-8")
+        ui = (ROOT / "studio-ui.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn('x:Name="Daylight"', layout)
+        self.assertIn("EnvironmentVariables['BP_CREATION_DAYLIGHT'] = if ($ui.Daylight.IsChecked)", ui)
+        self.assertIn("$saved.daylight -is [bool]", ui)
+
     def test_all_stages_and_controls_have_three_translations(self):
         strings = json.loads((ROOT / 'studio-text.json').read_text(encoding='utf-8'))
         layout = (ROOT / 'studio.xaml').read_text(encoding='utf-8')

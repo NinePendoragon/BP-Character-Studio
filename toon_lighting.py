@@ -308,7 +308,7 @@ def lip_highlight(tree, shader, enabled):
         tree.links.new(level.links[0].from_socket, shader.inputs["Emission Strength"])
 
 
-def apply_shadow_tables(scene, *, lip_gloss=None):
+def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
     from paths import warn
     materials = {m for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
                  for m in obj.data.materials if m and m.use_nodes}
@@ -323,6 +323,16 @@ def apply_shadow_tables(scene, *, lip_gloss=None):
         tree = mat.node_tree
         shader = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if shader is None:
+            continue
+        if not daylight:
+            # Only store the numbers needed to construct Unity's shadow atlas
+            # later. Leave the editable Principled graph untouched.
+            mat["bp_vrc_shadow_table"] = int(index)
+            if family in {"Skin", "Face"}:
+                threshold = material_scalar(mat.name, "SpecularThreshold", None)
+                if threshold is not None and threshold > 0:
+                    mat["bp_vrc_skin_threshold"] = threshold
+                    mat["bp_vrc_skin_gain"] = material_scalar(mat.name, "SpecularIntensity", 1.0)
             continue
         if family in {"Skin", "Face"}:
             # AvatarSkin writes zero metallic to GBuffer B.r. UModel's glTF

@@ -285,7 +285,12 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     surface = "surface3"
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
-    if (stage / "SurfaceInk.json").is_file() and any(
+    if mode == "actions" and (stage / "Emotes.json").is_file() and any(
+            take.get("jump") for take in read(stage / "Emotes.json")["clips"]):
+        # Rebuild the Base layer even for scenes with skin maps or fitted palm poses.
+        # Older jump states left the head under desktop IK.
+        surface = "surface24"
+    elif (stage / "SurfaceInk.json").is_file() and any(
             row.get("bodySkin") for row in read(stage / "SurfaceInk.json")["materials"]):
         # Existing scenes have no binding for the native body specular map.
         surface = "surface23"
@@ -296,10 +301,6 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     elif mode == "actions" and read(stage / "Editor/Commands.json").get("palmMotion"):
         # Rebuild the posture menus, Base layer and ground-fitted wrist poses.
         surface = "surface21"
-    elif mode == "actions" and (stage / "Emotes.json").is_file() and any(
-            take.get("jump") for take in read(stage / "Emotes.json")["clips"]):
-        # Rebuild the Base layer even when reusing the same saved .blend.
-        surface = "surface19"
     elif (stage / "Atlas.json").is_file() and read(stage / "Atlas.json").get("continuousLegUV"):
         # Unity may otherwise reuse a saved scene with the old UVs and palettes.
         surface = "surface18"
@@ -338,7 +339,8 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     # A previously saved TryOn scene would keep its original eye rotations.
     if fixed_gaze:
         surface = "fixed-" + surface
-    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-{mode}-{surface}"
+    # A previously generated PC Toon scene skips material creation on reopen.
+    folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-lil-{mode}-{surface}"
     manifest = {"name": model_name}
     if fixed_gaze:
         manifest["fixedGaze"] = True

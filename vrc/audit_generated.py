@@ -84,6 +84,49 @@ def audit_commands(folder, prefab, controllers):
             "expectedFacialStates": len(required), "missingFacialStates": sorted(required - states)}
 
 
+def assigned_shaders(folder, assignments):
+    """Group materials referenced by the prefab, including retries with a numeric suffix."""
+    sources = {}
+    assets = next((p for p in folder.parents if p.name == "Assets"), None)
+    if assets:
+        for root in (assets, assets / "BPCharacterStudio/Character1Preview"):
+            for name in ("BPDaylight.lilcontainer", "BPToon.shader", "BPNativeOutline.shader", "BPGlasses.shader"):
+                if (root / (name + ".meta")).is_file():
+                    sources[guid(root / name)] = name
+    result = {}
+    for path in sorted(folder.glob("*.mat")):
+        if guid(path) not in assignments:
+            continue
+        text = path.read_text(encoding="utf-8-sig")
+        ref = re.search(r"^  m_Shader: \{[^}]*guid: (\w+)", text, re.M)
+        shader = sources.get(ref[1], ref[1]) if ref else "missing"
+        result.setdefault(shader, []).append(path.name)
+    return result
+
+
+def desktop_jump_tracking(controllers):
+    """Follow each state's behaviour references, ignoring the SDK's own jump controls."""
+    base = next((p for p in controllers if p.stem.startswith("BP Desktop Locomotion")), None)
+    expected = {"Standing": 1, "Jump": 2, "Fall": 2, "Land": 2}  # Tracking, Animation
+    heads = {}
+    if base:
+        text = base.read_text(encoding="utf-8-sig")
+        blocks = re.split(r"^--- !u!(\d+) &(-?\d+)\s*$", text, flags=re.M)
+        objects = list(zip(blocks[1::3], blocks[2::3], blocks[3::3]))
+        controls = {key: int(m[1]) for kind, key, body in objects if kind == "114"
+                    and (m := re.search(r"^  trackingHead: (\d+)", body, re.M))}
+        for kind, _, body in objects:
+            if kind != "1102":
+                continue
+            state = re.search(r"^  m_Name: BP Desktop (\w+)$", body, re.M)
+            if state and state[1] in expected:
+                refs = re.search(r"^  m_StateMachineBehaviours:\n((?:  - .*\n)+)", body, re.M)
+                keys = re.findall(r"fileID: (-?\d+)", refs[1]) if refs else []
+                heads[state[1]] = [controls[k] for k in keys if k in controls]
+    return {"controller": base.name if base else None, "trackingHead": heads,
+            "missingOrInvalid": [s for s, mode in expected.items() if heads.get(s) != [mode]]}
+
+
 def outline_parameters(text, source):
     vectors = {"_Ink": source["color"][:3]}
     if source.get("distances"):
@@ -153,7 +196,8 @@ def audit(folder, cache=None):
     fingers = set(re.findall(r"^\s*humanName: ((?:Left|Right) (?:Thumb|Index|Middle|Ring|Little) "
                              r"(?:Proximal|Intermediate|Distal))\s*$", imported, re.M))
     report = {"directory": folder.name, "prefab": prefabs[0].name, "mappedFingerJoints": len(fingers),
-              "materials": {}, "controllers": [p.name for p in controllers],
+              "materials": {}, "assignedShaders": assigned_shaders(folder, assignments),
+              "controllers": [p.name for p in controllers],
               "commands": audit_commands(folder, prefab, controllers)}
     view = re.search(r"^  ViewPosition: \{([^}]+)\}", prefab, re.M)
     report["viewPosition"] = [float(pair.split(":")[1]) for pair in view[1].split(",")] if view else None
@@ -263,6 +307,8 @@ def audit(folder, cache=None):
         "hands": hand_reference(imported, emotes, samples["clips"] if samples else []),
         "referencedActionControllers": [f.name for f in controllers if " Action" in f.stem],
     }
+    if {"Jump", "Fall", "LandingToWait"} <= {clip.get("jump") for clip in emotes}:
+        report["gameEmotes"]["desktopJump"] = desktop_jump_tracking(controllers)
     return report
 
 

@@ -97,6 +97,8 @@
   "ModHits": ["匹配 {0} 项 MOD 资源", "MOD 素材 {0} 件が一致", "{0} mod assets matched"],
   "ModConflict": ["多个 MOD 替换 {0}，优先使用 {1}", "複数の MOD が {0} を置換します。{1} を優先します", "Multiple mods replace {0}. Priority goes to {1}."],
   "Options": ["导出设置", "エクスポート設定", "Export settings"],
+  "Daylight": ["渲染（捏脸日光着色）", "レンダリング（キャラメイクの昼光）", "Render with character creator daylight"],
+  "DaylightHelp": ["关闭后，导出的 .blend 使用基础材质，保留贴图、染色和妆容。头像、试衣预览和 VRChat 着色不受影响。", "オフにすると .blend には基本マテリアルを使用し、テクスチャ、染色、メイクを保持します。アイコン、試着プレビュー、VRChat のシェーダーには影響しません。", "Turn off to save the .blend with base materials, textures, dyes and makeup. Portraits, wardrobe previews and VRChat shading are unchanged."],
   "Outlines": ["使用游戏原版描边", "ゲームの輪郭線を使用", "Use game outlines"],
   "Accessories": ["导出配饰", "アクセサリーを含める", "Include accessories"],
   "AccessoryHelp": ["按存档中的穿戴和位置导出配饰", "セーブ時の装着位置でアクセサリーを出力します", "Use accessory placements from the save"],

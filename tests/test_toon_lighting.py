@@ -9,6 +9,28 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 
 
 class ShadowTableTests(unittest.TestCase):
+    def test_plain_material_records_unity_inputs_without_touching_shader(self):
+        from types import SimpleNamespace
+        from toon_lighting import apply_shadow_tables
+
+        mat = MagicMock()
+        mat.name = "M_CH_skin_F000_bdu_000"
+        shader = MagicMock(type="BSDF_PRINCIPLED")
+        tree = mat.node_tree
+        tree.nodes.__iter__.return_value = [shader]
+        mesh = MagicMock(type="MESH")
+        mesh.data.materials = [mat]
+        props = {}
+        mat.__setitem__.side_effect = props.__setitem__
+        values = {"ShadowColorTable": 0, "SpecularThreshold": .6, "SpecularIntensity": 1.75}
+        with patch("toon_lighting.avatar_family", return_value="Skin"), patch(
+                "toon_lighting.material_scalar", side_effect=lambda name, key, default: values[key]):
+            apply_shadow_tables(SimpleNamespace(objects=[mesh]), daylight=False)
+        tree.nodes.new.assert_not_called()
+        tree.links.new.assert_not_called()
+        shader.inputs.__getitem__.assert_not_called()
+        self.assertEqual(props, {"bp_vrc_shadow_table": 0, "bp_vrc_skin_threshold": .6, "bp_vrc_skin_gain": 1.75})
+
     def test_daylight_tone_curves_have_a_smooth_ordered_range(self):
         from toon_lighting import DAYLIGHT_CURVES, IRRADIANCE
 

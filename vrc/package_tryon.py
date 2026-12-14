@@ -95,6 +95,10 @@ def write_package(files, target):
 
 
 def write_assets(files, target):
+    if ROOT + "/BPDaylight.lilcontainer" in files:
+        # Keep the original archive inert until the user opts in. Importing loose
+        # shaders would collide with GUIDs in projects already using lilToon.
+        files = {**files, ROOT + "/Editor/lilToon-2.4.1.bytes": HERE / "jp.lilxyzw.liltoon-2.4.1.zip"}
     if any(name.endswith((".cs", ".shader")) for name in files):
         files = {**files, ROOT + "/Editor/LICENSE.txt": HERE.parent / "LICENSE",
                  ROOT + "/Editor/NOTICE.txt": HERE.parent / "NOTICE.txt"}

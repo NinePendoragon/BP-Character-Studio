@@ -79,8 +79,6 @@ def skin_specular(mat, dest, write_map, cache):
     # Follow the two branches built by toon_lighting.skin_specular_gate.
     # Do not pick an unrelated multiply/threshold from a dye or shadow graph.
     gate = next((n for n in nodes if n.type == "MIX_RGB" and n.label == "AvatarSkin · specular threshold"), None)
-    if not gate:
-        return result
 
     def scalar(socket, operation, default):
         for link in socket.links:
@@ -89,13 +87,14 @@ def skin_specular(mat, dest, write_map, cache):
                 return node.inputs[1].default_value
         return default
 
-    threshold = scalar(gate.inputs[0], "LESS_THAN", None)
+    threshold = scalar(gate.inputs[0], "LESS_THAN", None) if gate else mat.get("bp_vrc_skin_threshold")
     if threshold is None:
         return result
+    gain = scalar(gate.inputs[1], "MULTIPLY", 1.0) if gate else mat.get("bp_vrc_skin_gain")
     if mask not in cache:
         cache[mask] = write_map(mask, dest, "BP_Skin_SP_" + str(len(cache)))
     result.update(skinSP=cache[mask], skinSRGB=mask.colorspace_settings.name == "sRGB",
-                  skinThreshold=threshold, skinGain=scalar(gate.inputs[1], "MULTIPLY", 1.0))
+                  skinThreshold=threshold, skinGain=gain if gain is not None else 1.0)
     return result
 
 

@@ -12,16 +12,87 @@ public static class BPAvatarBuilder
     const string PcName = "BP Character Studio/PC Toon";
     const string DaylightName = "BP Character Studio/lilToon Daylight";
 
-    // A .lilcontainer is just data until lilToon's importer is installed in the project.
-    static Shader DaylightShader(Shader pc)
+    const string PendingAvatar = "BPCharacterStudio.PendingDaylightAvatar";
+
+    static Shader LoadPcShader()
     {
-        if (!pc || !Shader.Find("lilToon")) return null;
-        string path = Path.GetDirectoryName(AssetDatabase.GetAssetPath(pc)).Replace('\\', '/') + "/BPDaylight.lilcontainer";
+        var shaderPath = AssetDatabase.GUIDToAssetPath("305d12b189635ac5947c9f1b74e2dd9e");
+        var shader = string.IsNullOrEmpty(shaderPath) ? Shader.Find(PcName)
+            : AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
+        if (!shader)
+            throw new InvalidOperationException("Unity 找不到 BPToon.shader。请重新导入试穿包中的着色器。");
+        if (!shader.isSupported || ShaderUtil.ShaderHasError(shader))
+        {
+            var messages = ShaderUtil.GetShaderMessages(shader).Select(m => $"{m.file}:{m.line} {m.message}");
+            throw new InvalidOperationException($"PC Toon 加载失败（{SystemInfo.graphicsDeviceType}）。\n" +
+                AssetDatabase.GetAssetPath(shader) + "\n" + string.Join("\n", messages));
+        }
+        return shader;
+    }
+
+    // A .lilcontainer is just data until lilToon's importer is installed in this project.
+    static Shader DaylightShader(Shader pc, string avatarPath = null)
+    {
+        string root = Path.GetDirectoryName(AssetDatabase.GetAssetPath(pc)).Replace('\\', '/');
+        string path = root + "/BPDaylight.lilcontainer";
+        if (!File.Exists(path)) throw new FileNotFoundException("缺少 " + path + "，请完整导入试穿包。");
+        if (!Shader.Find("lilToon"))
+        {
+            const string package = "Packages/jp.lilxyzw.liltoon";
+            if (Directory.Exists(package) || Directory.Exists("Assets/lilToon") ||
+                !string.IsNullOrEmpty(AssetDatabase.GUIDToAssetPath("3089979ac9fdd004ba564a7e5418ee8d")))
+                throw new InvalidOperationException("检测到 lilToon 文件，但 Unity 未加载着色器。请等待编译完成或检查 Console 中的导入错误。");
+            string archive = root + "/Editor/lilToon-2.4.1.bytes";
+            if (Application.isBatchMode || !File.Exists(archive))
+                throw new InvalidOperationException("请先在当前 Unity 项目安装 lilToon 2.4.1，再打开角色。");
+            if (!EditorUtility.DisplayDialog("安装 lilToon 2.4.1",
+                "捏脸日光需要 lilToon。将从试穿包离线安装到当前项目的 " + package + "，Unity 会重新编译脚本。" +
+                (avatarPath == null ? "编译后请再次切换着色。" : "编译后将继续创建角色。"),
+                "安装 lilToon", "取消")) return null;
+            if (FileDigest(archive) != "90f8bed7cdd7435f4904bca3d885a81a1811bd25036d712f21942c531d940247")
+                throw new InvalidDataException("lilToon 安装包校验失败，请重新导入完整试穿包。");
+            // Publish a complete embedded package in one move. Never merge with a VCC install.
+            string stage = "Temp/BP-lilToon-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                System.IO.Compression.ZipFile.ExtractToDirectory(archive, stage);
+                Directory.Move(stage, package);
+            }
+            finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+            if (avatarPath != null) SessionState.SetString(PendingAvatar, avatarPath);
+            UnityEditor.PackageManager.Client.Resolve();
+            return null;
+        }
         var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+        if (!shader || shader.name != DaylightName || ShaderUtil.ShaderHasError(shader))
+        {
+            // The extension may have been imported before the scripted importer existed.
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+        }
         if (shader && shader.name == DaylightName && shader.isSupported && !ShaderUtil.ShaderHasError(shader))
             return shader;
-        Debug.LogWarning("无法加载 " + path + "，请检查 lilToon 版本和 Unity Console。");
-        return null;
+        throw new InvalidOperationException("无法加载 lilToon 捏脸日光，请检查 " + path + " 和 Unity Console。未创建 PC Toon 替代材质。");
+    }
+
+    [InitializeOnLoadMethod]
+    static void ResumeAfterLilToonInstall()
+    {
+        string path = SessionState.GetString(PendingAvatar, "");
+        if (string.IsNullOrEmpty(path)) return;
+        SessionState.EraseString(PendingAvatar);
+        EditorApplication.delayCall += () =>
+        {
+            try { CreateScene(path); }
+            catch (Exception e) { ShowError(e); }
+            finally { EditorUtility.ClearProgressBar(); }
+        };
+    }
+
+    static void ShowError(Exception e)
+    {
+        Debug.LogException(e);
+        EditorUtility.DisplayDialog("BP Character Studio", e.Message, "确定");
     }
 
     static float AvatarHeight(Animator animator)
@@ -46,13 +117,14 @@ public static class BPAvatarBuilder
             EditorUtility.DisplayDialog("BP Character Studio", "请在 Hierarchy 选中要更换着色的 BP 角色。", "确定");
             return;
         }
-        var pc = Shader.Find(PcName);
-        var shader = daylight ? DaylightShader(pc) : pc;
-        if (!shader)
+        Shader shader;
+        try
         {
-            EditorUtility.DisplayDialog("BP Character Studio", "请完整导入新版试穿包。捏脸日光还需要在当前项目中安装 lilToon。", "确定");
-            return;
+            var pc = LoadPcShader();
+            shader = daylight ? DaylightShader(pc) : pc;
         }
+        catch (Exception e) { ShowError(e); return; }
+        if (!shader) return;
         var materials = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .SelectMany(s => s.sharedMaterials).Where(m => m && m.shader &&
                 m.shader.name == (daylight ? PcName : DaylightName)).Distinct().ToArray();
@@ -87,6 +159,7 @@ public static class BPAvatarBuilder
     static void CreateSelected()
     {
         try { CreateScene(AssetDatabase.GetAssetPath(Selection.activeObject)); }
+        catch (Exception e) { ShowError(e); }
         finally { EditorUtility.ClearProgressBar(); }
     }
 
@@ -127,11 +200,7 @@ public static class BPAvatarBuilder
             }
             else CreateScene(dir + "/Avatar.fbx");
         }
-        catch (Exception e)
-        {
-            Debug.LogException(e);
-            EditorUtility.DisplayDialog("BP Character Studio", e.Message, "确定");
-        }
+        catch (Exception e) { ShowError(e); }
         finally { EditorUtility.ClearProgressBar(); }
     }
 
@@ -775,6 +844,8 @@ public static class BPAvatarBuilder
         if (!importer || !texture || Path.GetFileName(path) != "Avatar.fbx")
             throw new InvalidOperationException("请选中 Avatar.fbx，并将 Avatar.png 放在同一目录。");
 
+        var daylight = DaylightShader(LoadPcShader(), path);
+        if (!daylight) return;
         ConfigureSdkImports(dir);
         importer = (ModelImporter)AssetImporter.GetAtPath(path);
         if ((File.Exists(dir + "/Hair.json") || File.Exists(dir + "/Eyes.json") || File.Exists(dir + "/Outline.json")) &&
@@ -822,18 +893,6 @@ public static class BPAvatarBuilder
         var animator = model.GetComponent<Animator>();
         if (!animator || !animator.avatar || !animator.avatar.isValid || !animator.isHuman)
             throw new InvalidOperationException("Unity 人形映射未通过。请在 Avatar.fbx 的 Rig → Configure 中检查标红的骨骼，应用 T 姿势并点击 Done，再重新创建试穿场景。");
-        var shaderPath = AssetDatabase.GUIDToAssetPath("305d12b189635ac5947c9f1b74e2dd9e");
-        var shader = string.IsNullOrEmpty(shaderPath) ? Shader.Find("BP Character Studio/PC Toon")
-            : AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
-        if (!shader)
-            throw new InvalidOperationException("Unity 找不到 BPToon.shader。请重新导入试穿包中的着色器。");
-        if (!shader.isSupported || ShaderUtil.ShaderHasError(shader))
-        {
-            var messages = ShaderUtil.GetShaderMessages(shader).Select(m => $"{m.file}:{m.line} {m.message}");
-            throw new InvalidOperationException($"PC Toon 加载失败（{SystemInfo.graphicsDeviceType}）。\n" +
-                AssetDatabase.GetAssetPath(shader) + "\n" + string.Join("\n", messages));
-        }
-
         var texPath = dir + "/Avatar.png";
         var ti = (TextureImporter)AssetImporter.GetAtPath(texPath);
         ti.sRGBTexture = true;
@@ -858,9 +917,8 @@ public static class BPAvatarBuilder
                     HumanBodyBones.RightHand, HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
                 if (!animator.GetBoneTransform(bone))
                     throw new InvalidOperationException("Unity 人形映射缺少 " + bone);
-            var daylight = DaylightShader(shader);
-            var mat = new Material(daylight ? daylight : shader) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) };
-            if (daylight) mat.SetFloat("_BPHeight", AvatarHeight(animator));
+            var mat = new Material(daylight) { mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) };
+            mat.SetFloat("_BPHeight", AvatarHeight(animator));
             Debug.Log("BP 角色着色 " + mat.shader.name);
             var shadowPath = dir + "/AvatarShadow.png";
             var shadow = AssetImporter.GetAtPath(shadowPath) as TextureImporter;

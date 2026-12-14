@@ -321,7 +321,8 @@ def native_hair(tree, lit, dest, index, original):
     nodes = {node.label: node for node in tree.nodes if node.label}
     strand = nodes.get("Hair palette with original DI")
     highlight = nodes.get("Hair highlight atlas")
-    if not strand and not highlight:
+    atlas = nodes.get("BP VRChat hair highlight")
+    if not strand and not highlight and not atlas:
         return lit, None
     slot = f"BP_Hair_{index}"
     info = {"slot": slot, "di": "", "hi": "", "diSRGB": True}
@@ -331,7 +332,11 @@ def native_hair(tree, lit, dest, index, original):
         info["di"] = write_native_map(source, dest, slot + "_DI")
         info["diSRGB"] = source.colorspace_settings.name == "sRGB"
         lit = strand.inputs[2]  # Only bake the dye. Sample DI once, at native UVs, in Unity.
-    if highlight:
+    if atlas:
+        info["hi"] = write_native_map(atlas.image, dest, slot + "_HI2")
+        uv_hi = atlas["uv"] or original
+        info.update({k: atlas[k] for k in ("exponent", "fraction", "power", "scale", "intensity")})
+    elif highlight:
         info["hi"] = write_native_map(highlight.image, dest, slot + "_HI2")
         uv_hi = nodes["Highlight UV"].uv_map or original
 
@@ -686,6 +691,17 @@ def bake(obj, dest):
                 shadow_sockets.append((tree, color, palette.inputs[1]))
                 src = palette.inputs[2]
                 color.default_value = src.default_value
+            elif "bp_vrc_shadow_table" in mat:
+                # Plain .blend files have no daylight graph. Build just the shadow
+                # lookup on this disposable copy, using the current edited base color.
+                from toon_lighting import shadow_group
+                lookup = tree.nodes.new("ShaderNodeGroup")
+                lookup.node_tree = shadow_group(mat["bp_vrc_shadow_table"])
+                if src.is_linked:
+                    tree.links.new(src.links[0].from_socket, lookup.inputs[0])
+                else:
+                    lookup.inputs[0].default_value = src.default_value
+                shadow_sockets.append((tree, color, lookup.outputs[0]))
             if src.is_linked:
                 tree.links.new(src.links[0].from_socket, color)
             a = shader.inputs["Alpha"]
@@ -740,8 +756,8 @@ def bake(obj, dest):
                     surface.update(skin_specular(mat, dest, write_native_map, skin_maps))
                 ink[mat] = surface
         hair = next((n for n in tree.nodes if n.label == "Hair palette under scene lighting"), None)
-        if hair and mat in used:
-            palette = hair.inputs[0].links[0].from_node
+        palette = hair.inputs[0].links[0].from_node if hair else tree.nodes.get("BP VRChat hair palette")
+        if palette and mat in used:
             shadow_sockets.append((tree, color, palette.inputs[1]))
             lit, native = native_hair(tree, palette.inputs[2], dest, len(hair_materials), original)
             if native:
@@ -781,6 +797,9 @@ def bake(obj, dest):
     for tree, color, socket in shadow_sockets:
         for link in list(color.links):
             tree.links.remove(link)
+        if socket.is_output:
+            tree.links.new(socket, color)
+            continue
         color.default_value = socket.default_value
         if socket.is_linked:
             tree.links.new(socket.links[0].from_socket, color)
@@ -1143,6 +1162,7 @@ def main(destination=None, command_pack=False):
             copy2(scripts / "BPToon.shader", stage)
             copy2(scripts / "BPSurface.cginc", stage)
             copy2(scripts / "BPDaylight.lilcontainer", stage)
+            copy2(scripts / "jp.lilxyzw.liltoon-2.4.1.zip", stage / "Editor" / "lilToon-2.4.1.bytes")
             copy2(scripts / "lilCustomShaderDatas.lilblock", stage)
             copy2(scripts / "BPNativeOutline.shader", stage)
             copy2(scripts / "BPGlasses.shader", stage)

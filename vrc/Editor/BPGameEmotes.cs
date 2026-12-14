@@ -131,6 +131,9 @@ internal static class BPGameEmotes
         void Track(AnimatorState state, Tracking mode)
         {
             var control = state.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
+            // Desktop IK also pins the head. Restore it with the hands on every
+            // exit through Desktop Standing, including Seated, AFK and VRMode.
+            control.trackingHead = mode;
             control.trackingHip = control.trackingLeftFoot = control.trackingRightFoot = mode;
             control.trackingLeftHand = control.trackingRightHand = mode;
             EditorUtility.SetDirty(control);

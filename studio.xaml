@@ -178,6 +178,7 @@
               <TextBlock Style="{StaticResource Heading}" Text="{DynamicResource T.Options}" Margin="0,0,0,4"/>
               <StackPanel Visibility="{Binding IsChecked, ElementName=FromSave, Converter={StaticResource ShowWhenChecked}}">
                 <WrapPanel>
+                <CheckBox x:Name="Daylight" Margin="0,6,22,6" Content="{DynamicResource T.Daylight}" ToolTip="{DynamicResource T.DaylightHelp}"/>
                 <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
                 <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
                 </WrapPanel>

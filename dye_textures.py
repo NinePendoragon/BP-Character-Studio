@@ -260,7 +260,9 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     if shadows is not None and shader:
         from toon_lighting import key_factor
         mix = tree.nodes.new("ShaderNodeMixRGB")
-        tree.links.new(key_factor(tree, hair=True), mix.inputs[0])
+        daylight = bpy.context.scene.get("bp_creation_daylight", True)
+        if daylight:
+            tree.links.new(key_factor(tree, hair=True), mix.inputs[0])
         from hair_shader import strand_coverage, surface_palette
         if mask_image and (hair_mesh or gradient is None):
             patterned = gradient and gradient.stem.lower() != "c000_gra_000_mask"
@@ -288,13 +290,33 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             bright_color, shadow_color = node.outputs["Color"], dark.outputs["Color"]
         tree.links.new(shadow_color, mix.inputs[1])
         tree.links.new(bright_color, mix.inputs[2])
+        highlight = maps.get("Highlight mask")
+        if not daylight:
+            # Keep the two dye inputs and HI2 source for Unity without building
+            # another surface or a view-dependent highlight in the .blend.
+            mix.name = "BP VRChat hair palette"
+            if highlight:
+                from materials import material_scalar
+                atlas = tree.nodes.new("ShaderNodeTexImage")
+                atlas.label = "BP VRChat hair highlight"
+                atlas.image = bpy.data.images.load(str(highlight), check_existing=True)
+                atlas.image.colorspace_settings.name = "Non-Color"
+                atlas.image.alpha_mode = "CHANNEL_PACKED"
+                atlas["uv"] = highlight_uv
+                for key, param, default in (("exponent", "SpecularExponent", 3.0),
+                                           ("fraction", "SpecularBaseReflectFraction", .01),
+                                           ("power", "SpecularPower", 15.0),
+                                           ("scale", "HighlightScaleDown", 1.0),
+                                           ("intensity", "SpecularIntensity", 1.0)):
+                    atlas[key] = material_scalar(name, param, default)
+            tree.nodes.active = node
+            return True
         # The two LUTs describe hair reflectance in light and shadow. Treat
         # their blend as albedo so it responds to incident strength and color.
         hair_surface = tree.nodes.new("ShaderNodeBsdfDiffuse")
         hair_surface.label = "Hair palette under scene lighting"
         tree.links.new(mix.outputs[0], hair_surface.inputs["Color"])
         surface = hair_surface.outputs[0]
-        highlight = maps.get("Highlight mask")
         if highlight:
             from hair_highlight import highlight_mask
             texture = bpy.data.images.load(str(highlight),check_existing=True)

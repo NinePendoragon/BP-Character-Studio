@@ -16,9 +16,11 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
 - **模型预览**。选中角色或「全部角色」后点击「生成头像」。使用已配置的 Blender、UModel 和游戏资源在本机渲染，无需制作动作包或 VRChat 包。新预览保存在 `.c/p`，兼容旧目录 `character-cache/portraits`，按存档内容和角色编号区分。修改存档后需重新生成。预览光照和表情可能与游戏不同。
 
-## 试衣与染色 · v0.1.3-beta.7
+## 试衣与染色 · v0.1.3-beta.8
 
-本版优化了 VRChat PC 的皮肤光泽和身体外轮廓，适用于 [lilToon 捏脸日光和 PC Toon](#仅在-vrchat-pc-试穿时追加)。**完整效果需要用新版导出器从原有 Studio `.blend` 重新生成试穿包，导入 Unity 后打开新导出的角色。** 单独导入 `BP-lilToon-Daylight.unitypackage` 可改善已有角色的外轮廓，但旧包缺少皮肤高光贴图和材质标记。
+**Blender 渲染开关**　从存档导出时，默认勾选「渲染（捏脸日光着色）」。取消勾选后，保存的 `.blend` 使用基础材质，保留贴图、染色和妆容，方便自行着色。游戏描边仍由单独的开关控制。导出器会记住选择，试衣另存模型时也会沿用。生成头像、试衣预览和 VRChat 转包不受影响。命令行可设置 `BP_CREATION_DAYLIGHT=0`。
+
+**VRChat PC**　新角色使用 [lilToon 捏脸日光](#仅在-vrchat-pc-试穿时追加)。桌面跳跃时头部跟随动作。请重新生成带动作的试穿包，在 Unity 选择包含 `-lil-` 的新目录，避免沿用旧场景的控制器和材质。
 
 1. 选择 JSON 存档中的单个角色，或选择 Studio 导出的 `.blend`。如需替换服装，先勾选「启用 MOD」。点击 **试衣与染色**。
 2. 左侧按部位选款，可以输入名称或部件编号。衣橱会在存档和游戏目录附近查找 BPO 数据。若只看到分类图标，点击「物品数据」选择 BPO 安装目录或 `data\pack`，读取成功后会记住路径。未收录的部件显示分类名称和编号，仍可按原始代码搜索。分体袜沿用来源服装的图标和名称，并标注「袜子」。首次打开衣橱或更换游戏包、MOD 后，会核对本机模型并缓存结果。确认缺少模型的款式不列入试穿列表，输入部件编号可查看提示。MOD 分类列出当前生效且能匹配到部件表的替换项。同一部件只有优先级最高的替换生效。
@@ -85,8 +87,8 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - 通过 [VRChat Creator Companion（VCC）](https://vcc.docs.vrchat.com/) 创建 **Avatars** 项目，使用 Windows PC 构建目标，并安装 VRChat SDK - Avatars。
 - 本项目使用 **Unity 2022.3.22f1**，参考工程的 Avatars SDK 和 Base SDK 均为 **3.10.6**。Unity 版本请核对 [VRChat 官方版本说明](https://creators.vrchat.com/sdk/upgrade/current-unity-version/)。SDK 版本号供排查兼容问题参考。
 - 本地试穿需要 VRChat PC 客户端。支持桌面模式，无需 VR 头显。当前试穿包面向 PC，未验证 Quest 或 Android。
-- 工具生成的包已带 PC Toon 着色器和 Unity 编辑器脚本。导入时保留这些文件。
-- **可选的捏脸日光着色**。先在 VCC 的 Avatars 项目安装 [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)（测试版本 2.4.1），再完整导入试穿包。首次创建角色时自动使用 `BP Character Studio/lilToon Daylight`，未安装时使用 PC Toon。包内仅带 BP 扩展，不含 lilToon 本体。
+- 请完整导入试穿包。捏脸日光会复用 PC Toon 的描边和投影通道，请保留两套着色器和编辑器脚本。
+- **lilToon 捏脸日光**。新建角色使用 `BP Character Studio/lilToon Daylight`。若当前项目缺少 [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)，首次打开角色时可选择从包内离线安装 2.4.1 到 `Packages/jp.lilxyzw.liltoon`。也可以先用 VCC 安装。着色器加载失败时会停止创建并提示原因。
 - 已有试穿场景会保留原材质。导入新版包后，在 Hierarchy 选中角色根对象，通过 **Tools → BP Character Studio → 着色 → lilToon 捏脸日光** 切换，同一菜单可切回 PC Toon。共享这些材质的实例会一起变化。眼镜和原生描边仍用专用着色器。世界灯光、雾效和后处理会影响最终颜色。
 
 ## 第一次导出
@@ -158,7 +160,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 对于已导入的角色，安装新版编辑器脚本后，退出播放和动画预览，在 Hierarchy 选中角色，选择 **Tools → BP Character Studio → 视线 → 固定视线（保留眨眼）**，保存场景并重新执行 **Build & Test**。可用 **Ctrl+Z** 撤销，或用同一菜单的 **恢复 BP 自动注视** 恢复导出器默认的转动范围。
 
 1. 用 VCC 打开 Windows PC Avatars 项目，将本次导出的 `.unitypackage` 拖进 Unity 的 Project 面板，点击 **Import**，等待脚本编译完成。
-2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果导入过多个角色，在 Project 的 `Assets/BPCharacterStudio/Exports` 下选中本次导出的角色文件夹，再点此菜单。
+2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果导入过多个角色，在 Project 的 `Assets/BPCharacterStudio/Exports` 下选中本次导出的带 `-lil-` 的角色文件夹，再点此菜单。
 3. 首次打开会创建试穿场景。打开 **VRChat SDK → Show Control Panel → Builder**，选择本次角色并执行 **Build & Test**。这是本地试穿，不会自动上传角色。
 4. 以后可直接打开该角色目录里的 `TryOn.unity`。换装或修改导出选项后，请选择新包对应的目录，避免打开旧场景。
 
@@ -168,7 +170,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 **蹲姿与趴姿**　同时勾选 VRChat PC 试穿包和「包含游戏动作包」，重新导出并在 Unity 中打开新生成的角色目录。在 VRChat 的「动作切换」中，分别进入「蹲下」和「趴下」选择静止姿势。两项选择独立保存，移动时自动切回蹲走或爬行，停下后恢复所选姿势。选「VRC 默认」即可重置该项。可选姿势取决于角色动作包。
 
-**桌面跳跃**　勾选试穿包和游戏动作包后，按平常的跳跃键即可。导出器按前进速度混合原地跳、前跳和冲刺跳。VRChat 控制高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。请在 Unity 中打开本次导出的角色目录（日常连衣裙F 为 surface22，其他带新版动作包的角色为 surface21）。VR 模式或缺少关键片段时沿用默认跳跃。
+**桌面跳跃**　勾选试穿包和游戏动作包后，按平常的跳跃键即可。导出器按前进速度混合原地跳、前跳和冲刺跳。VRChat 控制高度、位移和触地时间。已有带动作的 Studio .blend 转包时会尝试从本机补入跳跃动作，原文件保持不变。在 Unity 中打开本次导出的 surface24 目录。桌面模式下，头部跟随起跳、下落和落地动作，回到站立时恢复跟踪。VR 模式或缺少关键片段时沿用默认跳跃。
 
 「站姿」里的「创角姿势 M01」和「创角姿势 F01」可以分别选择，男女角色均可使用。M01 的开始和结束片段从本机游戏资源读取。若 UModel 没有返回这两段的 PSA，导出器会尝试直接解析本机动画包。若仍缺少片段，试穿包会跳过 M01，F01 仍可独立导出。
 

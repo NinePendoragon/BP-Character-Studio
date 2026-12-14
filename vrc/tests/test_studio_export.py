@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 
 from vrc import studio_export as studio
 from vrc.emotes import jump_actions, jump_sources
@@ -97,7 +100,7 @@ class StudioExportTests(unittest.TestCase):
             (stage / "Editor").mkdir(parents=True)
             studio.write(stage / "Atlas.json", {"continuousLegUV": ["socks"]})
             target = Path(tmp) / "jump.unitypackage"
-            for jump, palms, version in ((False, False, 18), (True, False, 19), (True, True, 21), (False, True, 21)):
+            for jump, palms, version in ((False, False, 18), (True, False, 24), (True, True, 24), (False, True, 21)):
                 studio.write(stage / "Editor/Commands.json", {"commands": [], "palmMotion": int(palms)})
                 clips = [{"gait": "Run"}]
                 if jump:
@@ -108,6 +111,13 @@ class StudioExportTests(unittest.TestCase):
                     paths = [archive.extractfile(n).read().decode() for n in archive.getnames()
                              if n.endswith("/pathname")]
                 self.assertTrue(any(p.endswith(f"-actions-surface{version}/Emotes.json") for p in paths))
+
+            studio.write(stage / "SurfaceInk.json", {"materials": [{"bodySkin": True}]})
+            studio.write(stage / "Emotes.json", {"clips": [{"jump": k} for k in jump_sources("F")]})
+            studio.pack_scene(stage, target, "Winter", "1234", fixed_gaze=True)
+            with tarfile.open(target) as archive:
+                self.assertTrue(any(archive.extractfile(n).read().endswith(b"-actions-fixed-surface24/Emotes.json")
+                                    for n in archive.getnames() if n.endswith("/pathname")))
 
     def test_leg_atlas_rebuilds_saved_scene_with_or_without_actions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,6 +219,7 @@ class StudioExportTests(unittest.TestCase):
         from vrc.package_tryon import ROOT
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
         files = ("BPToon.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+        self.assertIn("vrc/jp.lilxyzw.liltoon-2.4.1.zip", release)
         for name in files:
             self.assertIn("vrc/" + name, release)
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,11 +233,27 @@ class StudioExportTests(unittest.TestCase):
                 with tarfile.open(target) as archive:
                     paths = {archive.extractfile(n).read().decode(): n.rsplit("/", 1)[0]
                              for n in archive.getnames() if n.endswith("/pathname")}
+                    mode = "actions" if actions else "model"
+                    self.assertTrue(any(f"-lil-{mode}-" in name and name.endswith("/StudioExport.json")
+                                        for name in paths))
                     for name in files:
                         key = paths[ROOT + "/" + name]
                         self.assertEqual(archive.extractfile(key + "/asset").read(),
                                          (studio.HERE / name).read_bytes())
-                    self.assertFalse(any("jp.lilxyzw.liltoon" in name for name in paths))
+                    # The dependency stays inert in Editor until the user chooses to install it.
+                    self.assertFalse(any("/lilToon/" in name or "/jp.lilxyzw.liltoon/" in name for name in paths))
+                    key = paths[ROOT + "/Editor/lilToon-2.4.1.bytes"]
+                    payload = archive.extractfile(key + "/asset").read()
+                    builder = archive.extractfile(paths[ROOT + "/Editor/BPAvatarBuilder.cs"] + "/asset").read().decode()
+                    self.assertIn(hashlib.sha256(payload).hexdigest(), builder)
+                    self.assertIn("new Material(daylight)", builder)
+                    with zipfile.ZipFile(io.BytesIO(payload)) as dependency:
+                        self.assertIsNone(dependency.testzip())
+                        meta = json.loads(dependency.read("package.json"))
+                        self.assertEqual((meta["name"], meta["version"]), ("jp.lilxyzw.liltoon", "2.4.1"))
+                        for name in ("LICENSE", "Third Party Notices.md", "Editor/lilShaderContainerImporter.cs",
+                                     "Shader/lts.shader", "Shader/Includes/lil_pass_forward.hlsl"):
+                            self.assertIn(name, dependency.namelist())
 
     def test_daylight_uses_liltoon_and_retains_native_shader_contract(self):
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
@@ -497,7 +524,7 @@ class StudioExportTests(unittest.TestCase):
             with tarfile.open(target) as archive:
                 paths = {archive.extractfile(n).read().decode(): n.split("/")[0]
                          for n in archive.getnames() if n.endswith("/pathname")}
-                directory = "Assets/BPCharacterStudio/Exports/冬装-abcd-model-surface4/"
+                directory = "Assets/BPCharacterStudio/Exports/冬装-abcd-lil-model-surface4/"
                 self.assertIn(directory + "Avatar.fbx", paths)
                 payload = archive.extractfile(paths[directory + "Garments.json"] + "/asset")
                 self.assertEqual(json.load(payload)["garments"][0]["linearDrag"], .4)

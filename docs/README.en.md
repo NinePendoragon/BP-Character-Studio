@@ -46,8 +46,8 @@ The download excludes game assets, saves, keys and third-party software. **Blend
 - Create an **Avatars** project with [VRChat Creator Companion (VCC)](https://vcc.docs.vrchat.com/). Target Windows PC and install VRChat SDK – Avatars.
 - The reference project uses **Unity 2022.3.22f1** with the Avatars and Base SDKs at **3.10.6**. These versions may help diagnose compatibility issues. Check [VRChat’s supported Unity version](https://creators.vrchat.com/sdk/upgrade/current-unity-version/) before setting up your project.
 - Install the VRChat PC client for local testing. Desktop mode works without a headset. Quest and Android have not been tested.
-- Keep the PC Toon shader and Unity Editor scripts included in the generated package when importing it.
-- **Optional character creator daylight**. Install [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) (tested with 2.4.1) in the VCC Avatars project before importing the full package. New avatars use `BP Character Studio/lilToon Daylight` when available and PC Toon otherwise. The package includes only the BP extension.
+- Import the entire package. Daylight uses the contour and shadow passes from PC Toon.
+- New avatars use **BP Character Studio/lilToon Daylight**. If [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) is missing, you can install the bundled 2.4.1 offline in `Packages/jp.lilxyzw.liltoon` when opening the avatar, or install it through VCC first. Creation stops if Daylight fails to load. Choose the new export folder containing `-lil-` to avoid reopening an older scene.
 - Existing scenes keep their materials. After importing the new package, select the avatar root in the Hierarchy and choose **Tools → BP Character Studio → 着色 → lilToon 捏脸日光**. Use the same menu to switch back to PC Toon. This affects all instances sharing those materials. Lenses and native outlines retain their dedicated shaders. World lighting, fog and post-processing affect the final colors.
 
 ## First export
@@ -86,9 +86,11 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.7
+## Wardrobe · v0.1.3-beta.8
 
-This release improves skin highlights and body outlines in lilToon Daylight and PC Toon for VRChat PC. **For the full effect, use the updated exporter to create a new try-on package from your existing Studio `.blend`, import it into Unity and open the newly exported avatar.** Importing `BP-lilToon-Daylight.unitypackage` alone improves existing outlines, but older packages lack the skin specular maps and material flags.
+**Blender shading**　When exporting from a save, **Render with character creator daylight** is enabled by default. Turn it off for base materials with textures, dyes and makeup ready for your own shading. Outlines have a separate switch. Studio remembers this choice for exports and wardrobe saves. Portraits, wardrobe previews and VRChat shading are independent. For command-line exports, set `BP_CREATION_DAYLIGHT=0` to disable daylight.
+
+**VRChat PC**　New avatars use lilToon Daylight. The head follows the desktop jump animation. Re-export with animations and choose the new folder containing `-lil-` in Unity to rebuild materials and the controller.
 
 Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Studio looks for BPO data near the save and game folders. If you only see category icons, click **Item data** and select your BPO installation or its `data\pack` folder. Studio remembers the folder after a successful load. Unlisted parts show a numbered category label and remain searchable by their original ID. Separate socks use the source garment’s name and icon with a **Socks** badge. Studio checks and caches local models on first use and after game package or MOD changes. Items with missing models are left out of the try-on list. Search by part ID to see why.
 
@@ -175,7 +177,7 @@ Enable both the VRChat package and the animation pack for the eye, mouth, standi
 
 **Crouching and prone poses** — Export again with both the VRChat PC package and the animation pack enabled. Open the new avatar folder in Unity. In the VRChat menu, use **动作切换 → 蹲下** for crouching or **动作切换 → 趴下** for prone. Each choice is saved separately. Moving switches to crouch walking or crawling. Stopping restores your pose. Choose **VRC 默认** to reset one choice. Available poses depend on the exported clips.
 
-**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. In Unity, open the new surface22 folder for Everyday Dress F or surface21 for other avatars with the current motion pack. VR mode and avatars missing a required phase keep the default jump.
+**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. In Unity, open the new surface24 folder. The head follows the animation during takeoff, falling and landing. Tracking resumes when the avatar returns to standing. VR mode and avatars missing a required phase keep the default jump.
 
 Under `站姿` (standing), `创角姿势 M01` and `创角姿势 F01` are separate options available to both male and female characters. The M01 intro and ending come from local game assets. If UModel returns no PSA files, Studio tries to read the local animation packages directly. If those clips remain unavailable, Studio skips M01. F01 can still be exported.
 

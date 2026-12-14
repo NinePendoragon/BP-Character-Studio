@@ -35,6 +35,26 @@ class SkinSpecularTest(unittest.TestCase):
         self.assertEqual(skin_specular(mat, None, None, cache), dict(data, skinGain=1.0))
         mat.node_tree.nodes.remove(gate)
         self.assertEqual(skin_specular(mat, None, None, {}), {"bodySkin": True})
+        mat.get = {"bp_vrc_skin_threshold": .55, "bp_vrc_skin_gain": 1.75}.get
+        self.assertEqual(skin_specular(mat, None, None, cache), data)
+
+    def test_plain_hair_retains_highlight_map_and_game_values(self):
+        from unittest.mock import patch
+        import sys
+        with patch.dict(sys.modules, {"bpy": SimpleNamespace()}):
+            from vrc import export
+
+        class Atlas(dict):
+            label = "BP VRChat hair highlight"
+            image = object()
+
+        params = dict(exponent=3., fraction=.01, power=15., scale=1.5, intensity=.5)
+        tree = SimpleNamespace(nodes=[Atlas(uv="UV1", **params)])
+        with patch.object(export, "write_native_map", return_value="highlight.tga") as write:
+            lit, (info, uv) = export.native_hair(tree, "base", None, 0, "UV0")
+        self.assertEqual((lit, uv), ("base", "UV1"))
+        write.assert_called_once_with(Atlas.image, None, "BP_Hair_0_HI2")
+        self.assertEqual(info, dict(params, slot="BP_Hair_0", di="", diSRGB=True, hi="highlight.tga"))
 
     def test_excludes_costume_socks_and_facial_skin(self):
         for name in ("M_CH_F000_bdu_mdn_001_05", "M_CH_skin_F000_bdl_000_socks",
