@@ -726,6 +726,8 @@ def bake(obj, dest):
                         brow_color = list(fold.inputs[1].default_value[:3])
         if mat in used:
             surface = ink_material(tree, mesh, dest, f"BP_Post_{len(ink)}", write_native_map, ink_maps)
+            if surface and mat.get("bp_enpc_ink"):
+                surface["npcCostumeInk"] = True
             if surface and mat.get("bp_accessory_family"):
                 surface["accessoryInk"] = True
             if mat.get("bp_accessory_effects"):

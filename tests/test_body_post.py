@@ -18,7 +18,9 @@ class BodyOutlineTests(unittest.TestCase):
             return bool(PARENT.search(f"Parent = MaterialInstanceConstant'/Game/Character/Material/{name}.{name}'"))
         for family in ("Skin", "Armor", "ArmorOuter", "Outer", "Stockings", "Costume", "CostumeP"):
             self.assertTrue(parent("MI_CH_Avatar" + family))
-        for name in ("MI_CH_AvatarSkin_Imagine", "MI_CH_AvatarHair", "MI_CH_AvatarFace", "M_CH_Outline"):
+        for family in ("EnpcArmor", "EnpcArmorOuter", "EnpcCostume", "EnpcCostumeP"):
+            self.assertTrue(parent("MI_CH_" + family))
+        for name in ("MI_CH_EnpcHair", "MI_CH_EnpcEye", "MI_CH_EnpcCostumeBlend", "MI_CH_AvatarSkin_Imagine", "MI_CH_AvatarHair", "MI_CH_AvatarFace", "M_CH_Outline"):
             self.assertFalse(parent(name))
 
     def test_shared_stocking_material_keeps_per_mesh_weights(self):
@@ -100,6 +102,41 @@ class BodyOutlineTests(unittest.TestCase):
         bind.assert_called_once_with(pack, "original_DI")
         np.testing.assert_allclose(data[:3], [[.75, .8, 0.]] * 3)
         self.assertFalse(data[3:].any())
+
+    def test_enpc_costume_uses_its_di_and_width_and_marks_the_unity_slot(self):
+        for family, part in (("EnpcArmor", "bdu"), ("EnpcCostumeP", "bdl"), ("EnpcCostumeP", "cloak")):
+            mat = MagicMock(use_nodes=True, surface_render_method="DITHERED")
+            mat.name = f"M_CH_F000_{part}_gca_000_ex02"
+            obj = Mock(type="MESH")
+            obj.get.return_value = "upper"
+            mesh = obj.data
+            mesh.materials = [mat]
+            mesh.polygons = [SimpleNamespace(material_index=0)]
+            mesh.loops = range(3)
+            mesh.uv_layers = [Mock(), Mock()]
+            mesh.uv_layers[1].uv.foreach_get.side_effect = lambda _, dst: np.copyto(
+                dst, np.array([1., .8, .9, .4, 0., .2], np.float32))
+            props = f"Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_{family}.MI_CH_{family}'"
+            with patch("body_post.material_chain", return_value=["variant", props]), \
+                 patch("body_post.textures", return_value={"Packed detail": part + "_DI"}), \
+                 patch("body_post.bind_material", return_value=True) as bind:
+                self.assertEqual(mark_body_surfaces(SimpleNamespace(objects=[obj])), [mat.name])
+                bind.assert_called_once_with(mat, part + "_DI")
+                mat.__setitem__.assert_called_once_with("bp_enpc_ink", True)
+                data = mesh.attributes.new.return_value.data.foreach_set.call_args.args[1]
+                np.testing.assert_allclose(data, [1., .2, 0., .9, .6, 0., 0., .8, 0.])
+
+    def test_enpc_hat_skips_native_hull_and_lenses(self):
+        props = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_EnpcCostume.MI_CH_EnpcCostume'"
+        with patch("body_post.material_chain", return_value=[props]):
+            hat = MagicMock(use_nodes=True, surface_render_method="DITHERED")
+            hat.name = "M_CH_F000_hair_hat_gca00_ex02"
+            hat.get.return_value = None
+            mats = [hat, self.ornament("lens", family=None, lens=True)]
+            bound, data, _ = self.accessory("accessory1", mats)
+            self.assertEqual(bound, [hat.name])
+            self.assertFalse(data[3:].any())
+            self.assertFalse(self.accessory("accessory1", [hat], hull=[1,1,1])[0])
 
     def test_mod_hair_only_binds_embedded_ornaments_without_a_native_shell(self):
         shell = self.ornament("M_CH_C000_acc_hdt_orn_000_000", embedded=True)

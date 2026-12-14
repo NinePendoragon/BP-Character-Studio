@@ -311,6 +311,18 @@ class StudioExportTests(unittest.TestCase):
             self.assertIn('UsePass "BP Character Studio/PC Toon/' + name + '"', source)
             self.assertIn('Name "' + name + '"', original)
 
+    def test_npc_ink_invalidates_old_accessory_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [
+                {"accessoryInk": True}, {"npcCostumeInk": True, "bodyDI": "cloak.tga"}]})
+            studio.pack_scene(stage, target, "Test", "abc")
+            with tarfile.open(target) as archive:
+                self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                    "-surface26/SurfaceInk.json") for n in archive.getnames() if n.endswith("/pathname")))
+
     def test_accessory_ink_rebuilds_atlas_even_with_jump_and_skin(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"

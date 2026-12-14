@@ -324,7 +324,10 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
     ink = read(stage / "SurfaceInk.json")["materials"] if (stage / "SurfaceInk.json").is_file() else []
-    if any(row.get("accessoryInk") for row in ink):
+    if any(row.get("npcCostumeInk") for row in ink):
+        # Older TryOn scenes have no separate NPC costume slots or outline UVs.
+        surface = "surface26"
+    elif any(row.get("accessoryInk") for row in ink):
         # Existing Unity scenes have the accessory merged into the atlas without ink UVs.
         surface = "surface25"
     elif mode == "actions" and (stage / "Emotes.json").is_file() and any(

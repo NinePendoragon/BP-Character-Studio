@@ -12,7 +12,7 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.2](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.2/BP-Character-Studio-v0.1.2.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.2)
+[Windows x64 stable v0.1.3](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.3/BP-Character-Studio-v0.1.3.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.3)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
@@ -86,11 +86,13 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.11
+## Wardrobe · v0.1.3
+
+**NPC outfit outlines**　The Gacha Girl 2 mod now uses the game’s outline weights and textures on the top, bottoms, cape and matching hat. Enable the mod and game outlines, then export again from your save. Older models lack the required data. In Unity, import the full new package and open the new `surface26` avatar folder.
 
 **Material names and NPC outfits**　New Unity material assets start with a Chinese body part label. Blender material names stay unchanged. Shared atlases remain combined. NPC outfit variants inherit textures and colors from their parent. With a dye mask, changing the color affects the main region and ↺ restores the original colors. GCA ex02 has no usable dye mask. The wardrobe estimates the cape’s red outer panels from the texture, keeping the gold lining, gloves and shoes unchanged. The outfit has a specific fit adjustment at the cuffs, shoulders, chest and thighs. Enable the mod and export again from the save.
 
-**Accessory outlines**　Backpacks and opaque ornaments, including the shell ornament embedded in a modded hairstyle, now use the game’s outline weights. Existing outlines are preserved and transparent lenses stay clear. Enable game outlines and export again from the save. For VRChat, generate a new full package and open the new `surface25` avatar folder in Unity.
+**Accessory outlines**　Backpacks and opaque ornaments, including the shell ornament embedded in a modded hairstyle, now use the game’s outline weights. Existing outlines are preserved and transparent lenses stay clear. Enable game outlines and export again from the save. For VRChat, generate a new full package and open the new `surface25 / surface26` avatar folder in Unity.
 
 **Blender shading**　When exporting from a save, **Render with character creator daylight** is enabled by default. Turn it off for base materials with textures, dyes and makeup ready for your own shading. Outlines have a separate switch. Studio remembers this choice for exports and wardrobe saves. Portraits, wardrobe previews and VRChat shading are independent. For command-line exports, set `BP_CREATION_DAYLIGHT=0` to disable daylight.
 
@@ -181,7 +183,7 @@ Enable both the VRChat package and the animation pack for the eye, mouth, standi
 
 **Crouching and prone poses** — Export again with both the VRChat PC package and the animation pack enabled. Open the new avatar folder in Unity. In the VRChat menu, use **动作切换 → 蹲下** for crouching or **动作切换 → 趴下** for prone. Each choice is saved separately. Moving switches to crouch walking or crawling. Stopping restores your pose. Choose **VRC 默认** to reset one choice. Available poses depend on the exported clips.
 
-**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. In Unity, open the new surface24 or surface25 folder. The head follows the animation during takeoff, falling and landing. Tracking resumes when the avatar returns to standing. VR mode and avatars missing a required phase keep the default jump.
+**Desktop jumps** use the normal jump key when both packages are enabled. Forward speed blends standing, forward and sprint jumps. VRChat controls height, movement and ground contact. When converting an older Studio .blend with animations, Studio tries to load missing jump clips locally without changing the file. In Unity, open the new surface24, surface25 or surface26 folder. The head follows the animation during takeoff, falling and landing. Tracking resumes when the avatar returns to standing. VR mode and avatars missing a required phase keep the default jump.
 
 Under `站姿` (standing), `创角姿势 M01` and `创角姿势 F01` are separate options available to both male and female characters. The M01 intro and ending come from local game assets. If UModel returns no PSA files, Studio tries to read the local animation packages directly. If those clips remain unavailable, Studio skips M01. F01 can still be exported.
 

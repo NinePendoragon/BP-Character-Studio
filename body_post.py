@@ -11,8 +11,9 @@ CONTROL = "BP Body Outline"
 NORMAL = "BP Body View Normal"
 ALBEDO = "BP Body Base Color"
 SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "hat"}
-PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar"
-                    r"(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)\.", re.M)
+PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_"
+                    r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)"
+                    r"|(?P<npc>Enpc(?:Armor(?:Outer)?|CostumeP?)))\.", re.M)
 
 # FOutlineSettings defaults from the installed game, in linear color space.
 COLOR = (.04, .02, .022)
@@ -60,6 +61,15 @@ def accessory_weights(mesh, eligible):
     return weights, set(np.unique(slots[weights[:, 0] > 0]).tolist())
 
 
+def outline_parent(name):
+    # NPC ports keep their Enpc parent and painted width/priority UVs.
+    for props in material_chain(name):
+        match = PARENT.search(props)
+        if match:
+            return "Enpc" if match["npc"] else "Avatar"
+    return None
+
+
 def mark_body_surfaces(scene):
     bound = {}
     for obj in scene.objects:
@@ -72,13 +82,21 @@ def mark_body_surfaces(scene):
         mesh = obj.data
         if not mesh.polygons or (not accessory and len(mesh.uv_layers) < 2):
             continue
+        npc_accessories = set()
         if accessory:
             # A single hair mesh can contain hair, its native shell, and several
             # costume sections. Only the latter use the equipment ink channels.
-            eligible = {i for i, m in enumerate(mesh.materials) if m
-                        and (slot != "hair" or m.get("bp_embedded_accessory"))
-                        and m.get("bp_accessory_family") in {"Armor", "Costume", "CostumeP", "Outer"}
-                        and not m.get("bp_glasses") and m.surface_render_method != "BLENDED"}
+            eligible = set()
+            for i, mat in enumerate(mesh.materials):
+                if (not mat or (slot == "hair" and not mat.get("bp_embedded_accessory"))
+                        or mat.get("bp_glasses") or mat.surface_render_method == "BLENDED"):
+                    continue
+                family = mat.get("bp_accessory_family")
+                if family in {"Armor", "Costume", "CostumeP", "Outer"}:
+                    eligible.add(i)
+                elif not family and outline_parent(mat.name) == "Enpc":
+                    npc_accessories.add(i)
+            eligible.update(npc_accessories)
             if not eligible:
                 continue
             weights, indices = accessory_weights(mesh, eligible)
@@ -91,10 +109,13 @@ def mark_body_surfaces(scene):
                 continue
             if mat not in bound:
                 bound[mat] = False
-                if accessory or any(PARENT.search(props) for props in material_chain(mat.name)):
+                parent = outline_parent(mat.name) if not accessory else None
+                if accessory or parent:
                     detail = textures(mat.name).get("Packed detail")
                     if (detail or accessory) and mat.use_nodes and mat.surface_render_method != "BLENDED":
                         bound[mat] = bind_material(mat, detail)
+                        if bound[mat] and (parent == "Enpc" or index in npc_accessories):
+                            mat["bp_enpc_ink"] = True
                     else:
                         warn(f"{mat.name}：缺少可用于身体描边的 DI 贴图或不透明渲染通道")
             active |= bound[mat]
