@@ -266,6 +266,33 @@ class StudioExportTests(unittest.TestCase):
             self.assertIn('UsePass "BP Character Studio/PC Toon/' + name + '"', source)
             self.assertIn('Name "' + name + '"', original)
 
+    def test_accessory_ink_rebuilds_atlas_even_with_jump_and_skin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [
+                {"bodySkin": True}, {"accessoryInk": True, "bodyDI": "ornament.tga"}]})
+            for mode in ("model", "actions"):
+                if mode == "actions":
+                    studio.write(stage / "Editor/Commands.json", {"commands": []})
+                    studio.write(stage / "Emotes.json", {"clips": [{"jump": "Jump"}]})
+                studio.pack_scene(stage, target, "Test", "abc", fixed_gaze=True)
+                with tarfile.open(target) as archive:
+                    self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                        mode + "-fixed-surface25/SurfaceInk.json") for n in archive.getnames()
+                        if n.endswith("/pathname")))
+
+    @unittest.skipUnless(shutil.which("cpp"), "shader variant checks need cpp")
+    def test_opaque_accessories_use_ink_uv_for_emission_in_both_shaders(self):
+        for name, uv in (("BPToon.shader", "i.lineUV.xy"), ("BPDaylight.lilcontainer", "uv23.xy")):
+            source = (studio.HERE / name).read_text(encoding="utf-8")
+            source = re.sub(r"^ *#include.*$", "", source, flags=re.M)
+            code = subprocess.check_output(["cpp", "-P", "-DBP_SURFACE_INK"], input=source, text=True)
+            self.assertIn("bpAccessoryEmission(" + uv + ")", code)
+            self.assertIn("bpSurfaceInk(", code)
+            self.assertNotIn("bpAccessoryEmission(i.nativeUV.xy)", code)
+
     def test_skin_map_rebuilds_old_tryon_scenes(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"

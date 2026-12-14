@@ -86,8 +86,6 @@ Shader "BP Character Studio/lilToon Daylight" {
             #elif defined(BP_NATIVE_LASH)
                 sampler2D _LashCoverage;
             #elif defined(BP_NATIVE_ACCESSORY)
-                sampler2D _AccessoryMask;
-                float4 _AccessoryGlow, _AccessoryGlow2;
                 float _AccessoryOpacity;
             #elif !defined(BP_NATIVE_HAIR) && !defined(BP_SURFACE_INK)
                 #define BP_FACE_ATLAS
@@ -227,8 +225,9 @@ Shader "BP Character Studio/lilToon Daylight" {
                 #if defined(BP_NATIVE_IRIS)
                     col += tex2D(_IrisSpec,uv01.zw).a * _IrisEmission.rgb * _IrisEmission.w;
                 #elif defined(BP_NATIVE_ACCESSORY)
-                    float2 masks = tex2D(_AccessoryMask,uv01.zw).ba;
-                    col += masks.x*_AccessoryGlow.rgb + masks.y*_AccessoryGlow2.rgb;
+                    col += bpAccessoryEmission(uv01.zw);
+                #elif defined(BP_SURFACE_INK)
+                    col += bpAccessoryEmission(uv23.xy);
                 #endif
                 #if defined(UNITY_COLORSPACE_GAMMA)
                     col = LinearToGammaSpace(col);

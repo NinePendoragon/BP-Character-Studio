@@ -29,33 +29,82 @@ def body_weights(blender_uv):
     return values
 
 
+def accessory_weights(mesh, eligible):
+    """Keep UV1 widths on uncovered accessory faces, including sections embedded in MOD hair."""
+    from ear_outline import ACCESSORY_HULL
+
+    count = len(mesh.loops)
+    if len(mesh.uv_layers) >= 2:
+        uv = np.empty((count, 2), dtype=np.float32)
+        mesh.uv_layers[1].uv.foreach_get("vector", uv.ravel())
+        weights = body_weights(uv)
+    else:
+        # Some ports only carry their diffuse UV. Never interpret that as line width.
+        weights = np.tile(np.array([1., .5, 0.], np.float32), (count, 1))
+    sizes = np.empty(len(mesh.polygons), np.int32)
+    materials = np.empty_like(sizes)
+    mesh.polygons.foreach_get("loop_total", sizes)
+    mesh.polygons.foreach_get("material_index", materials)
+    slots = np.repeat(materials, sizes)
+    weights[~np.isin(slots, list(eligible))] = 0
+    hull = mesh.attributes.get(ACCESSORY_HULL)
+    if hull is not None:
+        points = np.empty((len(hull.data), 3), np.float32)
+        hull.data.foreach_get("vector", points.ravel())
+        indices = np.empty(count, np.int32)
+        mesh.loops.foreach_get("vertex_index", indices)
+        backed = points[indices, 0] > .5
+        covered = np.logical_and.reduceat(backed, np.cumsum(sizes) - sizes)
+        weights[np.repeat(covered, sizes), 0] = 0
+        mesh.attributes.remove(hull)
+    return weights, set(np.unique(slots[weights[:, 0] > 0]).tolist())
+
+
 def mark_body_surfaces(scene):
     bound = {}
     for obj in scene.objects:
-        if obj.type != "MESH" or obj.get("bp_slot") not in SLOTS:
+        if obj.type != "MESH":
+            continue
+        slot = obj.get("bp_slot") or ""
+        accessory = slot.startswith("accessory") or slot == "hair"
+        if slot not in SLOTS and not accessory:
             continue
         mesh = obj.data
-        if len(mesh.uv_layers) < 2 or not mesh.polygons:
+        if not mesh.polygons or (not accessory and len(mesh.uv_layers) < 2):
             continue
+        if accessory:
+            # A single hair mesh can contain hair, its native shell, and several
+            # costume sections. Only the latter use the equipment ink channels.
+            eligible = {i for i, m in enumerate(mesh.materials) if m
+                        and (slot != "hair" or m.get("bp_embedded_accessory"))
+                        and m.get("bp_accessory_family") in {"Armor", "Costume", "CostumeP", "Outer"}
+                        and not m.get("bp_glasses") and m.surface_render_method != "BLENDED"}
+            if not eligible:
+                continue
+            weights, indices = accessory_weights(mesh, eligible)
+        else:
+            indices = {p.material_index for p in mesh.polygons}
         active = False
-        for index in {p.material_index for p in mesh.polygons}:
+        for index in indices:
             mat = mesh.materials[index] if index < len(mesh.materials) else None
             if not mat:
                 continue
             if mat not in bound:
                 bound[mat] = False
-                if any(PARENT.search(props) for props in material_chain(mat.name)):
+                if accessory or any(PARENT.search(props) for props in material_chain(mat.name)):
                     detail = textures(mat.name).get("Packed detail")
-                    if detail and mat.use_nodes and mat.surface_render_method != "BLENDED":
+                    if (detail or accessory) and mat.use_nodes and mat.surface_render_method != "BLENDED":
                         bound[mat] = bind_material(mat, detail)
                     else:
                         warn(f"{mat.name}：缺少可用于身体描边的 DI 贴图或不透明渲染通道")
             active |= bound[mat]
         if active:
-            uv = np.empty((len(mesh.loops), 2), dtype=np.float32)
-            mesh.uv_layers[1].uv.foreach_get("vector", uv.ravel())
+            if not accessory:
+                uv = np.empty((len(mesh.loops), 2), dtype=np.float32)
+                mesh.uv_layers[1].uv.foreach_get("vector", uv.ravel())
+                weights = body_weights(uv)
             attr = mesh.attributes.new(WEIGHTS, "FLOAT_VECTOR", "CORNER")
-            attr.data.foreach_set("vector", body_weights(uv).ravel())
+            attr.data.foreach_set("vector", weights.ravel())
     return sorted(mat.name for mat in bound if bound[mat])
 
 
@@ -90,7 +139,16 @@ def bind_material(mat, detail):
     uv = node("ShaderNodeSeparateXYZ", 200, 0)
     link(attr.outputs["Vector"], uv.inputs[0])
     packed = node("ShaderNodeTexImage", 0, -300)
-    packed.image = bpy.data.images.load(str(detail), check_existing=True)
+    if detail:
+        packed.image = bpy.data.images.load(str(detail), check_existing=True)
+    else:
+        # A few original accessories have no DI. Opaque alpha suppresses painted
+        # interior lines while keeping silhouette and depth discontinuities.
+        name = "BP Accessory Neutral DI"
+        packed.image = bpy.data.images.get(name) or bpy.data.images.new(name, width=2, height=2, alpha=True)
+        packed.image.generated_color = (1., 1., 1., 1.)
+        if not packed.image.packed_file:
+            packed.image.pack()
     packed.image.colorspace_settings.name = "Non-Color"
     packed.image.alpha_mode = "CHANNEL_PACKED"
     keep = node("ShaderNodeMath", 300, -280)

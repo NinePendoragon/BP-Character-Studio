@@ -208,7 +208,11 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
     if slot not in ("upper", "lower"):
         shoe_mask = 0.
     source = (asset.parent / model["buffers"][0]["uri"]).read_bytes() if glove_mask or shoe_mask else None
-    prepared = (has_outline or glove_upper) and prepare(model, asset.parent, glove_upper, head_back=slot == "head_back")
+    accessory = slot.startswith("accessory") or (
+        slot == "hair" and mod_mesh(asset)
+        and any("_acc_" in m.get("name", "").lower() for m in model.get("materials", [])))
+    prepared = (has_outline or glove_upper or accessory) and prepare(
+        model, asset.parent, glove_upper, head_back=slot == "head_back", accessory=accessory, export=export)
     if slot == "shoes" and outer_parts and asset.stem == "SK_CH_F000_sho_cmn_002":
         from clothing_fit import fit_boot_buckle
         raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()

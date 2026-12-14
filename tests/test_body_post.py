@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
@@ -50,6 +50,72 @@ class BodyOutlineTests(unittest.TestCase):
             obj.data.attributes.new.assert_called_once_with(WEIGHTS, "FLOAT_VECTOR", "CORNER")
             _, data = obj.data.attributes.new.return_value.data.foreach_set.call_args.args
             np.testing.assert_allclose(data.reshape(3, 3), [expected] * 3)
+
+    def accessory(self, slot, materials, *, uv=True, hull=None):
+        from ear_outline import ACCESSORY_HULL
+        obj = Mock(type="MESH")
+        obj.get.return_value = slot
+        mesh = obj.data
+        mesh.materials = materials
+        size = len(materials) * 3
+        mesh.loops = MagicMock()
+        mesh.loops.__len__.return_value = size
+        mesh.loops.foreach_get.side_effect = lambda _, dst: np.copyto(dst, np.arange(size, dtype=np.int32))
+        mesh.polygons = MagicMock()
+        mesh.polygons.__len__.return_value = len(materials)
+        def polygons(key, dst):
+            dst[:] = 3 if key == "loop_total" else np.arange(len(materials))
+        mesh.polygons.foreach_get.side_effect = polygons
+        mesh.uv_layers = [Mock(), Mock()] if uv else [Mock()]
+        if uv:
+            mesh.uv_layers[1].uv.foreach_get.side_effect = lambda _, dst: dst.__setitem__(slice(None), [.75, .2] * size)
+        mesh.attributes.get.return_value = None
+        if hull is not None:
+            attr = Mock(data=MagicMock())
+            attr.data.__len__.return_value = size
+            attr.data.foreach_get.side_effect = lambda _, dst: np.copyto(dst, np.repeat(hull, 3).astype(np.float32))
+            mesh.attributes.get.side_effect = lambda k: attr if k == ACCESSORY_HULL else None
+        with patch("body_post.textures", return_value={"Packed detail": "original_DI"} if uv else {}), \
+             patch("body_post.bind_material", return_value=True) as bind:
+            bound = mark_body_surfaces(SimpleNamespace(objects=[obj]))
+        if not bound:
+            mesh.attributes.new.assert_not_called()
+            return bound, None, bind
+        args = mesh.attributes.new.return_value.data.foreach_set.call_args.args
+        return bound, args[1].reshape(-1, 3), bind
+
+    def ornament(self, name, family="Armor", embedded=False, blend=False, lens=False):
+        mat = Mock(use_nodes=True, surface_render_method="BLENDED" if blend else "DITHERED")
+        mat.name = name
+        mat.get.side_effect = {"bp_accessory_family": family, "bp_embedded_accessory": embedded,
+                               "bp_glasses": lens}.get
+        return mat
+
+    def test_backpack_keeps_opaque_ink_and_skips_translucency_and_lens(self):
+        pack = self.ornament("M_CH_C000_acc_bdb_bcp_002_000", "Costume")
+        bound, data, bind = self.accessory("accessory2", [
+            pack, self.ornament("transparent", blend=True), self.ornament("lens", lens=True),
+            self.ornament("glow", "WeaponBlend")])
+        self.assertEqual(bound, [pack.name])
+        bind.assert_called_once_with(pack, "original_DI")
+        np.testing.assert_allclose(data[:3], [[.75, .8, 0.]] * 3)
+        self.assertFalse(data[3:].any())
+
+    def test_mod_hair_only_binds_embedded_ornaments_without_a_native_shell(self):
+        shell = self.ornament("M_CH_C000_acc_hdt_orn_000_000", embedded=True)
+        mats = [self.ornament("hair"), self.ornament("horn", embedded=True), shell]
+        bound, data, _ = self.accessory("hair", mats, hull=[0,0,0, 1,1,1, 1,0,0])
+        self.assertEqual(bound, [shell.name])
+        self.assertFalse(data[:6, 0].any())
+        np.testing.assert_allclose(data[6:], [[.75, .8, 0.]] * 3)
+        self.assertFalse(self.accessory("hair", mats[:1])[0])
+
+    def test_unpainted_port_uses_neutral_ink_and_skips_fully_backed_surfaces(self):
+        mat = self.ornament("port")
+        _, data, bind = self.accessory("accessory1", [mat], uv=False)
+        bind.assert_called_once_with(mat, None)
+        np.testing.assert_allclose(data, [[1., .5, 0.]] * 3)
+        self.assertFalse(self.accessory("accessory1", [mat], hull=[1,1,1])[0])
 
     def test_partial_body_coverage_does_not_add_ink_at_the_jaw(self):
         try:

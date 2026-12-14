@@ -15,6 +15,16 @@ float3 bodyInk(float3 pigment, float distanceToEye, float shadow) {
     return .5 * (float3(.04,.02,.022) * strength + saturate((pigment-.21)/.79) * (1-.5*shadow));
 }
 
+#if defined(BP_NATIVE_ACCESSORY) || defined(BP_SURFACE_INK)
+sampler2D _AccessoryMask;
+float4 _AccessoryGlow, _AccessoryGlow2;
+float3 bpAccessoryEmission(float2 uv) {
+    if (!any(_AccessoryGlow.rgb) && !any(_AccessoryGlow2.rgb)) return 0;
+    float2 masks = tex2D(_AccessoryMask, uv).ba;
+    return masks.x * _AccessoryGlow.rgb + masks.y * _AccessoryGlow2.rgb;
+}
+#endif
+
 #if defined(BP_NATIVE_HAIR)
 sampler2D _HairDI, _HairHI;
 float4 _HairDI_TexelSize, _HairHI_TexelSize, _HairFresnel;

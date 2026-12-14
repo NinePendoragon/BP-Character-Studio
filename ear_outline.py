@@ -6,10 +6,11 @@ import numpy as np
 
 from face_outline import outline_material
 from hair_outline import ACCESSORY_MATERIAL, PROFILE_MATERIALS, WEIGHTS
-from materials import material_chain, material_scalar
+from materials import hair_extension, material_chain, material_scalar
 
 PREFIX = "BP outline "
 EAR_REGION = "_BP_EAR_REGION"
+ACCESSORY_HULL = "_BP_ACCESSORY_HULL"
 
 
 def ear_region(points, uv, triangles, hull_keys):
@@ -46,14 +47,14 @@ def style(material):
     return None
 
 
-def append_vectors(model, binary, values, *, bounds=False):
+def append_vectors(model, binary, values, *, bounds=False, indices=False):
     binary.extend(bytes(-len(binary) % 4))
     offset = len(binary)
-    binary.extend(values.astype("<f4").tobytes())
+    binary.extend(values.astype("<u4" if indices else "<f4").tobytes())
     view = len(model["bufferViews"])
     model["bufferViews"].append({"buffer": 0, "byteOffset": offset,
-                                 "byteLength": len(binary) - offset, "target": 34962})
-    acc = {"bufferView": view, "componentType": 5126, "count": len(values),
+                                 "byteLength": len(binary) - offset, "target": 34963 if indices else 34962})
+    acc = {"bufferView": view, "componentType": 5125 if indices else 5126, "count": len(values),
            "type": "SCALAR" if values.ndim == 1 else "VEC3"}
     if bounds:
         acc.update(min=values.min(0).tolist(), max=values.max(0).tolist())
@@ -61,14 +62,59 @@ def append_vectors(model, binary, values, *, bounds=False):
     return len(model["accessors"]) - 1
 
 
-def prepare_shells(model, source, *, head_back=False, static_accessory=False):
+def add_extension_shells(model, mesh, source, binary, export):
+    """HairExte uses hair UVs and cannot use the equipment post pass."""
+    from gltf_arrays import array
+
+    name = "M_CH_Outline_har_C000"
+    material = None
+    for prim in list(mesh["primitives"]):
+        attrs = prim["attributes"]
+        if ("material" not in prim or "indices" not in prim or prim.get("mode", 4) != 4
+                or prim.get("targets") or not {"POSITION", "NORMAL"} <= attrs.keys()):
+            continue
+        if not hair_extension(model["materials"][prim["material"]].get("name", "")):
+            continue
+        settings = style(name)
+        if not settings and export:
+            export("/Game/Character/Common/Material/Outline/" + name)
+            style.cache_clear()
+            settings = style(name)
+        if not settings:
+            from paths import warn
+            warn(f"发饰缺少 {name} 参数，无法补全轮廓")
+            return
+        definition, width, power = settings
+        if material is None:
+            material = len(model["materials"])
+            model["materials"].append(definition)
+        if not binary:
+            binary.extend(source)
+        points = array(model, source, attrs["POSITION"])
+        normals = array(model, source, attrs["NORMAL"])
+        faces = array(model, source, prim["indices"]).reshape(-1, 3)
+        # The matching native ahg shells use RGB (127, 255, 255).
+        weights = np.ones_like(points)
+        weights[:, 0] = 127 / 255
+        points += normals * (weights[:, :1] * width * power)
+        shell = {k: v for k, v in attrs.items() if k.startswith(("TEXCOORD_", "WEIGHTS_", "JOINTS_"))}
+        shell["POSITION"] = append_vectors(model, binary, points, bounds=True)
+        shell["NORMAL"] = append_vectors(model, binary, -normals)
+        shell[WEIGHTS] = append_vectors(model, binary, weights)
+        indices = append_vectors(model, binary, faces[:, ::-1].ravel(), indices=True)
+        mesh["primitives"].append(dict(material=material, attributes=shell, indices=indices))
+
+
+def prepare_shells(model, source, *, head_back=False, static_accessory=False, accessory=False, export=None):
     from face_surface import array
 
     materials = model["materials"]
     new_materials = {}
     binary = bytearray()
+    accessory = accessory or static_accessory
     for mesh in model["meshes"]:
         ear_keys = set()
+        hull_points = set()
         for prim in mesh["primitives"]:
             if "material" not in prim:
                 continue
@@ -86,13 +132,18 @@ def prepare_shells(model, source, *, head_back=False, static_accessory=False):
                 weights = colors[:, :3].astype(np.float32)
                 if colors.dtype.kind != "f":
                     weights /= np.iinfo(colors.dtype).max
-            elif static_accessory and name.casefold() == ACCESSORY_MATERIAL:
-                # An unpainted static shell has no color stream. Use white for its
+            elif accessory and name.casefold() == ACCESSORY_MATERIAL:
+                # An unpainted accessory shell has no color stream. Use white for its
                 # vertex mask (full width, no depth shift), never for the ink color.
                 weights = np.ones((len(positions), 3), dtype=np.float32)
             else:
                 continue
             red = weights[:, :1]
+            if accessory and "indices" in prim:
+                # Match the original bind positions before displacing the hull.
+                # Skeletal sections can share a position buffer, so only take used vertices.
+                used = np.unique(array(model, source, prim["indices"]))
+                hull_points.update(map(tuple, positions[used].round(5)))
             if head_back and "TEXCOORD_0" in attrs:
                 uv = array(model, source, attrs["TEXCOORD_0"])
                 used = np.unique(array(model, source, prim["indices"]))
@@ -108,6 +159,21 @@ def prepare_shells(model, source, *, head_back=False, static_accessory=False):
                 new_materials[name] = len(materials)
                 materials.append(definition)
             prim["material"] = new_materials[name]
+        if hull_points:
+            for prim in mesh["primitives"]:
+                attrs = prim["attributes"]
+                if "POSITION" not in attrs or "material" not in prim:
+                    continue
+                name = materials[prim["material"]].get("name", "")
+                if name.startswith(PREFIX) or name.lower().startswith("m_ch_outline_"):
+                    continue
+                points = array(model, source, attrs["POSITION"])
+                covered = np.array([tuple(p) in hull_points for p in points.round(5)])
+                if covered.any():
+                    # Blender 4.4 needs the same float3 layout as the shell weights.
+                    attrs[ACCESSORY_HULL] = append_vectors(model, binary, np.repeat(covered[:, None], 3, axis=1))
+        elif accessory and not static_accessory:
+            add_extension_shells(model, mesh, source, binary, export)
         if ear_keys:
             for prim in mesh["primitives"]:
                 if "_skin_" not in materials[prim.get("material", 0)].get("name", "").lower():
@@ -129,7 +195,7 @@ def prepare_shells(model, source, *, head_back=False, static_accessory=False):
     return source
 
 
-def prepare(model, folder, glove_upper=None, *, head_back=False):
+def prepare(model, folder, glove_upper=None, *, head_back=False, accessory=False, export=None):
     if len(model["buffers"]) != 1:
         return False
     source = (folder / model["buffers"][0]["uri"]).read_bytes()
@@ -140,7 +206,7 @@ def prepare(model, folder, glove_upper=None, *, head_back=False):
         source, vertices, gap = align_glove_ring(load(glove_upper), (model, source))
         if vertices:
             print(f"Wrist skin: aligned {vertices} bind vertices, largest correction {gap*1000:.4f} mm", flush=True)
-    binary = prepare_shells(model, source, head_back=head_back)
+    binary = prepare_shells(model, source, head_back=head_back, accessory=accessory, export=export)
     if binary is original:
         return False
     model["buffers"][0] = {"byteLength": len(binary),

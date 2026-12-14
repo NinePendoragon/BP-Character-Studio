@@ -720,15 +720,22 @@ def bake(obj, dest):
                         brow_image = split.inputs[0].links[0].from_node.image
                         brow_color = list(fold.inputs[1].default_value[:3])
         if mat in used:
+            surface = ink_material(tree, mesh, dest, f"BP_Post_{len(ink)}", write_native_map, ink_maps)
+            if surface and mat.get("bp_accessory_family"):
+                surface["accessoryInk"] = True
             if mat.get("bp_accessory_effects"):
                 effects = json.loads(mat["bp_accessory_effects"])
-                effects["slot"] = f"BP_Accessory_{len(accessories)}"
+                effects["slot"] = surface["slot"] if surface else f"BP_Accessory_{len(accessories)}"
                 mask = next((n.image for n in tree.nodes if n.label == "BP Specular mask"), None)
                 if mask and (any(effects["glow"]) or any(effects["glow2"])):
                     effects["accessoryMask"] = write_native_map(mask, dest, effects["slot"] + "_SP")
-                accessories[mat] = effects
-                # Coverage is handled in the dedicated transparent pass, not the atlas cutoff.
-                alpha, opacity = None, 1.
+                if surface:
+                    # An opaque luminous ornament has one FBX slot for both ink and SP emission.
+                    surface.update(effects)
+                else:
+                    accessories[mat] = effects
+                    # The dedicated pass controls coverage for translucent accessories.
+                    alpha, opacity = None, 1.
             if mat.get("bp_accessory_family"):
                 detail = tree.nodes.get("BP garment shadow visibility")
                 if detail is not None:
@@ -746,7 +753,6 @@ def bake(obj, dest):
                 eye = native_eye_material(tree, shader, dest, len(eyes))
             if eye:
                 eyes[mat] = eye
-            surface = ink_material(tree, mesh, dest, f"BP_Post_{len(ink)}", write_native_map, ink_maps)
             if surface:
                 detail = tree.nodes.get("BP garment shadow visibility")
                 if detail is not None and "bodyDI" in surface:

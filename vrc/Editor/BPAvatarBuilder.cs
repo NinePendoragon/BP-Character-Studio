@@ -367,6 +367,13 @@ public static class BPAvatarBuilder
             var material = new Material(body);
             if (source.atlasOpaque && string.IsNullOrEmpty(source.lash) && string.IsNullOrEmpty(source.iris))
                 material.SetFloat("_AtlasOpaque", 1);
+            // Both the accessory and surface ink passes can carry SP emission.
+            if (!string.IsNullOrEmpty(source.accessoryMask))
+            {
+                material.SetTexture("_AccessoryMask", ImportNativeMap(dir, source.accessoryMask, false));
+                material.SetVector("_AccessoryGlow", new Vector4(source.glow[0], source.glow[1], source.glow[2], 0));
+                material.SetVector("_AccessoryGlow2", new Vector4(source.glow2[0], source.glow2[1], source.glow2[2], 0));
+            }
             if (!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI))
             {
                 material.EnableKeyword("BP_SURFACE_INK");
@@ -401,12 +408,6 @@ public static class BPAvatarBuilder
             {
                 material.EnableKeyword("BP_NATIVE_ACCESSORY");
                 material.SetFloat("_AccessoryOpacity", source.opacity);
-                if (!string.IsNullOrEmpty(source.accessoryMask))
-                {
-                    material.SetTexture("_AccessoryMask", ImportNativeMap(dir, source.accessoryMask, false));
-                    material.SetVector("_AccessoryGlow", new Vector4(source.glow[0], source.glow[1], source.glow[2], 0));
-                    material.SetVector("_AccessoryGlow2", new Vector4(source.glow2[0], source.glow2[1], source.glow2[2], 0));
-                }
                 if (source.blend)
                 {
                     material.SetOverrideTag("RenderType", "Transparent");

@@ -90,8 +90,6 @@ Shader "BP Character Studio/PC Toon" {
             float4 _MainTex_TexelSize;
             sampler2D _LashCoverage, _IrisDiffuse, _IrisSpec;
             float4 _IrisEmission;
-            sampler2D _AccessoryMask;
-            float4 _AccessoryGlow, _AccessoryGlow2;
             half _AccessoryOpacity;
             float4 _MainTex_ST;
             half _Shade, _Cutoff, _UseShadowPalette;
@@ -220,8 +218,9 @@ Shader "BP Character Studio/PC Toon" {
                 half4 color = half4(lerp(shade, texel.rgb, paletteWeight) * brightness, coverage);
                 #endif
                 #if defined(BP_NATIVE_ACCESSORY)
-                half2 masks = tex2D(_AccessoryMask, i.nativeUV.xy).ba;
-                color.rgb += masks.x * _AccessoryGlow.rgb + masks.y * _AccessoryGlow2.rgb;
+                color.rgb += bpAccessoryEmission(i.nativeUV.xy);
+                #elif defined(BP_SURFACE_INK)
+                color.rgb += bpAccessoryEmission(i.lineUV.xy);
                 #endif
                 #if defined(BP_NATIVE_IRIS)
                 half3 glint = tex2D(_IrisSpec, i.nativeUV.xy).a * _IrisEmission.rgb * _IrisEmission.w;

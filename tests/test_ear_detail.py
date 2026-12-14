@@ -3,11 +3,49 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ear_outline import EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
+from ear_outline import ACCESSORY_HULL, EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
 from face_surface import array
 
 
 class EarRegionTests(unittest.TestCase):
+    def test_accessory_shell_matches_only_indexed_bind_points(self):
+        doc = {"bufferViews": [], "accessors": [],
+               "materials": [{"name": "ornament"}, {"name": "M_CH_Outline_acc"}]}
+        data = bytearray()
+        xyz = np.array([[0,0,0], [1,0,0], [0,1,0], [0,0,1]])
+        attrs = {"POSITION": append_vectors(doc, data, xyz),
+                 "NORMAL": append_vectors(doc, data, np.tile([0,0,1], (4,1)))}
+        surface = dict(material=0, attributes=attrs, indices=append_vectors(
+            doc, data, np.array([0,1,2, 0,1,3]), indices=True))
+        shell = dict(material=1, attributes=attrs.copy(), indices=append_vectors(
+            doc, data, np.array([2,1,0]), indices=True))
+        doc["meshes"] = [dict(primitives=[surface, shell])]
+        with patch("ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_acc"}, .0003, 1.)):
+            binary = prepare_shells(doc, bytes(data), accessory=True)
+        np.testing.assert_array_equal(array(doc, binary, attrs[ACCESSORY_HULL])[:, 0], [1,1,1,0])
+        np.testing.assert_array_equal(array(doc, binary, attrs["POSITION"]), xyz)
+        np.testing.assert_array_equal(array(doc, binary, shell["attributes"][WEIGHTS]), np.ones((4,3)))
+
+    def test_missing_hair_extension_shell_preserves_skin_and_reverses_winding(self):
+        doc = {"bufferViews": [], "accessors": [], "materials": [{"name": "extension"}]}
+        data = bytearray()
+        xyz = np.eye(3)
+        attrs = {"POSITION": append_vectors(doc, data, xyz),
+                 "NORMAL": append_vectors(doc, data, xyz), "JOINTS_0": 7, "WEIGHTS_0": 8}
+        surface = dict(material=0, attributes=attrs, indices=append_vectors(
+            doc, data, np.array([0,1,2]), indices=True))
+        doc["meshes"] = [dict(primitives=[surface])]
+        with patch("ear_outline.hair_extension", return_value=True), \
+             patch("ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_har_C000"}, .0007, 1.)):
+            binary = prepare_shells(doc, bytes(data), accessory=True)
+        original, shell = doc["meshes"][0]["primitives"]
+        self.assertIs(original, surface)
+        a = shell["attributes"]
+        self.assertEqual((a["JOINTS_0"], a["WEIGHTS_0"]), (7,8))
+        np.testing.assert_array_equal(array(doc, binary, shell["indices"]).ravel(), [2,1,0])
+        np.testing.assert_array_equal(array(doc, binary, a["NORMAL"]), -xyz)
+        np.testing.assert_allclose(array(doc, binary, a["POSITION"]), xyz * (1 + .0007*127/255))
+
     def test_unpainted_accessory_uses_full_width_only_on_native_static_shell(self):
         for material, static, painted in (("M_CH_Outline_acc", True, False),
                                           ("M_CH_Outline_acc", True, True),
