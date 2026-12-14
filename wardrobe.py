@@ -509,8 +509,8 @@ def finger_anchor(part, original):
 
 def read_character(source, index, digest):
     if source.suffix.lower() == ".json":
-        from save_input import appearances
-        rows = appearances(source, digest)
+        from save_input import character_records
+        rows = character_records(source, digest)
         if not 1 <= index <= len(rows):
             raise ValueError("请选择单个角色")
         return rows[index-1]
@@ -520,7 +520,9 @@ def read_character(source, index, digest):
         raise ValueError("请选择 Studio 角色 .blend 或 JSON 存档")
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
     validate_scene(bpy.context.scene, bpy.data, False)
-    return json.loads(bpy.context.scene["bp_appearance"])
+    scene = bpy.context.scene
+    identity = (scene.get("bp_character_slot", 0), scene.get("bp_character_name", ""))
+    return json.loads(scene["bp_appearance"]), identity
 
 
 # Relative key energy and RGB response for the fitting room's five display conditions.
@@ -615,7 +617,7 @@ def worker(source, folder, index, digest, language):
     os.environ.update(BP_ACCESSORIES="1", BP_EXPORT_VRC="0", BP_GAME_ACTIONS="0")
     from save_colors import refresh_fabric
     recipes = {}
-    original = read_character(source, index, digest)
+    original, identity = read_character(source, index, digest)
 
     def load_catalog(explicit=None):
         data, categories = catalogue(original, language, source, explicit)
@@ -679,7 +681,7 @@ def worker(source, folder, index, digest, language):
                 recipes.clear()
                 actions = request.get("actions") is True
                 os.environ["BP_GAME_ACTIONS"] = "1" if actions else "0"
-                model = character.export_character(appearance, stem)
+                model = character.export_character(appearance, stem, identity=identity)
                 notes = sorted(quality_notes)
                 if action == "vrc":
                     from vrc.studio_export import export_package

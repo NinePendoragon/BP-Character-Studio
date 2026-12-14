@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -272,14 +273,51 @@ def is_capsule(hull):
     return not hull.get("plane") and hull.get("radius", 0) > 0 and hull.get("a") != hull.get("b")
 
 
-def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_gaze=False):
+def export_identity(scene, model, digest, actions, fixed_gaze):
+    """Use the source model time so converting the same blend reuses its Unity folder."""
+    from datetime import datetime
+
+    stem = model.stem
+    match = re.search(r"-(\d{8}-\d{6})-\d{6}-outline-(on|off)$", stem)
+    stamp = match[1] if match else datetime.fromtimestamp(model.stat().st_mtime).strftime("%Y%m%d-%H%M%S")
+    slot = scene.get("bp_character_slot")
+    name = scene.get("bp_character_name")
+    # Older blends only have a filename. Preserve its trailing role number.
+    if not isinstance(name, str) or not name.strip():
+        name = stem[:match.start()] if match else stem
+        if isinstance(slot, int) and slot:
+            name = name.removesuffix(f"-{slot}")
+    # Unity's .NET path check works on UTF-16 code units.
+    name = re.sub(r"[^\w-]+", "_", "".join(c for c in name if ord(c) <= 0xffff)).strip("_-") or "Avatar"
+    prefix = f"{slot:02d}-" if type(slot) is int and 0 < slot <= 9999 else ""
+    short = name if len(name) <= 14 else name[:9] + "_" + name[-4:]
+    label = prefix + short + "_" + stamp[2:]
+    mode = "Actions" if actions else "Model"
+    if fixed_gaze:
+        mode += "-Fixed"
+    return {"name": f"{label}-{digest[:6]}-{mode}", "displayName": prefix + name[:48],
+            "modelTime": stamp, "actions": actions, "label": label}
+
+
+def package_path(folder, identity):
+    # Conversions of a read-only source must never overwrite earlier output.
+    base = "BP-" + identity["name"] + "-VRC"
+    path = folder / (base + ".unitypackage")
+    n = 1
+    while path.exists():
+        n += 1
+        path = folder / f"{base}-{n}.unitypackage"
+    return path
+
+
+def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_gaze=False, identity=None):
     from vrc.package_tryon import ROOT, write_assets
     # Use the same script GUIDs as the earlier trial, with independent model data.
     assets = {ROOT + "/Editor/" + p.name: p for p in (HERE / "Editor").glob("*.cs")
               if p.name not in {"BPCharacterOneTryOn.cs", "BPRefreshLegacyAssets.cs"}}
     for pattern in ("*.shader", "*.cginc", "*.lilcontainer", "*.lilblock"):
         assets.update({ROOT + "/" + p.name: p for p in HERE.glob(pattern)})
-    label = "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
+    label = identity["label"] if identity else "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
     mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
     # Unity reopens an existing TryOn scene without rebuilding its mesh or Cloth.
     surface = "surface3"
@@ -345,6 +383,9 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     # A previously generated PC Toon scene skips material creation on reopen.
     folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}-lil-{mode}-{surface}"
     manifest = {"name": model_name}
+    if identity:
+        manifest = {k: v for k, v in identity.items() if k != "label"}
+        manifest.update(modelCode=digest[:6], outlines=bool(ink or (stage / "Outline.json").is_file()))
     if fixed_gaze:
         manifest["fixedGaze"] = True
     if limb_coverage:
@@ -414,15 +455,11 @@ def export_package(model, actions, *, output=None):
         add_missing_jump(controls, parts, appearance, CACHE, umodel(), PAK_DIR)
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    suffix = "-VRC-Actions" if actions else "-VRC"
-    if output is None:
-        target = model.with_name(model.stem + suffix + ".unitypackage")
-    else:
-        # The source may be outside Studio or read-only. Give each conversion its own result.
-        from datetime import datetime
-        output.mkdir(exist_ok=True, parents=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        target = output / f"{model.stem[:48]}-{stamp}{suffix}.unitypackage"
+    fixed_gaze = os.environ.get("BP_FIXED_GAZE") == "1"
+    identity = export_identity(scene, model, digest, actions, fixed_gaze)
+    folder = output if output is not None else model.parent
+    folder.mkdir(exist_ok=True, parents=True)
+    target = package_path(folder, identity)
     with TemporaryDirectory(dir=target.parent, prefix=".bp-vrc-") as temp:
         stage = Path(temp) / "Avatar"
         main(destination=stage, command_pack=actions)
@@ -445,6 +482,6 @@ def export_package(model, actions, *, output=None):
         progress("封装 Unity 试穿包")
         report = json.loads(scene.get("bp_export_report", "{}"))
         pack_scene(stage, target, model.stem, digest, limb_coverage=report.get("limb_coverage"),
-                   fixed_gaze=os.environ.get("BP_FIXED_GAZE") == "1")
+                   fixed_gaze=fixed_gaze, identity=identity)
     print("已保存 VRChat PC 试穿包：" + str(target), flush=True)
     return target, notes

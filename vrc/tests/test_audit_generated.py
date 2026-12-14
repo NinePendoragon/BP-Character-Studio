@@ -23,6 +23,14 @@ class UnityAuditTest(unittest.TestCase):
             Path(str(path) + ".meta").write_text("guid: " + key*32 + "\n", encoding="utf-8")
         return path
 
+    def test_named_scene_uses_its_matching_prefab_after_a_retry(self):
+        name = "02-小蓝_261214-130000-123abc-Actions"
+        self.put("StudioExport.json", json.dumps(dict(name=name, displayName="02-小蓝")))
+        self.put("TryOn-" + name + ".unity", "m_SourcePrefab: {fileID: 100100000, guid: " + "c"*32 + ", type: 3}")
+        self.put("BP-" + name + ".prefab", "", "b")
+        self.put("BP-" + name + " 1.prefab", "", "c")
+        self.assertEqual(audit(self.root)["prefab"], "BP-" + name + " 1.prefab")
+
     def test_retry_follows_saved_prefab_and_detects_bad_active_ink(self):
         self.put("BP Character 1 1.prefab", "propertyPath: m_Materials.Array.data[0]\n  value: \n"
                  "  objectReference: {fileID: 2100000, guid: " + "c"*32 + ", type: 2}", "a")

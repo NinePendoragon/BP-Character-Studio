@@ -86,7 +86,7 @@ Portraits use the following priority order.
 2. **Local image.** Place images beside the save. For `personal.json`, use `personal.1.png`, `personal.2.jpg` and so on. Number exportable characters from 1 and rename images if the order changes. Each image can be up to 4 MiB.
 3. **Rendered preview.** Select a character or **All characters**, then click **Generate previews**. Studio renders locally with Blender, UModel and the game assets. You can leave both package options off. Previews in `.c/p` are keyed by save contents and character number. Studio also reads `character-cache/portraits`. Regenerate previews after editing the save. Lighting and expressions may differ from the game.
 
-## Wardrobe · v0.1.3-beta.9
+## Wardrobe · v0.1.3-beta.10
 
 **Accessory outlines**　Backpacks and opaque ornaments, including the shell ornament embedded in a modded hairstyle, now use the game’s outline weights. Existing outlines are preserved and transparent lenses stay clear. Enable game outlines and export again from the save. For VRChat, generate a new full package and open the new `surface25` avatar folder in Unity.
 
@@ -165,9 +165,9 @@ Use a Studio-generated file with its character data intact. Preserve `Character`
 ## Try on the avatar in VRChat on PC
 
 1. Open a Windows PC Avatars project in VCC. Drag the new `.unitypackage` into Unity’s Project window, click **Import** and wait for compilation.
-2. Choose **Tools → BP Character Studio → 打开导出的 VRChat 角色** (open exported avatar). If you have imported several characters, first select the correct folder under `Assets/BPCharacterStudio/Exports`.
+2. Choose **Tools → BP Character Studio → 打开导出的 VRChat 角色**. For multiple packages, search by character name, slot or the six-character code in the package filename. Check the model time, actions, gaze and outline settings. Choose **创建角色** to build or **打开场景** to reopen a scene. **定位** locates the folder in Project.
 3. Studio creates a test scene the first time. Open **VRChat SDK → Show Control Panel → Builder**, select the avatar and run **Build & Test**. This tests locally without automatically uploading the avatar.
-4. Later, open `TryOn.unity` in the avatar folder. After changing outfits or settings, select the folder for the new package to avoid reopening an older scene.
+4. New scene names start with `TryOn-` and include the character, time and short code. The picker also opens legacy `TryOn.unity` scenes. Export from the original save again to include the character name.
 
 **Gaze.** The launcher enables **Lock gaze and keep blinking** by default. The eyes face forward relative to the head in desktop and VR modes. Blinking and expressions still work. Clear this option for automatic gaze or eye tracking. Each setting creates its own scene. Fixed-gaze folder names include `-fixed-`.
 

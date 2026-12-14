@@ -1,6 +1,6 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
-v0.1.3-beta.9 试衣与染色
+v0.1.3-beta.10 试衣与染色
 - 背包和「人鱼的雅趣」等不透明饰品现在使用游戏的描边权重，也支持嵌入 MOD 发型的饰品。已有原生描边的区域保留原线条，透明镜片不加描边。请勾选「使用游戏原版描边」并从存档重新导出。VRChat 用户请重新生成完整试穿包，在 Unity 中打开本次带 surface25 的角色目录。
 - 从存档导出时默认勾选「渲染（捏脸日光着色）」。关闭后 .blend 使用基础材质，保留贴图、染色和妆容。描边单独控制。导出器会记住选择，试衣另存模型时也会沿用。生成头像、试衣预览和 VRChat 转包不受影响。
 - 新建 VRChat 角色使用 lilToon 捏脸日光，试穿包内置离线安装选项。桌面跳跃时头部跟随动作。请重新生成带动作的试穿包，在 Unity 打开带 -lil- 的新目录。
@@ -67,7 +67,7 @@ VRChat PC 试穿包会为匹配的物理骨链生成 PhysBone，无需勾选动�
 
 VRChat PC 试穿（测试功能）
 生成试穿包只需下方的 Blender、UModel、游戏资源和角色存档或已有的 Studio 角色 .blend。导入试穿时再准备 VRChat Creator Companion（VCC）、Windows PC Avatars 项目、Unity 2022.3.22f1 和 VRChat PC 客户端。参考工程使用 VRChat SDK - Avatars 3.10.6。可使用桌面模式。Unity 版本参见 https://creators.vrchat.com/sdk/upgrade/current-unity-version/
-导入 .unitypackage 时请保留所有着色器及编辑器脚本。若有多个导出，在 Unity Project 的 Assets/BPCharacterStudio/Exports 下选中本次导出的文件夹。
+导入 .unitypackage 时请保留所有着色器及编辑器脚本。导入多个包时，可在“打开导出的 VRChat 角色”中按名字、编号或包名里的六位短码搜索。核对时间、动作、视线和描边后，点击“创建角色”或“打开场景”。旧包可继续打开，需从存档重新导出才能显示角色名。
 新建角色使用 BP Character Studio/lilToon Daylight。项目缺少 lilToon 时，可在首次打开角色时选择离线安装包内的 2.4.1，也可以先用 VCC 安装。若有旧场景，请选择带 -lil- 的新目录。着色器加载失败时会停止创建并提示原因。
 已有场景请在 Hierarchy 选中角色根对象，点击 Tools → BP Character Studio → 着色 → lilToon 捏脸日光。同一菜单可切回 PC Toon。共享材质的实例会一起变化。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。

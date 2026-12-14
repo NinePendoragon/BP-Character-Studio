@@ -16,7 +16,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - **本地图片**。可以把游戏头像与 JSON 放在同一目录。例如 personal.json 对应 personal.1.png 和 personal.2.jpg，按可导出角色从 1 开始编号。换角色顺序后请同步调整文件名。单张图片最大 4 MiB。
 - **模型预览**。选中角色或「全部角色」后点击「生成头像」。使用已配置的 Blender、UModel 和游戏资源在本机渲染，无需制作动作包或 VRChat 包。新预览保存在 `.c/p`，兼容旧目录 `character-cache/portraits`，按存档内容和角色编号区分。修改存档后需重新生成。预览光照和表情可能与游戏不同。
 
-## 试衣与染色 · v0.1.3-beta.9
+## 试衣与染色 · v0.1.3-beta.10
 
 **饰品描边**　背包和「人鱼的雅趣」等不透明饰品现在使用游戏的描边权重，也支持嵌入 MOD 发型的饰品。已有原生描边的区域保留原线条，透明镜片不加描边。请勾选「使用游戏原版描边」并从存档重新导出。VRChat 用户请重新生成完整试穿包，在 Unity 中打开本次带 `surface25` 的角色目录。
 
@@ -162,9 +162,9 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 对于已导入的角色，安装新版编辑器脚本后，退出播放和动画预览，在 Hierarchy 选中角色，选择 **Tools → BP Character Studio → 视线 → 固定视线（保留眨眼）**，保存场景并重新执行 **Build & Test**。可用 **Ctrl+Z** 撤销，或用同一菜单的 **恢复 BP 自动注视** 恢复导出器默认的转动范围。
 
 1. 用 VCC 打开 Windows PC Avatars 项目，将本次导出的 `.unitypackage` 拖进 Unity 的 Project 面板，点击 **Import**，等待脚本编译完成。
-2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。如果导入过多个角色，在 Project 的 `Assets/BPCharacterStudio/Exports` 下选中本次导出的带 `-lil-` 的角色文件夹，再点此菜单。
+2. 选择 **Tools → BP Character Studio → 打开导出的 VRChat 角色**。导入多个试穿包时，按角色名、编号或包名中的六位短码搜索。核对模型时间、动作、视线和描边后，点击 **创建角色** 或 **打开场景**。点击 **定位** 可在 Project 中找到对应目录。
 3. 首次打开会创建试穿场景。打开 **VRChat SDK → Show Control Panel → Builder**，选择本次角色并执行 **Build & Test**。这是本地试穿，不会自动上传角色。
-4. 以后可直接打开该角色目录里的 `TryOn.unity`。换装或修改导出选项后，请选择新包对应的目录，避免打开旧场景。
+4. 新场景以 `TryOn-` 开头，文件名包含角色编号、名字、模型时间和短码。旧包沿用 `TryOn.unity`。只导入编辑器更新即可选择旧包。要显示存档里的角色名，请用新版从存档重新导出。
 
 ### 动作菜单与坐姿
 

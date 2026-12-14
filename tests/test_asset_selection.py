@@ -42,10 +42,11 @@ class AssetSelectionTests(unittest.TestCase):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         with patch("character.export_character") as export:
             run(path, 2, digest)
-            export.assert_called_once_with(second, "双角色-2")
+            export.assert_called_once_with(second, "双角色-2", identity=(2, ""))
             export.reset_mock()
             run(path)
-            self.assertEqual(export.call_args_list, [call(first, "双角色-1"), call(second, "双角色-2")])
+            self.assertEqual(export.call_args_list, [call(first, "双角色-1", identity=(1, "")),
+                                                     call(second, "双角色-2", identity=(2, ""))])
             export.reset_mock()
             for index in (0, 3):
                 with self.assertRaises(ValueError):
@@ -55,12 +56,26 @@ class AssetSelectionTests(unittest.TestCase):
                 run(path, 1, digest)
             export.assert_not_called()
             run(path, 1)
-            export.assert_called_once_with(first, "双角色")
+            export.assert_called_once_with(first, "双角色", identity=(1, ""))
             export.reset_mock()
             direct = {"gender": 1, "face_type": 2}
             path.write_text(json.dumps(direct))
             run(path, 1)
-            export.assert_called_once_with(direct, "双角色")
+            export.assert_called_once_with(direct, "双角色", identity=(1, ""))
+
+    def test_save_and_wardrobe_share_filtered_character_identity(self):
+        import json
+        from character import run
+        from save_input import appearances
+        from wardrobe import read_character
+        records = {"name": "account", "characters": [
+            {"name": "A", "characreate": {"gender": 0}}, {}, {"name": " 星海 ", "characreate": {"gender": 1}}]}
+        path = self.write("roster.json", json.dumps(records).encode())
+        self.assertEqual(appearances(path), [{"gender": 0}, {"gender": 1}])
+        self.assertEqual(read_character(path, 2, None), ({"gender": 1}, (2, "星海")))
+        with patch("character.export_character") as export:
+            run(path, 2)
+            export.assert_called_once_with({"gender": 1}, "roster-2", identity=(2, "星海"))
 
     def test_unverified_dummy_sections_are_preserved(self):
         import json

@@ -182,11 +182,16 @@ def hand_reference(imported, emotes, samples):
 
 
 def audit(folder, cache=None):
-    scene = (folder / "TryOn.unity").read_text(encoding="utf-8-sig")
+    manifest = folder / "StudioExport.json"
+    info = json.loads(manifest.read_text(encoding="utf-8-sig")) if manifest.is_file() else {}
+    name = info.get("name")
+    named = info.get("displayName") and isinstance(name, str) and re.fullmatch(r"[\w-]{1,72}", name)
+    scene_file = f"TryOn-{name}.unity" if named else "TryOn.unity"
+    scene = (folder / scene_file).read_text(encoding="utf-8-sig")
     links = set(re.findall(r"m_SourcePrefab: \{fileID: 100100000, guid: (\w+)", scene))
-    prefabs = referenced_files(folder, "BP Character 1", ".prefab", links)
+    prefabs = referenced_files(folder, "BP-" + name if named else "BP Character 1", ".prefab", links)
     if len(prefabs) != 1:
-        raise ValueError(f"Expected one BP avatar prefab referenced by TryOn.unity, got {prefabs}")
+        raise ValueError(f"Expected one BP avatar prefab referenced by {scene_file}, got {prefabs}")
     prefab = prefabs[0].read_text(encoding="utf-8-sig")
     controller_guids = set(re.findall(r"animatorController: \{fileID: 9100000, guid: (\w+)", prefab))
     controllers = sorted(p for p in folder.glob("*.controller") if guid(p) in controller_guids)

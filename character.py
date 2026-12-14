@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from save_input import appearances
+from save_input import appearances, character_records
 from studio_progress import progress
 from paths import (CACHE, MODS, PAK_DIR, STUDIO_HOME, asset_index, bind_material, iris_texture_stem,
                    material_dirs, mesh_file, mesh_refs, quality_notes, run_umodel, selected_texture, umodel, warn)
@@ -299,13 +299,14 @@ class CharacterResourceError(ValueError):
 
 
 def run(save, character=None, save_digest=None, *, portraits_only=False):
-    rows = appearances(save, save_digest)
+    rows = character_records(save, save_digest)
     if not rows:
         raise ValueError("存档中没有可导出的角色外观")
     if character is not None and not 1 <= character <= len(rows):
         raise ValueError(f"存档中没有角色 {character}，可选编号为 1–{len(rows)}")
     failures = []
-    for index, appearance in enumerate(rows, 1):
+    for appearance, identity in rows:
+        index = identity[0]
         if character is not None and index != character:
             continue
         progress("匹配角色资源", character=index)
@@ -317,7 +318,7 @@ def run(save, character=None, save_digest=None, *, portraits_only=False):
                 export_character(appearance, stem, portrait=target)
                 print(f"BP_STUDIO_PORTRAIT {index}", flush=True)
             else:
-                export_character(appearance, stem)
+                export_character(appearance, stem, identity=identity)
         except CharacterResourceError as exc:
             failures.append(str(exc))
             print(exc, flush=True)
@@ -351,7 +352,7 @@ def creation_daylight_enabled(portrait, preview_dyes):
     return portrait is not None or preview_dyes is not None or os.getenv("BP_CREATION_DAYLIGHT") != "0"
 
 
-def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
+def export_character(appearance, stem, *, portrait=None, preview_dyes=None, identity=None):
     import bpy
     from ear_outline import style
     style.cache_clear()
@@ -552,6 +553,8 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None):
     bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
     if inner_mesh:
         bpy.context.scene["bp_replaced_inner_mesh"] = inner_mesh
+    if identity:
+        bpy.context.scene["bp_character_slot"], bpy.context.scene["bp_character_name"] = identity
     bpy.context.scene["bp_appearance"] = json.dumps(appearance, ensure_ascii=False)
     bpy.context.scene["bp_unmatched_slots"] = ", ".join(missing)
     if missing:

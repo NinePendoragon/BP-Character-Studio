@@ -1153,6 +1153,7 @@ def main(destination=None, command_pack=False):
             scripts = Path(__file__).parent
             (stage / "Editor").mkdir()
             copy2(scripts / "Editor" / "BPAvatarBuilder.cs", stage / "Editor")
+            copy2(scripts / "Editor" / "BPExportPicker.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPStableGaze.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPFaceNormals.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPHandPoseCheck.cs", stage / "Editor")

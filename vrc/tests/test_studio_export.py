@@ -74,6 +74,51 @@ class PalmMotionTests(unittest.TestCase):
 
 
 class StudioExportTests(unittest.TestCase):
+    def test_export_identity_is_shared_by_package_manifest_and_unity_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            studio.write(stage / "Editor/Commands.json", {"commands": []})
+            model = root / "private-save-2-20261214-194927-058300-outline-on.blend"
+            scene = {"bp_character_name": " 小蓝 /星海 ", "bp_character_slot": 2}
+            digest = "a1b2c3d4e5f6" * 5
+            identity = studio.export_identity(scene, model, digest, True, True)
+            self.assertEqual(identity["name"], "02-小蓝_星海_261214-194927-a1b2c3-Actions-Fixed")
+            target = studio.package_path(root, identity)
+            studio.pack_scene(stage, target, model.stem, digest, identity=identity, fixed_gaze=True)
+            self.assertIn(identity["name"], target.name)
+            with tarfile.open(target) as archive:
+                paths = {archive.extractfile(n).read().decode(): n.split("/")[0]
+                         for n in archive.getnames() if n.endswith("/pathname")}
+                self.assertTrue(any(k.endswith("/Editor/BPExportPicker.cs") for k in paths))
+                key = next(k for k in paths if k.endswith("/StudioExport.json"))
+                self.assertIn("/02-小蓝_星海_261214-194927-a1b2c3d4e5f6-lil-actions-fixed-", key)
+                manifest = json.load(archive.extractfile(paths[key] + "/asset"))
+                self.assertNotIn("private-save", str(manifest))
+                self.assertEqual(manifest["name"], identity["name"])
+                self.assertEqual(manifest["modelTime"], "20261214-194927")
+                self.assertEqual(manifest["modelCode"], "a1b2c3")
+                self.assertFalse(manifest["outlines"])
+                self.assertTrue(manifest["fixedGaze"] and manifest["actions"])
+            self.assertNotEqual(studio.package_path(root, identity), target)
+
+    def test_slot_same_second_modes_and_legacy_names(self):
+        model = Path("personal_new-2-20261214-194927-000005-outline-off.blend")
+        def label(slot=1, digest="123456", actions=False, fixed=False):
+            return studio.export_identity({"bp_character_name": "青", "bp_character_slot": slot},
+                                          model, digest, actions, fixed)["name"]
+        self.assertEqual(len({label(), label(2), label(digest="987654"), label(actions=True), label(fixed=True)}), 5)
+        old = studio.export_identity({}, model, "123456", False, False)
+        self.assertEqual(old["displayName"], "personal_new-2")
+        self.assertTrue(old["name"].endswith("-Model"))
+        with tempfile.TemporaryDirectory() as tmp:
+            renamed = Path(tmp) / "renamed.blend"
+            renamed.touch()
+            scene = {"bp_character_name": '../\\<>:*?|# ' + '月' * 60, "bp_character_slot": 22}
+            name = studio.export_identity(scene, renamed, "123456", True, True)["name"]
+            self.assertRegex(name, r"^22-[\w-]{1,65}$")
+
     def test_jump_variants_and_common_skeleton(self):
         female, common = jump_sources("F"), jump_sources("M")
         self.assertEqual(female["Jump"], "AS_F000_FFF_AIR_Jump_N")

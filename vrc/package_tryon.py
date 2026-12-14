@@ -40,6 +40,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPCharacterOneTryOn.cs": HERE / "Editor/BPCharacterOneTryOn.cs",
         "Editor/BPHandPoseCheck.cs": HERE / "Editor/BPHandPoseCheck.cs",
         "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
+        "Editor/BPExportPicker.cs": HERE / "Editor/BPExportPicker.cs",
         "Editor/BPStableGaze.cs": HERE / "Editor/BPStableGaze.cs",
         "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
         "BPGlasses.shader": HERE / "BPGlasses.shader",

@@ -163,40 +163,58 @@ public static class BPAvatarBuilder
         finally { EditorUtility.ClearProgressBar(); }
     }
 
-    [Serializable] class StudioExport { public string name; public bool fixedGaze; }
+    [Serializable] internal class StudioExport
+    {
+        public string name, displayName, modelTime, modelCode;
+        public bool fixedGaze, actions, outlines;
+
+        // Legacy manifests stored an arbitrary .blend stem. Never use it as an asset path.
+        public string AssetName => !string.IsNullOrEmpty(displayName) && !string.IsNullOrEmpty(name)
+            && System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[\w-]{1,72}\z") ? name : null;
+    }
+
+    internal static StudioExport ReadExport(string dir)
+    {
+        string path = dir + "/StudioExport.json";
+        return File.Exists(path) ? JsonUtility.FromJson<StudioExport>(File.ReadAllText(path)) : null;
+    }
+
+    internal static string ScenePath(string dir, StudioExport studio)
+    {
+        return dir + (studio?.AssetName == null ? "/TryOn.unity" : "/TryOn-" + studio.AssetName + ".unity");
+    }
 
     [MenuItem("Tools/BP Character Studio/打开导出的 VRChat 角色")]
     static void OpenStudioExport()
     {
         const string exports = "Assets/BPCharacterStudio/Exports";
-        var selected = AssetDatabase.GetAssetPath(Selection.activeObject);
-        var dir = File.Exists(selected) ? Path.GetDirectoryName(selected) : selected;
-        if (string.IsNullOrEmpty(dir) || !File.Exists(dir + "/StudioExport.json"))
+        var manifests = Directory.Exists(exports)
+            ? Directory.GetFiles(exports, "StudioExport.json", SearchOption.AllDirectories)
+            : Array.Empty<string>();
+        if (manifests.Length == 0)
         {
-            var manifests = Directory.Exists(exports)
-                ? Directory.GetFiles(exports, "StudioExport.json", SearchOption.AllDirectories)
-                : Array.Empty<string>();
-            if (manifests.Length == 0)
-            {
-                EditorUtility.DisplayDialog("BP Character Studio", "请先导入启动器生成的 .unitypackage。", "确定");
-                return;
-            }
-            if (manifests.Length > 1)
-            {
-                Selection.activeObject = AssetDatabase.LoadAssetAtPath<DefaultAsset>(exports);
-                EditorGUIUtility.PingObject(Selection.activeObject);
-                EditorUtility.DisplayDialog("选择导出的角色", "在 Project 的 Exports 目录里选中要试穿的角色文件夹，再点一次此菜单。", "确定");
-                return;
-            }
-            dir = Path.GetDirectoryName(manifests[0]);
+            EditorUtility.DisplayDialog("BP Character Studio", "请先导入启动器生成的 .unitypackage。", "确定");
+            return;
         }
-        dir = dir.Replace((char)92, '/');
+        if (manifests.Length > 1)
+        {
+            BPExportPicker.ShowExports(manifests);
+            return;
+        }
+        OpenExport(Path.GetDirectoryName(manifests[0]).Replace((char)92, '/'));
+    }
+
+    internal static void OpenExport(string dir)
+    {
         try
         {
-            if (File.Exists(dir + "/TryOn.unity"))
+            var studio = ReadExport(dir);
+            if (studio == null) throw new InvalidDataException("缺少角色信息，请重新导入试穿包。");
+            string path = ScenePath(dir, studio);
+            if (File.Exists(path))
             {
                 if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-                    EditorSceneManager.OpenScene(dir + "/TryOn.unity");
+                    EditorSceneManager.OpenScene(path);
             }
             else CreateScene(dir + "/Avatar.fbx");
         }
@@ -909,6 +927,7 @@ public static class BPAvatarBuilder
         var obj = (GameObject)PrefabUtility.InstantiatePrefab(model, scene);
         try
         {
+            var studio = ReadExport(dir);
             obj.name = "BP Character 1";
             animator = obj.GetComponent<Animator>();
             var skin = PrepareOutline(obj, dir);
@@ -948,8 +967,6 @@ public static class BPAvatarBuilder
             var descriptor = obj.AddComponent<VRCAvatarDescriptor>();
             if (!obj.GetComponent<VRC.Core.PipelineManager>()) obj.AddComponent<VRC.Core.PipelineManager>();
             var head = animator.GetBoneTransform(HumanBodyBones.Head);
-            string manifest = dir + "/StudioExport.json";
-            var studio = File.Exists(manifest) ? JsonUtility.FromJson<StudioExport>(File.ReadAllText(manifest)) : null;
             ConfigureGaze(descriptor, skin, head, studio != null && studio.fixedGaze);
             // Hand and action checks find the renderer on a fresh FBX instance by mesh identity.
             var importedMesh = skin.sharedMesh;
@@ -959,7 +976,8 @@ public static class BPAvatarBuilder
             BPGameEmotes.Install(descriptor, model, importedMesh, path, dir);
             BPMouthPlayback.Install(descriptor, dir);
             descriptor.ViewPosition = BindViewpoint(obj.transform, skin, out _);
-            var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/BP Character 1.prefab");
+            if (studio?.AssetName != null) obj.name = "BP-" + studio.AssetName;
+            var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/" + obj.name + ".prefab");
             if (!PrefabUtility.SaveAsPrefabAssetAndConnect(obj, prefabPath, InteractionMode.AutomatedAction))
                 throw new IOException("保存角色预制体失败。");
             if (studio != null)
@@ -968,7 +986,7 @@ public static class BPAvatarBuilder
                 PrefabUtility.RecordPrefabInstancePropertyModifications(obj);
             }
             else NameTryOnAvatar(obj);
-            if (!EditorSceneManager.SaveScene(scene, AssetDatabase.GenerateUniqueAssetPath(dir + "/TryOn.unity")))
+            if (!EditorSceneManager.SaveScene(scene, AssetDatabase.GenerateUniqueAssetPath(ScenePath(dir, studio))))
                 throw new IOException("保存试穿场景失败。");
         }
         catch

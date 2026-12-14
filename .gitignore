@@ -135,6 +135,7 @@
 !/vrc/extra_commands.json
 !/vrc/legacy_role1/MouthPlayback.json
 !/vrc/Editor/BPAvatarBuilder.cs
+!/vrc/Editor/BPExportPicker.cs
 !/vrc/Editor/BPStableGaze.cs
 !/vrc/Editor/BPCommandLibrary.cs
 !/vrc/Editor/BPFaceMenu.cs
