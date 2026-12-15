@@ -12,18 +12,17 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.3](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.3/BP-Character-Studio-v0.1.3.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.3)
+[Windows x64 stable v0.1.4](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.4/BP-Character-Studio-v0.1.4.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.4)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Choose crouching and prone poses independently in VRChat. Improved palm and finger motion conversion and reduced hand overlap in the Growth animation.
-- Adjusted Blender EEVEE shading to match daylight in the character creator more closely, including hair highlights, skin tones, lens reflections and clothing shadows.
-- Select `Character` and drag `旋转 °` under Modifiers → `角色控制`. Enter `0` to reset. VRChat conversion ignores this preview angle.
-- Fixed the rear panels of the female Edel armor variant `bdu_pkt_001_06` so they follow the upper armor dye.
+- Restored missing shared actions and walking and running clips for male avatars. Find Stretch under **站姿 → 日常 → 伸懒腰**.
+- Preserved finger rotations that Unity previously discarded. Motion files now export only Humanoid bones and their ancestors to reduce export time. The avatar retains its clothing and accessory bones.
+- Fixed some thigh-high stockings turning into tights. They now keep their original length by default. If an older character has extension enabled, turn it off in the socks tab and save a new copy.
 
-Export was checked in Blender 4.4.1 and pose switching in Unity 2022.3.22f1. In-client VRChat testing is pending. Export again from JSON for the Blender shading changes.
+Export a new package with animations and open the folder containing `-cmd2-` in Unity. We checked menus, bone mapping and playback on male and female avatars in Unity 2022.3.22f1. In-client VRChat testing is pending.
 
 ## Requirements
 
@@ -100,7 +99,7 @@ Portraits use the following priority order.
 
 Select a single character in a JSON save or a Studio `.blend`, then open **Wardrobe**. Enable MODs in the main window first to list active replacements that match game parts. The highest priority replacement wins for each part. Search by name or part ID. Studio looks for BPO data near the save and game folders. If you only see category icons, click **Item data** and select your BPO installation or its `data\pack` folder. Studio remembers the folder after a successful load. Unlisted parts show a numbered category label and remain searchable by their original ID. Separate socks use the source garment’s name and icon with a **Socks** badge. Studio checks and caches local models on first use and after game package or MOD changes. Items with missing models are left out of the try-on list. Search by part ID to see why.
 
-Pick a swatch, adjust saturation and brightness, or click ↺ for the original color. The selected hand and finger carry over when switching rings. Earrings and separate stockings can differ by side. Dress stockings can be tinted while worn. The separate sock tabs let you turn off the default extension of long stockings to the upper thigh. Additional 3D trim does not transfer. Change one-piece tights with their outfit. Some fixed colors cannot be dyed. For supported NPC outfit MODs without dye masks, the wardrobe keeps the original texture colors until you pick a swatch, which tints the entire material.
+Pick a swatch, adjust saturation and brightness, or click ↺ for the original color. The selected hand and finger carry over when switching rings. Earrings and separate stockings can differ by side. Dress stockings can be tinted while worn. Stockings keep their original length by default. To extend both sides to the upper thigh, enable the option on either sock tab. Older .blend files retain their saved setting. Clear the option and save again to restore the original length. Additional 3D trim does not transfer. Change one-piece tights with their outfit. Some fixed colors cannot be dyed. For supported NPC outfit MODs without dye masks, the wardrobe keeps the original texture colors until you pick a swatch, which tints the entire material.
 
 Drag the model or slider to rotate in 3D with simplified shading. Blender refreshes the detailed view when you stop. Zoom with the wheel. The longest edge of a temporary dye map is capped at 512 pixels in the wardrobe. Saving and exporting automatically rebuild textures at their original resolution. The five lights affect previews only. Day uses the Studio shader and the other lights are approximations. Save a new `.blend` or export a VRChat package to `output`, optionally with game actions. Wardrobe rebuilds from appearance data, including accessories, without modifying the source. To keep manual Blender edits, use the direct conversion in the main window.
 
@@ -180,6 +179,8 @@ For an imported avatar, update the Editor scripts and exit Play Mode and animati
 ### Actions and seated poses
 
 Enable both the VRChat package and the animation pack for the eye, mouth, standing, seated, dance and `未实装` (unused) menus. Only actions with the required clips for this avatar appear. Dances combine available intro, loop and ending clips.
+
+Standing actions are grouped by theme. Find Stretch under **站姿 → 日常 → 伸懒腰**. If a character lacks a dedicated sequence, Studio looks for a complete shared sequence. Walking and running can also use shared clips. Export a new package with animations and open the Unity folder containing `-cmd2-`. Existing scenes keep their menus. If your .blend lacks game animations, export again from the save.
 
 **Crouching and prone poses** — Export again with both the VRChat PC package and the animation pack enabled. Open the new avatar folder in Unity. In the VRChat menu, use **动作切换 → 蹲下** for crouching or **动作切换 → 趴下** for prone. Each choice is saved separately. Moving switches to crouch walking or crawling. Stopping restores your pose. Choose **VRC 默认** to reset one choice. Available poses depend on the exported clips.
 

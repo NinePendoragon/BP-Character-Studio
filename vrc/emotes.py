@@ -21,6 +21,26 @@ AIR_PHASES = ("Jump", "JumpF", "JumpDashF", "Fall", "FallF", "FallDashF")
 LANDING = "LandingToWait"
 
 
+def gait_sources(family):
+    # The game uses the common C000 locomotion set for male characters.
+    prefix = "AS_F000_" if family == "F" else "AS_C000_"
+    return {key: prefix + (f"BLS_LOC_{key}_B" if key in ARCHER_GAITS else f"FFF_LOC_{key}_N")
+            for key in GAITS}
+
+
+def gait_actions(family, available):
+    result = {}
+    common = gait_sources("C")
+    for key, source in gait_sources(family).items():
+        # Also accept older/custom male rigs with dedicated M000 clips.
+        preferred = source.replace("AS_C000_", "AS_M000_") if family == "M" else source
+        for name in (preferred, source, common[key]):
+            if name in available:
+                result[key] = available[name]
+                break
+    return result
+
+
 def jump_sources(family):
     # The common C000 set supplies the standard rig. F000 has its own overrides.
     prefix = "AS_F000_FFF_" if family == "F" else "AS_C000_FFF_"
@@ -53,12 +73,9 @@ def read_library(controls, human_names, selected=None, *, arrays=False):
         gender = json.loads(bpy.context.scene.get("bp_appearance", "{}")).get("gender")
         family = {0: "M", 1: "F"}.get(gender)
         actions = {key: bpy.data.actions.get("AS_C000_FFF_EMO_" + key) for key in STATES}
-        for key in GAITS:
-            suffix = f"BLS_LOC_{key}_B" if key in ARCHER_GAITS else f"FFF_LOC_{key}_N"
-            actions[key] = next((a for a in bpy.data.actions if a.name in
-                                {f"AS_{sex}000_{suffix}" for sex in ("F", "M")}), None)
         if family:
             available = {a.name: a for a in bpy.data.actions if a.layers and a.frame_end > a.frame_start}
+            actions.update(gait_actions(family, available))
             actions.update(jump_actions(family, available))
     for key, action in actions.items():
         if not action or not action.layers:
@@ -127,6 +144,34 @@ def fold_palms(sampled, rest, bones):
             out[i] = q @ basis @ Quaternion(row).normalized() @ inverse
         channels["rotation_quaternion"] = out
         del sampled[palm]["rotation_quaternion"]
+
+
+def fold_finger_helpers(sampled, rest, bones):
+    """Preserve finger orientations when Mecanim discards metacarpal rotation."""
+    from mathutils import Quaternion
+
+    for side in ("L", "R"):
+        # These pivots branch off one another. Propagate down the actual
+        # hierarchy before clearing each track, keeping knuckles at bind offsets.
+        for part in ("FingerBase", "Middle", "Ring", "Pinky"):
+            name = f"{side}_{part}_J"
+            rotations = sampled.get(name, {}).get("rotation_quaternion")
+            if rotations is None or name not in rest:
+                continue
+            children = [child.name for child in bones[name].children if child.name in rest]
+            if not children:
+                continue
+            for child in children:
+                basis = rest[child].to_quaternion()
+                inverse = basis.inverted()
+                channels = sampled.setdefault(child, {})
+                previous = channels.get("rotation_quaternion")
+                out = np.empty_like(rotations)
+                for i, row in enumerate(rotations):
+                    q = inverse @ Quaternion(row).normalized() @ basis
+                    out[i] = q @ Quaternion(previous[i]).normalized() if previous is not None else q
+                channels["rotation_quaternion"] = out
+            del sampled[name]["rotation_quaternion"]
 
 
 def fit_growth_palms(sampled, rest, bones, count):
@@ -251,6 +296,7 @@ def install(body, rig, rename, stage, command_actions=None, extra_clips=None, co
         fold_palms(sampled, rest, controls.data.bones)
         if record["source"].endswith("_QST_EMO_Growth"):
             fit_growth_palms(sampled, rest, controls.data.bones, steps + 1)
+        fold_finger_helpers(sampled, rest, controls.data.bones)
         airborne = key in AIR_PHASES or key == LANDING
         if key in GAITS or airborne:
             # VRChat drives displacement. Keep pelvis motion relative to the root.

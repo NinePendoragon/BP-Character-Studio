@@ -22,12 +22,16 @@ def write(path, data):
 def select_commands(template, available, gender, extras=None):
     """Resolve complete command sequences against this character's actual action names."""
     names = {n.casefold(): n for n in available}
+    # Male players use the shared C000 takes for many commands. Prefer
+    # dedicated variants only when every phase of the command is present.
     resolved = {}
-    for take in template["clips"]:
-        source = take["name"]
-        candidate = source.replace("AS_F000_", "AS_M000_", 1) if gender == 0 else source
-        if candidate.casefold() in names:
-            resolved[source] = names[candidate.casefold()]
+    families = ("M", "C") if gender == 0 else ("F", "C")
+
+    def variant(name, family):
+        if family == "C" and name == "AS_F000_FFF_EMO_SitKakaEnd":
+            return "AS_C000_FFF_EMO_SitKakaeEnd"
+        return name.replace("AS_F000_", f"AS_{family}000_", 1)
+
     commands, used, skipped = [], set(), []
     for command in template["commands"]:
         # Chair overlays assume a seated lower body supplied by the game.
@@ -36,7 +40,12 @@ def select_commands(template, available, gender, extras=None):
                 and command["main"].casefold().endswith("_sit")):
             continue
         phases = {k: command[k] for k in ("start", "main", "end") if command.get(k)}
-        if any(n not in resolved for n in phases.values()):
+        for family in families:
+            takes = {n: names.get(variant(n, family).casefold()) for n in phases.values()}
+            if all(takes.values()):
+                resolved.update(takes)
+                break
+        else:
             skipped.append(command["label"])
             continue
         commands.append(command | {k: resolved[n] for k, n in phases.items()})
@@ -76,8 +85,8 @@ def motion_context(controls, rig, rename, rest, scene):
     def matrix(m):
         return [list(row) for row in m]
 
-    # Body curves are local to the humanoid chains. The FBX additionally
-    # contains *every* exported helper, including fingers, hair and clothing.
+    # Command files contain the humanoid chains and all their parents.
+    # Outfit bones only appear in Avatar.fbx and do not invalidate these files.
     chains = []
     for name in sorted(rest):
         source = controls.data.bones[name]
@@ -92,7 +101,7 @@ def motion_context(controls, rig, rename, rest, scene):
     bones = [(b.name, b.parent.name if b.parent else None, matrix(b.matrix_local), b.length,
               b.use_connect, b.use_deform, b.inherit_scale, b.use_inherit_rotation,
               b.use_local_location, matrix(rig.pose.bones[b.name].matrix_basis))
-             for b in rig.data.bones]
+             for b in rig.data.bones if b.use_deform]
     return humanoid, signature(rig.name, rig.data.name, matrix(rig.matrix_world), bones)
 
 
@@ -147,7 +156,7 @@ def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, 
         generated = [strip.action for track in rig.animation_data.nla_tracks for strip in track.strips]
         try:
             result = bpy.ops.export_scene.fbx(filepath=str(file), use_selection=True,
-                object_types={'ARMATURE'}, add_leaf_bones=False, bake_anim=True,
+                object_types={'ARMATURE'}, add_leaf_bones=False, use_armature_deform_only=True, bake_anim=True,
                 bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False,
                 bake_anim_use_all_bones=True, bake_anim_force_startend_keying=True,
                 bake_anim_simplify_factor=.1, apply_scale_options="FBX_SCALE_UNITS",
@@ -208,11 +217,18 @@ def export_commands(body, rig, stage):
     window = bpy.context.window
     cache = CACHE / "vrc-command-cache"
     hits = {"fbx": 0, "curves": 0, "new": 0}
+    deform = {b.name: b.use_deform for b in rig.data.bones}
     try:
         window.scene = animation_scene
         select(rig)
         rename = human_names()
         rest = read_library(controls, rename, {})["rest"]
+        # Only the separate command files use this subset. FBX includes
+        # parents of selected bones, so the complete Humanoid chains remain.
+        animated = {rename.get(n, n) for n in rest}
+        for bone in rig.data.bones:
+            bone.use_deform = bone.name in animated
+        print(f"动作骨架 {len(animated)} / {len(deform)}", flush=True)
         humanoid, skeleton = motion_context(controls, rig, rename, rest, animation_scene)
         for name in rest:
             rig.pose.bones[rename.get(name, name)].rotation_mode = "QUATERNION"
@@ -232,6 +248,8 @@ def export_commands(body, rig, stage):
         print(f"VRChat 动作批次：复用文件 {hits['fbx']}，复用曲线 {hits['curves']}，"
               f"新转换 {hits['new']}", flush=True)
     finally:
+        for bone in rig.data.bones:
+            bone.use_deform = deform[bone.name]
         window.scene = original
         bpy.data.scenes.remove(animation_scene)
     from mathutils import Matrix
@@ -240,6 +258,7 @@ def export_commands(body, rig, stage):
     bpy.context.view_layer.update()
     progress("写入 VRChat 模型与动作")
     catalog["palmMotion"] = 1
+    catalog["commandRevision"] = 2
     write(folder / "Commands.json", catalog)
     if skipped:
         write(stage / "SkippedCommands.json", skipped)
@@ -386,6 +405,9 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     # A previously generated PC Toon scene skips material creation on reopen.
     # Keep pre-label TryOn scenes intact when reconverting the same .blend.
     revision = "-mat" if identity else ""
+    if mode == "actions" and read(stage / "Editor/Commands.json").get("commandRevision") == 2:
+        # Avoid reopening a scene with old command menus and locomotion.
+        revision += "-cmd2"
     folder = f"Assets/BPCharacterStudio/Exports/{label}-{digest[:12]}{revision}-lil-{mode}-{surface}"
     manifest = {"name": model_name}
     if identity:

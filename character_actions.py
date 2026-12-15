@@ -19,7 +19,7 @@ from face_surface import load
 from eyelid_fit import orbital_layers
 from game_motion import curve_samples, continuous, inverse, product, read_psa, sequence_curves, sequence_settings, translation_modes, facial_events
 from game_motion import M01_TRANSITIONS, creation_transition
-from vrc.emotes import jump_sources, jump_actions
+from vrc.emotes import gait_sources, gait_actions, jump_sources, jump_actions
 from paths import run_umodel, warn
 
 ASSET_ERRORS = (OSError, ValueError, KeyError, IndexError, struct.error, configparser.Error)
@@ -212,8 +212,9 @@ def game_packages(folder, family, face_type, run, report):
     sex = "Female" if family == "F" else "Male"
     patterns = [f"AS_AN_Creation_Face*_{sex}*", "AS_C*_EMO_*", f"AS_{family}*_EMO_*", f"AS_CH_{family}000_fai_*",
                 "SM_Em*", "SM_Qem*", "BS_EMO_*", "BS_FEMO_*", "AST_C000_HoldHand"]
-    gaits = {f"AS_{family}000_FFF_LOC_{gait}_N" for gait in ("Walk","Run","WalkL","WalkR","RunL","RunR")}
-    gaits.update(f"AS_{family}000_BLS_LOC_{gait}_B" for gait in ("AimRunTL", "AimRunTR", "AimWalkBC", "AimRunBC"))
+    gaits = set(gait_sources(family).values())
+    if family == "M":
+        gaits.update(n.replace("AS_C000_", "AS_M000_") for n in gait_sources(family).values())
     gaits.update(jump_sources(family).values())
     patterns.extend(sorted(gaits))
     if face_type:
@@ -535,7 +536,14 @@ def motion_tools(exe, cache, pak, report):
 def add_missing_jump(controls, parts, appearance, cache, exe, pak):
     """Upgrade an older action-enabled .blend in memory, without touching the saved file."""
     family = {0: "M", 1: "F"}.get(appearance.get("gender"))
-    if not family or jump_actions(family, bpy.data.actions):
+    if not family:
+        return
+    missing = []
+    if not jump_actions(family, bpy.data.actions):
+        missing.extend(jump_sources(family).values())
+    gaits = gait_actions(family, bpy.data.actions)
+    missing.extend(n for key, n in gait_sources(family).items() if key not in gaits)
+    if not missing:
         return
     report = {"actions": [], "skipped": {}, "unmapped_tracks": {}, "events": {}}
     run, skeletons = motion_tools(exe, cache, pak, report)
@@ -545,7 +553,7 @@ def add_missing_jump(controls, parts, appearance, cache, exe, pak):
         from player_parts import SECONDARY_BONE_SLOTS
         refs = {slot: parts[slot] for slot in parts.keys() & SECONDARY_BONE_SLOTS}
         body, axes = body_targets(controls, refs)
-        names = [name for name in jump_sources(family).values() if name not in bpy.data.actions]
+        names = [name for name in missing if name not in bpy.data.actions]
         if body and names:
             with tempfile.TemporaryDirectory(prefix="bp-jump-") as temp:
                 folder = Path(temp)
@@ -556,7 +564,7 @@ def add_missing_jump(controls, parts, appearance, cache, exe, pak):
                     import_batch(sorted(assets), assets, folder, run, controls, {}, body,
                                  scene.render.fps / scene.render.fps_base, report, skeletons, {}, axes)
     except ASSET_ERRORS as exc:
-        warn(f"无法补充本机跳跃动作：{exc}")
+        warn(f"无法补充本机移动与跳跃动作：{exc}")
     if not jump_actions(family, bpy.data.actions):
         warn("缺少完整的起跳、下落和落地动作，保留 VRChat 默认跳跃。")
 

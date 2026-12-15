@@ -95,6 +95,44 @@ class WardrobeTest(unittest.TestCase):
         self.assertIsNone(sock_kind("upper", "bdu_drs_002_02", "F000", False))
         self.assertIsNone(sock_kind("shoes", "sho_socks", "F000", False))
 
+    def test_stocking_extension_requires_saved_opt_in(self):
+        from wardrobe_fit import extend_stockings
+        for value in (None, False, "false", 1, "true"):
+            self.assertFalse(extend_stockings({"studio_extend_socks": value}))
+        self.assertFalse(extend_stockings(self.original))
+        enabled = dict(self.original, studio_extend_socks=True)
+        self.assertTrue(extend_stockings(self.apply({"sockL": item("stocking", 3)}, enabled)))
+        self.assertFalse(dye_changes(enabled, dict(enabled, studio_extend_socks=False)))
+
+    def test_transferred_hem_keeps_both_triangles_of_a_ring_together(self):
+        from types import SimpleNamespace
+        from wardrobe_fit import _within_hem
+        a = SimpleNamespace(z=.636)
+        b = SimpleNamespace(z=.673)
+        for top, expected in ((.6537, False), (.656, True)):
+            self.assertEqual(_within_hem([a, a, b], top), expected)
+            self.assertEqual(_within_hem([a, b, b], top), expected)
+
+    def test_only_transverse_uv_splits_require_plain_cuff_transfer(self):
+        from types import SimpleNamespace
+        from wardrobe_fit import _split_cuff
+
+        class V(tuple):
+            z = property(lambda self: self[2])
+            length = property(lambda self: sum(n*n for n in self)**.5)
+
+            def __sub__(self, other):
+                return V(a-b for a,b in zip(self, other))
+
+        a, b, c, d = (V(p) for p in ((0,0,.75), (.05,0,.75), (0,0,.72), (.05,0,.79)))
+        sock = SimpleNamespace(vertices=[a,b,c,b,a,d], faces=[[0,1,2], [3,4,5]],
+                               uv=[V((0,0))] * 6)
+        self.assertFalse(_split_cuff(sock))
+        sock.uv[3:] = [V((0,.5))] * 3
+        self.assertTrue(_split_cuff(sock))
+        sock.vertices = [a,c,b,c,a,d]  # The seam runs down the leg.
+        self.assertFalse(_split_cuff(sock))
+
     def test_lower_native_stocking_extends_only_on_its_long_side(self):
         from types import SimpleNamespace as NS
         from unittest.mock import Mock

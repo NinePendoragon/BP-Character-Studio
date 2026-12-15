@@ -55,7 +55,30 @@ internal sealed class BPCommandLibrary
             BPFaceMenu.Options(BPFaceMenu.Menu(dir, title, parent), dir, Selection,
                 items.Select(c => new KeyValuePair<string,int>(c.label, c.id)));
 
-        foreach (var category in new[] {"站姿", "坐姿", "跳舞"})
+        // Stable game command IDs keep the same headings on both body types.
+        // Reserve the eighth slot for future or locally added commands.
+        var standing = commands.Where(c => c.group == "站姿").ToDictionary(c => c.id);
+        if (standing.Count > 0)
+        {
+            var stand = BPFaceMenu.Menu(dir, "站姿", root);
+            void Section(string title, params int[] ids)
+            {
+                var rows = ids.Where(standing.ContainsKey).Select(id => standing[id]).ToArray();
+                if (rows.Length == 0) return;
+                Options(stand, title, rows);
+                foreach (var row in rows) standing.Remove(row.id);
+            }
+            Section("日常", 65, 61, 63, 67, 68, 70, 72, 151);
+            Section("情绪", 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 24, 75, 128, 173);
+            Section("问候与回应", 26, 28, 30, 32, 38, 40, 43, 45, 47, 49, 51, 53, 77, 79, 125, 127, 147, 148, 171, 184);
+            Section("手势与互动", 34, 36, 95, 96, 97, 98, 99, 100, 101, 111, 116, 117, 135, 169, 170, 175, 178, 179, 180, 181);
+            Section("造型", 81, 83, 84, 103, 104, 109, 110, 112, 113, 154, 172, 177);
+            Section("表演", 59, 60, 102, 114, 115, 121, 123, 129, 131, 133, 134, 137, 140, 142, 144, 156, 159, 161, 165, 166, 183);
+            Section("创角姿势", 87, 88, 89, 90, 91, 92, 93, 94);
+            if (standing.Count > 0) Options(stand, "其他", standing.Values);
+        }
+
+        foreach (var category in new[] {"坐姿", "跳舞"})
         {
             var items = commands.Where(c => c.group == category).ToArray();
             if (items.Length > 0) Options(root, category, items);

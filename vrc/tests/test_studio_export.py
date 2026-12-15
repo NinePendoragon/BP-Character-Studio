@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from vrc import studio_export as studio
-from vrc.emotes import jump_actions, jump_sources
+from vrc.emotes import gait_actions, gait_sources, jump_actions, jump_sources
 
 
 @unittest.skipUnless(importlib.util.find_spec("mathutils"), "Blender mathutils required")
@@ -37,6 +37,41 @@ class PalmMotionTests(unittest.TestCase):
         self.assertNotIn("rotation_quaternion", data[palm])
         actual = Quaternion(data[wrist]["rotation_quaternion"][0]) @ basis
         self.assertAlmostEqual(abs(actual.dot(a @ basis @ b)), 1., places=5)
+
+    def test_finger_helper_orientation_reaches_each_branch_once(self):
+        import numpy as np
+        from mathutils import Quaternion
+        from vrc.emotes import fold_finger_helpers
+
+        bones, rest, data = {}, {}, {}
+        def joint(part, parent, angle):
+            name = f"L_{part}_J"
+            bones[name] = SimpleNamespace(name=name, children=[])
+            if parent:
+                bones[parent].children.append(bones[name])
+            basis = Quaternion((0, 1, 0), angle / 2)
+            rest[name] = basis.to_matrix().to_4x4()
+            rest[name].translation.x = .01
+            q = Quaternion((1, 0, 0), angle)
+            data[name] = {"rotation_quaternion": np.array([q])}
+            return name, basis @ q
+
+        base, a = joint("FingerBase", None, .5)
+        middle, b = joint("Middle", base, -.2)
+        ring, c = joint("Ring", middle, .4)
+        digit, d = joint("Middle1", middle, .6)
+        other, e = joint("Ring1", ring, -.3)
+        fold_finger_helpers(data, rest, bones)
+        fold_finger_helpers(data, rest, bones)
+        for helper in (base, middle, ring):
+            self.assertNotIn("rotation_quaternion", data[helper])
+        for chain, expected in [([base, middle, digit], a @ b @ d),
+                                ([base, middle, ring, other], a @ b @ c @ e)]:
+            actual = Quaternion()
+            for n in chain:
+                actual = actual @ rest[n].to_quaternion()
+            actual = actual @ Quaternion(data[chain[-1]]["rotation_quaternion"][0])
+            self.assertAlmostEqual(abs(actual.dot(expected)), 1., places=5)
 
     def test_growth_moves_only_close_hands_and_preserves_wrist_orientation(self):
         import numpy as np
@@ -510,6 +545,42 @@ class StudioExportTests(unittest.TestCase):
         self.assertEqual({t['name'] for t in result['clips']},
                          {c[k] for c in result['commands'] for k in ('start','main','end') if c.get(k)})
 
+    def test_common_body_library_includes_stretch_and_full_male_sequences(self):
+        template = studio.read(studio.HERE / "commands.json")
+        extras = studio.read(studio.HERE / "extra_commands.json")
+        available = {t["name"].replace("AS_F000_", "AS_C000_").replace("SitKakaEnd", "SitKakaeEnd")
+                     for t in template["clips"] + extras["clips"]}
+        for gender in (0, 1):
+            result, missed = studio.select_commands(template, available, gender, extras)
+            self.assertFalse(missed)
+            by_id = {c["id"]: c for c in result["commands"]}
+            self.assertEqual(len(by_id), 179)
+            self.assertEqual(len({t["name"] for t in result["clips"]}), 346)
+            self.assertEqual(by_id[65]["main"], "AS_C000_FFF_EMO_Stretch")
+            self.assertEqual(by_id[55]["end"], "AS_C000_FFF_EMO_SitKakaeEnd")
+            self.assertNotIn(66, by_id)  # Requires a chair in the game.
+            self.assertFalse(next(t["events"] for t in result["clips"]
+                                  if t["name"] == by_id[38]["main"]))
+
+        available.add("AS_M000_FFF_EMO_Applause")
+        result, missed = studio.select_commands(template, available, 0)
+        self.assertFalse(missed)
+        clap = next(c for c in result["commands"] if c["id"] == 38)
+        for phase in ("start", "main", "end"):
+            self.assertTrue(clap[phase].startswith("AS_C000_"))
+
+    def test_gaits_prefer_matching_family_and_fall_back_to_common(self):
+        common = gait_sources("C")
+        self.assertEqual(len(common), 10)
+        available = {n: n for n in common.values()}
+        self.assertEqual(gait_actions("M", available), common)
+        self.assertEqual(gait_actions("F", available), common)
+        for family in ("M", "F"):
+            names = {k: n.replace("AS_C000_", f"AS_{family}000_") for k, n in common.items()}
+            available.update({n: n for n in names.values()})
+            self.assertEqual(gait_actions(family, available), names)
+        self.assertEqual(gait_actions("M", {}), {})
+
     def test_m01_requires_both_local_transitions_and_is_independent_of_f01(self):
         template = studio.read(studio.HERE / "commands.json")
         self.assertNotIn("vrc/creation_transitions.json",
@@ -655,7 +726,7 @@ class StudioExportTests(unittest.TestCase):
                 data = studio.read(stage / 'Editor/MouthPlayback.json')
                 self.assertEqual(len(data['takes']), 229 if actions else 0)
                 if actions:
-                    studio.write(stage / 'Editor/Commands.json', catalog)
+                    studio.write(stage / 'Editor/Commands.json', catalog | {"commandRevision": 2})
                     (stage / 'Editor/Motion01.bytes').write_bytes(b'take')
                 target = base / 'test.unitypackage'
                 studio.pack_scene(stage, target, '角色一', 'abcd')
@@ -667,7 +738,7 @@ class StudioExportTests(unittest.TestCase):
                 self.assertEqual(any(p.endswith('/Commands.json') for p in paths), actions)
                 self.assertEqual(any(p.endswith('/Motion01.bytes') for p in paths), actions)
                 folder = next(p for p in paths if p.endswith('/Avatar.fbx'))
-                self.assertIn('-actions-surface10/' if actions else '-model-surface7/', folder)
+                self.assertIn('-cmd2-lil-actions-surface10/' if actions else '-model-surface7/', folder)
                 scripts = {p: guid for p, guid in paths.items() if p.endswith(('.shader', '.cs'))}
                 self.assertTrue(any(p.endswith('/Editor/BPGroundMotion.cs') for p in scripts))
                 self.assertTrue(any(p.endswith('/Editor/BPStances.cs') for p in scripts))

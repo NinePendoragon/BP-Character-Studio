@@ -119,8 +119,40 @@ THIGH = .65
 HIP = .885
 
 
+def extend_stockings(appearance):
+    """Use the garment's own hem unless extension was explicitly saved."""
+    return appearance.get("studio_extend_socks") is True
+
+
 def stocking_height(top, extend):
     return max(top, HIP) if extend and top >= THIGH else top
+
+
+def _split_cuff(sock):
+    """A transverse UV seam separates a modelled cuff from the main fabric."""
+    seams = {}
+    for face in sock.faces:
+        for i, j in zip(face, (*face[1:], face[0])):
+            a, b = sock.vertices[i], sock.vertices[j]
+            if min(a.z, b.z) < THIGH or abs(a.z - b.z) >= (a - b).length * .5:
+                continue  # Ignore the longitudinal seam down the back of the leg.
+            ends = tuple(tuple(round(x, 5) for x in p) for p in (a, b))
+            if ends[0] > ends[1]:
+                ends = ends[::-1]
+                i, j = j, i
+            pair = sock.uv[i], sock.uv[j]
+            prev = seams.setdefault(ends, pair)
+            if all((u - v).length > .12 for u, v in zip(prev, pair)):
+                return True
+    return False
+
+
+def _within_hem(points, height):
+    # Both triangles between two horizontal rings must make the same decision.
+    # Face centroids alternate above/below a hem halfway between the rings.
+    low = min(p.z for p in points)
+    high = max(p.z for p in points)
+    return (low + high) * .5 <= height + .0001
 
 
 def _leg_panels(triangles, seam=None):
@@ -188,7 +220,7 @@ def _matching_uvs(native, world, sign, sock):
     return result
 
 
-def _project(data, points, coords, loops, height, *, fill=False):
+def _project(data, points, coords, loops, height, *, fill=False, clamp=False):
     """Transfer fabric, keeping the folded top and its separate UV islands off the thigh."""
     from mathutils.geometry import barycentric_transform, closest_point_on_tri
     fill = fill and any(v.z > .54 for v in points)
@@ -207,7 +239,7 @@ def _project(data, points, coords, loops, height, *, fill=False):
     vertices = [data.vertices[i] for i in tri]
     uvs = [data.uv[i] for i in tri]
     for loop, point in zip(loops, points):
-        if fill:
+        if fill or clamp:
             # Extrapolating from a narrow triangle can sample unrelated
             # texture islands. Keep the result on the donor surface.
             nearest, _, index, _ = data.tree.find_nearest(point)
@@ -392,7 +424,7 @@ def dress_legs(scene, appearance, cache, exe, pak):
     custom = appearance.get("studio_socks", {})
     if custom.keys() - {"sockL", "sockR"}:
         raise ValueError("袜子槽位无效")
-    extend = appearance.get("studio_extend_socks", False)
+    extend = extend_stockings(appearance)
     hidden = 0
     objects = []
     inserts = []
@@ -490,6 +522,11 @@ def dress_legs(scene, appearance, cache, exe, pak):
                     world = [v.co for v in mesh.vertices]
                     print(f"{slot} verified bare leg: {len(mesh.polygons)} faces", flush=True)
             long_pair = not foot and extend and height >= THIGH
+            transferred = (not foot and not extend and not (same or matched)
+                           and THIGH <= height < HIP)
+            # A folded cuff cannot be flattened onto an unrelated leg. Reuse
+            # the fabric below it without changing the selected hem height.
+            plain_cuff = transferred and _split_cuff(sock)
             panels = set()
             if long_pair:
                 panels = _leg_panels({
@@ -514,7 +551,8 @@ def dress_legs(scene, appearance, cache, exe, pak):
                         continue  # Keep the original skin boundary when extension is off.
                     if any(sign * p.x <= 0 for p in pts) or (z > HIP + .0001 and face.index not in panels):
                         continue
-                if sock and not bare_foot and (foot or face.index in panels or z <= height + .0001):
+                below = _within_hem(pts, height) if transferred else z <= height + .0001
+                if sock and not bare_foot and (foot or face.index in panels or below):
                     data, path = sock, source
                 elif role != "skin":
                     if skin is None:
@@ -534,8 +572,9 @@ def dress_legs(scene, appearance, cache, exe, pak):
                     for loop, uv in zip(face.loop_indices, matched[face.index]):
                         coords[loop].uv = uv.xy
                     continue
-                _project(data, pts, coords, face.loop_indices, max(height, HIP),
-                         fill=long_pair and data is sock and sock.top < HIP)
+                _project(data, pts, coords, face.loop_indices, height if plain_cuff else max(height, HIP),
+                         fill=data is sock and (plain_cuff or (long_pair and sock.top < HIP)),
+                         clamp=transferred and data is sock and z > height - .16)
                 if not same and "cuff" in roles.values() and top - .16 <= z <= top + .11:
                     smooth.extend(face.loop_indices)
             if panels and inserts:

@@ -395,6 +395,7 @@ def catalogue(a, language=0, source=None, explicit=None):
     import save_colors
     from part_presets import extract
     from paths import MODS
+    from wardrobe_fit import extend_stockings
     exe, cache, pak, _ = character.resource_tools()
     folder = cache / "body-shape"
     folder.mkdir(exist_ok=True)
@@ -426,7 +427,7 @@ def catalogue(a, language=0, source=None, explicit=None):
         attached = [key for key in attached if key not in unavailable]
     return dict(items=items, unavailable=unavailable, pack=pack, hasNames=any(row[1] for row in metadata),
                 hasIcons=any(row["icon"] for row in items), current=selected, palette=swatches, variant=variant,
-                attached=attached, extend=a.get("studio_extend_socks", True),
+                attached=attached, extend=extend_stockings(a),
                 unindexed=MODS.unindexed), categories
 
 
