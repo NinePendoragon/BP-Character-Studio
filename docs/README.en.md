@@ -12,17 +12,16 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.4](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.4/BP-Character-Studio-v0.1.4.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.4)
+[Windows x64 stable v0.1.5](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.5/BP-Character-Studio-v0.1.5.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.5)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Restored missing shared actions and walking and running clips for male avatars. Find Stretch under **站姿 → 日常 → 伸懒腰**.
-- Preserved finger rotations that Unity previously discarded. Motion files now export only Humanoid bones and their ancestors to reduce export time. The avatar retains its clothing and accessory bones.
-- Fixed some thigh-high stockings turning into tights. They now keep their original length by default. If an older character has extension enabled, turn it off in the socks tab and save a new copy.
+- Fixed patchy shadows around the lips and eyelids in Blender when smiling, closing the eyes or opening the mouth. Daylight shading follows the original game normals and bone weights as the face moves.
+- Export again from your save with **渲染（捏脸日光着色）** enabled. Existing `.blend` files stay unchanged. Keep the **表情光照** modifier and the hidden **BP 面部法线** object in new files.
 
-Export a new package with animations and open the folder containing `-cmd2-` in Unity. We checked menus, bone mapping and playback on male and female avatars in Unity 2022.3.22f1. In-client VRChat testing is pending.
+This update affects Blender shading only. The basic material option is unchanged. Existing Unity avatars do not need to be reimported.
 
 ## Requirements
 

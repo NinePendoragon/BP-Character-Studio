@@ -59,17 +59,16 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.4](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.4/BP-Character-Studio-v0.1.4.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.4)
+[下载 Windows x64 稳定版 v0.1.5](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.5/BP-Character-Studio-v0.1.5.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.5)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 补回男角色缺少的共用动作和走跑片段。站姿按主题分组，「伸懒腰」在「站姿 → 日常」。
-- 将掌部辅助骨的旋转传递到指根，保留 Unity 导入时容易丢失的手指动作。独立动作文件只导出人形骨骼及其父级，缩短导出时间。角色模型仍保留服装和配饰骨骼。
-- 修复部分过膝袜变成裤袜的问题。默认保留原长。若旧角色已开启延伸，请在试衣与染色的袜子页取消勾选后另存。
+- 修复 Blender 捏脸日光着色下，微笑、闭眼和张嘴时嘴角与眼睑出现的块状阴影。脸部按游戏原始法线和骨骼权重更新光照，转头时保留脸颊明暗变化。
+- 更新后请勾选「渲染（捏脸日光着色）」，从存档重新导出。旧 `.blend` 不会自动更改。新文件中的「表情光照」修改器和隐藏的「BP 面部法线」对象负责计算光照，请保留。
 
-请重新导出带动作的试穿包，在 Unity 中打开目录名含 `-cmd2-` 的新角色。已用 Unity 2022.3.22f1 检查男女角色的动作菜单、骨骼和播放，尚未在 VRChat 客户端试穿。
+本次更新只调整 Blender 着色。关闭捏脸日光时仍使用基础材质，已有 Unity 试穿角色无需重新导入。
 
 ## 需要准备什么
 

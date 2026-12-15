@@ -654,6 +654,8 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     body = join_character()
     if daylight:
         link_character_shadows(bpy.context.scene, preview_sun, body)
+        from face_lighting import install as install_face_lighting
+        install_face_lighting(body)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
     if duplicate_legs:
         mask_covered_cloth(body, "bp_duplicate_leg_skin", "下装遮挡重复腿部")

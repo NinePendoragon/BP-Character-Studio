@@ -12,17 +12,16 @@ BP Character Studio は『BLUE PROTOCOL』のローカルセーブとゲーム�
 
 ## ダウンロード
 
-[Windows x64 安定版 v0.1.4](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.4/BP-Character-Studio-v0.1.4.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.4)
+[Windows x64 安定版 v0.1.5](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.5/BP-Character-Studio-v0.1.5.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.5)
 
 旧版では「更新を確認」をクリックしてください。v0.1.2 からは起動時に GitHub で更新を確認し、承認後にダウンロードとインストールを行います。「必要なツールとパス」で「起動時に更新を確認」をオフにできます。
 
 **変更点**
 
-- 男性キャラクターで欠けていた男女共通の動作と歩行・走行モーションを復元しました。背伸びは **站姿 → 日常 → 伸懒腰** から選べます。
-- Unity で失われていた手のひらの補助ボーンの回転を指の付け根に反映しました。モーションファイルの出力対象を Humanoid ボーンとその親階層に絞り、出力時間を短縮しました。衣装やアクセサリーのボーンはモデルに残ります。
-- 一部のニーハイソックスがタイツになる問題を修正しました。初期設定では元の丈を保ちます。以前のキャラクターで丈の延長が有効な場合は、靴下のタブで解除して別名で保存してください。
+- Blender で笑顔や閉じ目、口を開けた表情にしたとき、口角やまぶたに角張った影が出る問題を修正しました。日光シェーディングでは、ゲームの法線とボーンのウェイトに合わせて顔の陰影が変化します。
+- **渲染（捏脸日光着色）** を有効にしてセーブデータから再出力してください。既存の `.blend` は変更されません。新しいファイルでは **表情光照** モディファイアーと非表示の **BP 面部法线** オブジェクトを残してください。
 
-モーション付きで再出力し、Unity で名前に `-cmd2-` を含む新しいフォルダーを開いてください。Unity 2022.3.22f1 で男女のメニュー、ボーン、再生を確認しました。VRChat クライアントでは未確認です。
+今回の変更は Blender のシェーディングのみです。基本マテリアルは従来どおりで、Unity のアバターを再インポートする必要はありません。
 
 ## 必要なもの
 

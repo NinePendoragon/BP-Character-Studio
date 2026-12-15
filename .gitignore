@@ -39,6 +39,8 @@
 !/face_seams.py
 !/face_shape.py
 !/face_surface.py
+!/face_lighting.py
+!/tests/test_face_lighting.py
 !/gltf_arrays.py
 !/game-palette.json
 !/hair_gradient.py
