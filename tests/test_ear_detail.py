@@ -124,3 +124,41 @@ class EarRegionTests(unittest.TestCase):
             np.testing.assert_array_equal(imported[EAR_REGION], np.repeat(
                 np.array([1, 1, 1, 0, 0, 0, 0, 0, 0])[:, None], 3, axis=1))
             np.testing.assert_array_equal(imported[WEIGHTS], np.vstack([np.zeros((6, 3)), colors[:3]]))
+
+    def test_ear_attachment_stops_extrusion_without_flattening_the_outer_shell(self):
+        data = bytearray()
+        doc = {"bufferViews": [], "accessors": [], "materials": [
+            {"name": "M_CH_skin_head"}, {"name": "M_CH_Outline_bd_C000"}]}
+        # The rim has four open edges. Two copies of the interior point
+        # simulate a UV split, both of which must retain their painted width.
+        points = np.array([[0, 0, 0], [.02, 0, 0], [.02, .02, 0], [0, .02, 0],
+                           [.01, .01, .01], [.01, .01, .01]], np.float32)
+        faces = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 5], [3, 0, 5]])
+        attrs = {"POSITION": append_vectors(doc, data, points),
+                 "TEXCOORD_0": append_vectors(doc, data, points)}
+        skin = dict(material=0, attributes=attrs, indices=append_vectors(doc, data, faces.ravel(), indices=True))
+        shell = dict(material=1, attributes=dict(attrs), indices=append_vectors(
+            doc, data, faces[:, ::-1].ravel(), indices=True))
+        shell["attributes"].update(
+            POSITION=append_vectors(doc, data, points + .000001),
+            NORMAL=append_vectors(doc, data, np.tile([0, 0, -1], (6, 1))),
+            COLOR_0=append_vectors(doc, data, np.tile([.5, .25, 1], (6, 1))))
+        doc["meshes"] = [dict(primitives=[skin, shell])]
+        with patch("ear_outline.style", return_value=({"name": PREFIX + "test"}, .001, 1)):
+            binary = prepare_shells(doc, bytes(data), head_back=True)
+        weights = array(doc, binary, shell["attributes"][WEIGHTS])
+        np.testing.assert_allclose(weights, [[0, 1, 1]] * 4 + [[.5, .25, 1]] * 2)
+        actual = array(doc, binary, shell["attributes"]["POSITION"])
+        np.testing.assert_allclose(actual[:, 2] - points[:, 2], [.000001]*4 + [.000501]*2, atol=1e-8)
+
+    def test_face_anchor_candidates_require_unique_opposite_open_edges(self):
+        from skin_boundaries import skin_joins
+
+        triangle = np.array([[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]])
+        normals = np.tile([0., 0., 1.], (1, 3, 1))
+        adjacent = np.array([[[1., 0., 0.], [0., 0., 0.], [1., -1., 0.]]])
+        for neighbours, count in (([adjacent + 5e-6], 2), ([adjacent + .001], 0),
+                                  ([adjacent[:, ::-1]], 0), ([adjacent, adjacent], 0)):
+            clusters = []
+            skin_joins([(triangle, normals)] + [(t, normals) for t in neighbours], clusters=clusters)
+            self.assertEqual(len(clusters), count)

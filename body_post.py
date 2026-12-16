@@ -226,16 +226,9 @@ def composite_body(scene, layer):
 
     layer.use_pass_z = True
     layer.use_pass_shadow = True
-    scene.use_nodes = True
-    root = scene.node_tree
-    passes = next((n for n in root.nodes if n.type == "R_LAYERS" and n.layer == layer.name), None)
-    if passes is None:
-        passes = root.nodes.new("CompositorNodeRLayers")
-        passes.layer = layer.name
-    layer.update_render_passes()
-    output = next((n for n in root.nodes if n.type == "COMPOSITE"), None)
-    if output is None:
-        output = root.nodes.new("CompositorNodeComposite")
+    from blender_nodes import compositor, composite_math, composite_mix, composite_shift, replace_alpha
+    from functools import partial
+    root, passes, output = compositor(scene, layer)
     image = output.inputs["Image"]
     base = image.links[0].from_socket if image.is_linked else passes.outputs["Image"]
 
@@ -256,20 +249,9 @@ def composite_body(scene, layer):
         else:
             link(value, socket)
 
-    def math(op, a, b=0):
-        n = tree.nodes.new("CompositorNodeMath")
-        n.operation = op
-        connect(a, n.inputs[0])
-        connect(b, n.inputs[1])
-        return n.outputs[0]
-
-    def mix(fac, a, b, mode="MIX", *, clamp=False):
-        n = tree.nodes.new("CompositorNodeMixRGB")
-        n.blend_type = mode
-        n.use_clamp = clamp
-        for i, value in enumerate((fac, a, b)):
-            connect(value, n.inputs[i])
-        return n.outputs[0]
+    math = partial(composite_math, tree)
+    mix = partial(composite_mix, tree)
+    shift = partial(composite_shift, tree)
 
     def split(image):
         n = tree.nodes.new("CompositorNodeSeparateColor")
@@ -282,17 +264,14 @@ def composite_body(scene, layer):
             connect(value, n.inputs[i])
         return n.outputs[0]
 
-    def shift(image, direction, sx, sy):
-        n = tree.nodes.new("CompositorNodeDisplace")
-        for i, value in enumerate((image, direction, sx, sy)):
-            connect(value, n.inputs[i])
-        return n.outputs[0]
-
     def straight(image):
         # EEVEE averages color AOVs with uncovered samples at a silhouette.
         # Decode the values before using them as masks, normals or pigment.
         n = tree.nodes.new("CompositorNodePremulKey")
-        n.mapping = "PREMUL_TO_STRAIGHT"
+        if "Type" in n.inputs:
+            n.inputs["Type"].default_value = "To Straight"
+        else:
+            n.mapping = "PREMUL_TO_STRAIGHT"
         link(image, n.inputs[0])
         return n.outputs[0]
 
@@ -395,14 +374,16 @@ def composite_body(scene, layer):
     tint = mix(math("MULTIPLY", shadow, .5), tint, (0., 0., 0., 1.))
     ink = mix(.5, mix(1, (*COLOR, 1.), pack(strength, strength, strength), "MULTIPLY"), tint)
     edge_color = mix(valid, shift(ink, (1., 1., 0.), *offsets), ink)
-    alpha = tree.nodes.new("CompositorNodeSetAlpha")
-    alpha.mode = "REPLACE_ALPHA"
-    link(edge_color, alpha.inputs["Image"])
-    link(amount, alpha.inputs["Alpha"])
+    foreground = replace_alpha(tree, edge_color, amount)
     over = tree.nodes.new("CompositorNodeAlphaOver")
-    over.use_premultiply = True
-    link(entry.outputs["Image"], over.inputs[1])
-    link(alpha.outputs[0], over.inputs[2])
+    if "Straight Alpha" in over.inputs:
+        over.inputs["Straight Alpha"].default_value = True
+        link(entry.outputs["Image"], over.inputs["Background"])
+        link(foreground, over.inputs["Foreground"])
+    else:
+        over.use_premultiply = True
+        link(entry.outputs["Image"], over.inputs[1])
+        link(foreground, over.inputs[2])
     end = tree.nodes.new("NodeGroupOutput")
     link(over.outputs[0], end.inputs["Image"])
 

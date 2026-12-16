@@ -639,7 +639,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     if not custom_socks:
         bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
-    from skin_boundaries import smooth_body_seams
+    from skin_boundaries import align_face_seams, smooth_body_seams
     smooth_body_seams(bpy.context.scene)
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
@@ -652,6 +652,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     from material_labels import tag_materials
     tag_materials(bpy.context.scene)
     body = join_character()
+    align_face_seams(body)
     if daylight:
         link_character_shadows(bpy.context.scene, preview_sun, body)
         from face_lighting import install as install_face_lighting

@@ -394,7 +394,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
         distance = rest_self_distance(points if fitted is None else fitted,faces,radius*.01*scale)
         settings = cloth.collision_settings
         minimum = settings.bl_rna.properties["self_distance_min"].hard_min
-        settings.use_self_collision = distance > 0 and distance >= minimum
+        settings.use_self_collision = bool(distance > 0 and distance >= minimum)
         if settings.use_self_collision:
             settings.self_distance_min = distance
         sim["bp_self_distance_m"] = distance if settings.use_self_collision else 0.
@@ -419,7 +419,8 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     if frame_tree:
         restore = sim.modifiers.new("返回角色坐标系","NODES")
         restore.node_group = frame_tree
-        restore[sign] = 1.
+        from blender_nodes import set_modifier_input
+        set_modifier_input(restore, sign, 1.)
     for proxy in (sim,ref):
         proxy.hide_render = True
         proxy.hide_set(True)
@@ -444,7 +445,8 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     mod = existing or body.modifiers.new(label,"NODES")
     previous_tree = mod.node_group
     previous_proxies = set()
-    if previous_tree and (mod.get("bp_cloth_mesh") or previous_tree.get("bp_cloth_mesh")
+    from garment_motion import cloth_property
+    if previous_tree and (cloth_property(mod, "bp_cloth_mesh")
                           or previous_tree.name.startswith("服装裙摆 · 物理网格位移")):
         for node in previous_tree.nodes:
             if node.bl_idname == "GeometryNodeObjectInfo":
@@ -463,7 +465,8 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
                     bpy.data.meshes.remove(data)
     # Blender rebuilds modifier ID properties from the node interface on load.
     # The tree itself survives save/reopen, including on localized installations.
-    for owner in (mod.node_group, mod):
+    owners_to_tag = (mod.node_group,) if hasattr(mod, "properties") else (mod.node_group, mod)
+    for owner in owners_to_tag:
         owner["bp_limits_version"] = CLOTH_VERSION
         owner["bp_clothing_asset"] = native.name
         owner["bp_cloth_slot"] = slot

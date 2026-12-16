@@ -12,15 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.6/BP-Character-Studio-v0.1.6.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.6)
+[Windows x64 stable v0.1.7](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.7/BP-Character-Studio-v0.1.7.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.7)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- **Plugins** lets you install the optional L4D2 Mod Workshop 1.0 RC4 trial offline. It is off by default. The Blender and VRChat export workflows are unchanged.
-- Send an exported `.blend` to the workshop to create a survivor VPK. The workshop requires Blender 4.4, Left 4 Dead 2 and Steam’s Left 4 Dead 2 Authoring Tools.
-- Check for plugin updates, read release notes and choose when to upgrade each plugin. See [Optional L4D2 Mod Workshop](#optional-l4d2-mod-workshop).
+- Fixed lines where the ears meet the cheeks, stray strokes below the earlobes and dark specks along the jaw. Ear outlines and jaw shadows are preserved.
+- Fixed export compatibility with Blender 5.3.1. Character export and profile renders were tested in Blender 4.4.1 and 5.3.1.
+- Export again from your character save to apply the fixes. Existing `.blend` files stay unchanged.
 
 ## Requirements
 

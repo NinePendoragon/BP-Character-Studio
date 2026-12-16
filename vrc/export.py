@@ -437,11 +437,13 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
         item["slot"] = placeholder.name
     mesh.polygons.foreach_set("material_index", indices)
     if ink:
-        scene_tree = bpy.context.scene.node_tree
+        from blender_nodes import scene_compositor
+        scene_tree = scene_compositor(bpy.context.scene)
         ear_mix = next((n for n in scene_tree.nodes if n.label == "耳部 · 游戏屏幕空间勾线"), None) if scene_tree else None
         for mat, item in ink.items():
             if item.get("earDI") and ear_mix:
-                item["earColor"] = list(ear_mix.inputs[2].default_value[:3])
+                color = next(s for s in reversed(list(ear_mix.inputs)) if s.enabled and s.type == "RGBA")
+                item["earColor"] = list(color.default_value[:3])
         (dest / "SurfaceInk.json").write_text(json.dumps({"materials":list(ink.values()),
             "earCorners":int(ears.sum()), "bodyCorners":int(np.count_nonzero((weights[:,0]>0)&~ears))}),encoding="utf-8")
     if eyes:

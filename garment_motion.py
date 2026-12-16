@@ -6,8 +6,13 @@ MODIFIER = "衣物惯性摆动"
 
 
 def cloth_property(mod, key, default=None):
-    tree = mod.node_group
-    return tree.get(key, mod.get(key, default)) if tree else mod.get(key, default)
+    tree = getattr(mod, "node_group", None)
+    if hasattr(tree, "get") and key in tree:
+        return tree[key]
+    # Typed Geometry Nodes modifiers reject even get() for ID properties.
+    if hasattr(mod, "properties"):
+        return default
+    return mod.get(key, default)
 
 
 def is_cloth(mod):

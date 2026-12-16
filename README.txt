@@ -1,5 +1,10 @@
 蓝色协议角色还原工程 · Blender 4.4 / Windows
 
+v0.1.7 稳定版 · Blender 面部接缝与导出兼容性
+- 修复 Blender 近景中耳根与脸颊之间的折线、耳垂多余的尖线和下颌接缝处的黑点。保留耳廓描边和下颌阴影。
+- 修复 Blender 5.3.1 导出兼容问题。已在 Blender 4.4.1 和 5.3.1 验证角色导出与侧脸渲染。
+- 请更新后从角色存档重新导出。已有的 .blend 文件不会自动更改。
+
 v0.1.6 稳定版 · 可选插件 L4D2 MOD 工坊 1.0 RC4 试用版（默认不安装）
 - 右上角「插件」→ 勾选「L4D2 MOD 工坊」→「应用选择」。可从主界面打开工坊，或选中导出结果里的 .blend 后点「发送到 L4D2 MOD 工坊」。
 - 首次使用请在工坊中设置 Blender 4.4 和求生之路 2 路径，须安装 Steam 的 Left 4 Dead 2 Authoring Tools。手动生成的 VPK 位于 plugins/l4d2/output，语音依赖另见 plugins/l4d2/TRIAL.md。

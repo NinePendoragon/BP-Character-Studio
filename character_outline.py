@@ -1,6 +1,7 @@
 """Character preview controls for rotation and native outline faces."""
 import re
 
+from blender_nodes import modifier_input_path, set_modifier_input
 from ear_outline import EAR_REGION, PREFIX, style
 from hair_outline import PROFILE_MATERIALS, WEIGHTS, connect_displacement, read_profile
 from paths import warn
@@ -135,7 +136,7 @@ def add_outline_switch(body, enabled, *, turn_root=None):
     link(switch.outputs["Output"], output.inputs["Geometry"])
     modifier = body.modifiers.new("角色控制", "NODES")
     modifier.node_group = tree
-    modifier[option.identifier] = bool(enabled)
+    set_modifier_input(modifier, option.identifier, bool(enabled))
     if turn_root is not None:
         # Leave ordinary rotation channels free for manual posing and animation.
         driver = turn_root.driver_add("delta_rotation_euler", 2).driver
@@ -143,7 +144,7 @@ def add_outline_switch(body, enabled, *, turn_root=None):
         var.type = "SINGLE_PROP"
         var.name = "bp_turn_degrees"
         var.targets[0].id = body
-        var.targets[0].data_path = f'{modifier.path_from_id()}["{angle.identifier}"]'
+        var.targets[0].data_path = modifier_input_path(modifier, angle.identifier)
         driver.expression = "radians(bp_turn_degrees)"
     for item in body.modifiers:
         item.show_expanded = item == modifier

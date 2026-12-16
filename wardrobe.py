@@ -536,7 +536,8 @@ def preview(body, dest, light, angle):
     import math
     from mathutils import Vector
     scene = bpy.context.scene
-    scene.render.engine = 'BLENDER_EEVEE_NEXT'
+    if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
+        scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
     camera = scene.camera
     if camera is None:
         camera = bpy.data.objects.new("Fitting", bpy.data.cameras.new("Fitting"))

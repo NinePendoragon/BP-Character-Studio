@@ -256,7 +256,8 @@ class GarmentProvenanceTests(unittest.TestCase):
             self.assertAlmostEqual(sim.evaluated_get(graph).data.vertices[0].co.x,5.1,places=5)
             restore = sim.modifiers.new("restore","NODES")
             restore.node_group = group
-            restore[sign] = 1.
+            from blender_nodes import set_modifier_input
+            set_modifier_input(restore, sign, 1.)
             sim.update_tag()
             graph = bpy.context.evaluated_depsgraph_get()
             point = sim.evaluated_get(graph).data.vertices[0].co

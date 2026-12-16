@@ -172,7 +172,7 @@ class BodyOutlineTests(unittest.TestCase):
         for name in (ALBEDO, CONTROL, NORMAL):
             aov = layer.aovs.add()
             aov.name, aov.type = name, "COLOR"
-        scene.render.engine = "BLENDER_EEVEE_NEXT"
+        self.assertIn(scene.render.engine, {"BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"})
         scene.eevee.taa_render_samples = 1
         scene.render.resolution_x = scene.render.resolution_y = 32
         scene.render.resolution_percentage = 100
@@ -184,7 +184,8 @@ class BodyOutlineTests(unittest.TestCase):
         scene.collection.objects.link(obj)
         scene.camera = obj
         composite_body(scene, layer)
-        tree = scene.node_tree
+        from blender_nodes import scene_compositor
+        tree = scene_compositor(scene)
         group = next(n for n in tree.nodes if n.type == "GROUP")
         self.addCleanup(bpy.data.node_groups.remove, group.node_tree, do_unlink=True)
         for socket in group.inputs:
@@ -219,6 +220,7 @@ class CharacterControlTests(unittest.TestCase):
             self.skipTest("Requires Blender")
         import math
         from character_outline import add_outline_switch
+        from blender_nodes import modifier_input_path, set_modifier_input
 
         mesh = bpy.data.meshes.new("Control test")
         self.addCleanup(bpy.data.meshes.remove, mesh)
@@ -236,13 +238,13 @@ class CharacterControlTests(unittest.TestCase):
         inputs = group.interface.items_tree
         angle = inputs["旋转 °"]
         self.assertEqual((angle.subtype, angle.min_value, angle.max_value), ("FACTOR", -180., 180.))
-        self.assertEqual(modifier[angle.identifier], 0.)
+        self.assertEqual(body.path_resolve(modifier_input_path(modifier, angle.identifier)), 0.)
         source = next(n for n in group.nodes if n.type == "GROUP_INPUT")
         self.assertTrue(source.outputs[angle.name].is_linked)
         for value in (90., -90., 180., 0.):
-            modifier[angle.identifier] = value
+            set_modifier_input(modifier, angle.identifier, value)
             body.update_tag()
             bpy.context.view_layer.update()
             self.assertAlmostEqual(root.delta_rotation_euler.z, math.radians(value), places=5)
             self.assertAlmostEqual(root.rotation_euler.z, .25)
-            self.assertFalse(modifier[inputs["启用描边"].identifier])
+            self.assertFalse(body.path_resolve(modifier_input_path(modifier, inputs["启用描边"].identifier)))

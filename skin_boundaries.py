@@ -4,7 +4,7 @@ from itertools import product
 import numpy as np
 
 
-def skin_joins(pieces, tolerance=0.00002):
+def skin_joins(pieces, tolerance=0.00002, *, clusters=None):
     """Return per-corner normals, matched endpoints and measurements in world space."""
     buckets = defaultdict(list)
     boundaries = []
@@ -60,6 +60,8 @@ def skin_joins(pieces, tolerance=0.00002):
     angles = []
     for cluster in set(map(frozenset, groups.values())):
         keys = sorted(cluster)
+        if clusters is not None:
+            clusters.append([(p, corners[p, v]) for p, v in keys])
         for p, v in keys:
             protected[p].update(corners[p, v])
         sides = [np.unique(pieces[p][1].reshape(-1,3)[corners[p,v]], axis=0) for p,v in keys]
@@ -111,9 +113,69 @@ def protected_inner_edges(scene):
             if obj["bp_slot"] == "underwear"}
 
 
+_ANCHOR = "bp_skin_face_anchor"
+
+
+def _mark_face_anchors(records, clusters):
+    """Carry only rigid, matched skin endpoints through Blender's object join."""
+    def rigid_head(obj, index):
+        groups = [g for g in obj.data.vertices[index].groups if g.weight > 0]
+        if len(groups) == 1 and groups[0].weight == 1:
+            return obj.vertex_groups[groups[0].group].name
+        return None
+
+    for cluster in clusters:
+        ends = []
+        for part, corners in cluster:
+            obj, loops = records[part][:2]
+            if obj["bp_slot"] in {"face_surface", "head_back", "upper"}:
+                indices = {obj.data.loops[int(loops[i])].vertex_index for i in corners}
+                ends.extend((obj, i) for i in indices)
+        face = [(obj, i) for obj, i in ends if obj["bp_slot"] == "face_surface"]
+        bones = {rigid_head(obj, i) for obj, i in ends}
+        if not face or len(bones) != 1 or bones.pop() not in {"Head_J", "Head_J__offset"}:
+            continue
+        obj, index = face[0]
+        ids = obj.data.attributes.get("bp_face_vertex_id")
+        if ids is None:
+            continue
+        anchor = ids.data[index].value
+        for obj, i in ends:
+            if obj["bp_slot"] != "face_surface":
+                attrs = obj.data.attributes
+                attr = attrs.get(_ANCHOR) or attrs.new(_ANCHOR, "INT", "POINT")
+                attr.data[i].value = anchor
+
+
+def align_face_seams(body):
+    """Share the exact bind position and proxy bone without welding UVs or face IDs."""
+    mesh = body.data
+    anchors = mesh.attributes.get(_ANCHOR)
+    if anchors is None:
+        return
+    ids = np.empty(len(mesh.vertices), np.int32)
+    mesh.attributes["bp_face_vertex_id"].data.foreach_get("value", ids)
+    lookup = {ids[i]: int(i) for i in np.flatnonzero(ids)}
+    anchors.data.foreach_get("value", ids)
+    mesh.attributes.remove(anchors)
+    for i in np.flatnonzero(ids):
+        source = mesh.vertices[lookup[ids[i]]]
+        target = mesh.vertices[int(i)]
+        target.co = source.co
+        old = next(g.group for g in target.groups if g.weight == 1)
+        new = next(g.group for g in source.groups if g.weight == 1)
+        if old != new:
+            body.vertex_groups[old].remove([int(i)])
+            body.vertex_groups[new].add([int(i)], 1, "REPLACE")
+    mesh.update()
+    print(f"Aligned {np.count_nonzero(ids)} rigid head seam vertices", flush=True)
+
+
 def smooth_body_seams(scene):
     records = collect(scene, {"upper","lower","gloves","shoes","underwear","head_back","face_surface"})
-    edits, _, edges, angles = skin_joins([(r[3],r[4]) for r in records])
+    clusters = []
+    edits, _, edges, angles = skin_joins([(r[3],r[4]) for r in records], clusters=clusters)
+    _mark_face_anchors(records, clusters)
     max_error = 0.0
     for (obj, loops, local, _, _), change in zip(records, edits):
         if not change:

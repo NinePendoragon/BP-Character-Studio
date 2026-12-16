@@ -29,6 +29,7 @@
 !/dye_textures.py
 !/ear_outline.py
 !/ear_post.py
+!/blender_nodes.py
 !/body_post.py
 !/tests/test_ear_detail.py
 !/tests/test_body_post.py

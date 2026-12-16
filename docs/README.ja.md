@@ -12,15 +12,15 @@ BP Character Studio は『BLUE PROTOCOL』のローカルセーブとゲーム�
 
 ## ダウンロード
 
-[Windows x64 安定版 v0.1.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.6/BP-Character-Studio-v0.1.6.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.6)
+[Windows x64 安定版 v0.1.7](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.7/BP-Character-Studio-v0.1.7.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.7)
 
 旧版では「更新を確認」をクリックしてください。v0.1.2 からは起動時に GitHub で更新を確認し、承認後にダウンロードとインストールを行います。「必要なツールとパス」で「起動時に更新を確認」をオフにできます。
 
 **変更点**
 
-- 「プラグイン」から L4D2 MOD 工房 1.0 RC4 試用版をオフラインで導入できます。初期状態では未インストールです。Blender と VRChat の出力手順は従来どおりです。
-- 出力した `.blend` を工房に送り、生存者の VPK を作成できます。Blender 4.4、Left 4 Dead 2 と Steam の Left 4 Dead 2 Authoring Tools が必要です。
-- プラグインごとに変更履歴を確認し、更新するか選べます。詳しくは[工房の使い方](#オプションの-l4d2-mod-工房)をご覧ください。
+- 耳の付け根と頬の境目に出る折れ線、耳たぶの下の余分な線、あごと首の境目に出る黒い点を修正しました。耳の輪郭線とあごの影は維持されます。
+- Blender 5.3.1 での出力エラーを修正しました。Blender 4.4.1 と 5.3.1 でキャラクターの出力と横顔のレンダリングを確認しました。
+- 更新後、セーブデータから再度出力してください。既存の `.blend` ファイルは変更されません。
 
 ## 必要なもの
 

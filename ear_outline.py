@@ -105,6 +105,25 @@ def add_extension_shells(model, mesh, source, binary, export):
         mesh["primitives"].append(dict(material=material, attributes=shell, indices=indices))
 
 
+def _skin_rim(model, mesh, source):
+    """Open skin edges in bind space, ignoring UV and normal splits."""
+    from gltf_arrays import array
+
+    pieces = []
+    for prim in mesh["primitives"]:
+        if ("indices" in prim and prim.get("mode", 4) == 4 and "material" in prim
+                and "_skin_" in model["materials"][prim["material"]].get("name", "").lower()):
+            points = array(model, source, prim["attributes"]["POSITION"])
+            pieces.append(points[array(model, source, prim["indices"]).reshape(-1, 3)])
+    if not pieces:
+        return np.empty((0, 3))
+    points, ids = np.unique(np.concatenate(pieces).reshape(-1, 3), axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    edges = np.stack((ids, np.roll(ids, -1, axis=1)), axis=-1).reshape(-1, 2)
+    edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    return points[np.unique(edges[counts == 1])]
+
+
 def prepare_shells(model, source, *, head_back=False, static_accessory=False, accessory=False, export=None):
     from face_surface import array
 
@@ -114,6 +133,7 @@ def prepare_shells(model, source, *, head_back=False, static_accessory=False, ac
     accessory = accessory or static_accessory
     for mesh in model["meshes"]:
         ear_keys = set()
+        rim = _skin_rim(model, mesh, source) if head_back else None
         hull_points = set()
         for prim in mesh["primitives"]:
             if "material" not in prim:
@@ -148,6 +168,16 @@ def prepare_shells(model, source, *, head_back=False, static_accessory=False, ac
                 uv = array(model, source, attrs["TEXCOORD_0"])
                 used = np.unique(array(model, source, prim["indices"]))
                 ear_keys.update(map(tuple, np.round(np.column_stack((positions[used], uv[used])), 5)))
+                if len(used) and len(rim):
+                    # Stop both width and depth displacement at the attachment.
+                    # Allow four shell widths for the shallow return under the
+                    # lobe, then taper back to the painted profile.
+                    distance = np.array([np.linalg.norm(rim - p, axis=1).min() for p in positions[used]])
+                    radius = max(1e-5, 4 * width * power * float(red[used].max()))
+                    if distance.max() > radius:
+                        fade = np.clip(distance / radius - 1, 0, 1)
+                        weights[used, 0] *= fade
+                        weights[used, 1] = 1 - (1 - weights[used, 1]) * fade
             positions -= array(model, source, attrs["NORMAL"]) * (red * power * width)
             if not binary:
                 binary.extend(source)

@@ -145,17 +145,10 @@ def composite_ears(scene, layer, ink):
     """Use projected-normal +/- neighbours, as in the high-quality game pass."""
     if layer.aovs.get(CONTROL) is None:
         return
-    scene.use_nodes = True
-    tree = scene.node_tree
+    from blender_nodes import compositor, composite_math, composite_mix, composite_shift
+    from functools import partial
+    tree, passes, output = compositor(scene, layer)
     nodes, link = tree.nodes, tree.links.new
-    passes = next((n for n in nodes if n.type == "R_LAYERS" and n.layer == layer.name), None)
-    if passes is None:
-        passes = nodes.new("CompositorNodeRLayers")
-        passes.layer = layer.name
-    output = next((n for n in nodes if n.type == "COMPOSITE"), None)
-    if output is None:
-        output = nodes.new("CompositorNodeComposite")
-    layer.update_render_passes()
     normal = passes.outputs[NORMAL]
     control = passes.outputs[CONTROL]
 
@@ -164,44 +157,34 @@ def composite_ears(scene, layer, ink):
         link(socket, n.inputs[0])
         return n.outputs
 
-    def math(op, a, b):
-        n = nodes.new("CompositorNodeMath")
-        n.operation = op
-        for socket, value in zip(n.inputs, (a, b)):
-            if isinstance(value, (int, float)):
-                socket.default_value = value
-            else:
-                link(value, socket)
-        return n.outputs[0]
+    math = partial(composite_math, tree)
 
     center = split(normal)
     region, keep, width = list(split(control))[:3]
 
     def sample(image, scale):
-        shift = nodes.new("CompositorNodeDisplace")
-        link(image, shift.inputs[0])
-        # The color-to-vector conversion preserves the signed view-space XY.
-        link(normal, shift.inputs[1])
-        link(scale, shift.inputs[2])
-        link(scale, shift.inputs[3])
-        return split(shift.outputs[0])
+        return split(composite_shift(tree, image, normal, scale, scale))
+
+    # The normal AOV is multiplied by coverage. At a partially covered
+    # ear/cheek pixel a shorter vector must not turn into a crease.
+    coverage = math("MAXIMUM", region, 1e-5)
 
     def similarity(scale):
         other = sample(normal, scale)
         products = [math("MULTIPLY", center[i], other[i]) for i in range(3)]
         dot = math("ADD", products[2], math("ADD", products[0], products[1]))
+        dot = math("DIVIDE", dot, coverage)
         # Outside this visible surface the game substitutes the center normal.
         valid = sample(control, scale)[0]
         return math("MULTIPLY", .5, math("ADD", math("ADD", 1, dot), math("SUBTRACT", 1, valid)))
 
     continuity = math("MULTIPLY", similarity(width), similarity(math("MULTIPLY", -1, width)))
+    # Tangent-frame interpolation on opposite sides of a mirrored UV seam
+    # leaves a weak normal response. Keep painted ink independent of it.
+    continuity = math("MINIMUM", 1, math("DIVIDE", continuity, .8))
     amount = math("SUBTRACT", region, math("MULTIPLY", keep, continuity))
     amount.node.use_clamp = True
     image = output.inputs["Image"]
     base = image.links[0].from_socket if image.is_linked else passes.outputs["Image"]
-    mix = nodes.new("CompositorNodeMixRGB")
-    mix.label = "耳部 · 游戏屏幕空间勾线"
-    link(amount, mix.inputs[0])
-    link(base, mix.inputs[1])
-    mix.inputs[2].default_value = (*ink, 1)
-    link(mix.outputs[0], output.inputs["Image"])
+    mixed = composite_mix(tree, amount, base, (*ink, 1), label="耳部 · 游戏屏幕空间勾线")
+    link(mixed, image)
