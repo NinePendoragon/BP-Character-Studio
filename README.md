@@ -59,16 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.5](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.5/BP-Character-Studio-v0.1.5.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.5)
+[下载 Windows x64 稳定版 v0.1.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.6/BP-Character-Studio-v0.1.6.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.6)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 修复 Blender 捏脸日光着色下，微笑、闭眼和张嘴时嘴角与眼睑出现的块状阴影。脸部按游戏原始法线和骨骼权重更新光照，转头时保留脸颊明暗变化。
-- 更新后请勾选「渲染（捏脸日光着色）」，从存档重新导出。旧 `.blend` 不会自动更改。新文件中的「表情光照」修改器和隐藏的「BP 面部法线」对象负责计算光照，请保留。
-
-本次更新只调整 Blender 着色。关闭捏脸日光时仍使用基础材质，已有 Unity 试穿角色无需重新导入。
+- 新增「插件」管理。首个可选插件 L4D2 MOD 工坊 1.0 RC4 试用版可离线安装。默认不安装，原有 Blender 和 VRChat 导出流程保持不变。
+- 选中导出的 `.blend` 后，可直接发送到工坊生成幸存者 VPK。首次使用请在工坊中配置 Blender 4.4 和求生之路 2，并通过 Steam 安装 Left 4 Dead 2 Authoring Tools。
+- 插件可独立检查更新、查看发布说明和选择升级。也可以继续使用当前版本。详见[插件使用说明](#可选插件--l4d2-mod-工坊)。
 
 ## 需要准备什么
 
@@ -148,6 +147,16 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 **验证范围**　用本机资源检查了 177 款配饰和 8 个额外材质变体。170 款原生布料在 Blender 进行了实时与烘焙动作测试，另按两组体型检查适配。Unity 编辑器检查了 179 个衣物分区，并回读了 584 条物理骨链。仍有 11 款服装的拉伸或余摆建议目测，另有 12 条无物品名的引用未取得网格。未逐款进行 VRChat 客户端试穿，实际光照、染色与物理效果可能与游戏有差异。
 
+## 可选插件 · L4D2 MOD 工坊
+
+打开右上角的「插件」，勾选「L4D2 MOD 工坊」并点击「应用选择」。工坊 1.0 RC4 试用版随包提供，默认不安装，安装无需联网。导出角色不依赖工坊。
+
+- 新导出的角色可在「导出结果」选中对应的 `.blend`，点击「发送到 L4D2 MOD 工坊」。已有模型也可直接点「试衣与染色」旁的工坊按钮，在工坊中选取，或先在「已有 .blend」里选好文件再打开工坊。
+- 第一次使用请在工坊的「路径设置」中确认 Blender 4.4 和求生之路 2 根目录。需通过 Steam 安装 Left 4 Dead 2 Authoring Tools。仅生成模型可留空 Paks。选择幸存者后点击「生成 MOD」，VPK 写到 `plugins/l4d2/output` 下的独立目录。工坊不会自动安装 MOD。语音工具需另行准备，见安装后的 `plugins/l4d2/TRIAL.md`。
+- 开启「启动时检查更新」后，导出器在启动和安装插件时会向 GitHub 查询已安装插件的版本。也可以点击「插件 → 检查插件更新」。有更新时，插件名称旁显示当前版本，按钮显示目标版本。展开「更新日志」查看发布说明。关闭工坊后点击「更新到 …」即可单独升级，无需重启导出器。收起面板可继续使用当前版本，「应用选择」不会升级正常使用中的插件。
+- 更新前校验文件大小、SHA-256 和版本。下载失败不会改动当前安装，替换失败会回滚。在线更新的安装包会保存在 `plugins/.packages`，如提示待修复，保持勾选并应用即可离线修复。修改过的插件文件会备份到工坊目录下的 `backup-*`。
+- 关闭工坊后，取消勾选并应用即可卸载。配置、生成结果和另行安装的语音工具会保留。
+
 ## 直接将已有 .blend 转为 VRChat 试穿包
 
 1. 在 Blender 中保存修改。打开启动器，选择「已有 .blend → VRChat」，点击「选择 .blend」。也可以把一个 .blend 拖到 BP-Character-Studio.exe 上。
@@ -214,6 +223,12 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 `src/launcher.c` 是 Windows 启动器源码。`studio.xaml`、`studio-ui.ps1` 与 `export-character.ps1` 负责界面和导出调度。`character.py` 负责 Blender 组装，`vrc/` 包含试穿包转换、着色器和 Unity 编辑器脚本。
 
 在源码目录运行 `python3 tools/package_release.py`，按 `VERSION` 和 `release-files.txt` 生成上一级目录中的 Windows ZIP。运行 `python3 -m unittest discover -s tests` 和 `python3 -m unittest discover -s vrc/tests` 检查导出逻辑。打包后可在 Windows PowerShell 中运行 `.\tests\test-update.ps1` 检查更新流程。
+
+可选插件的清单与压缩包放在 `plugin-packages/`，每个插件使用同名 JSON 和 ZIP。清单列出插件 ID、版本、翻译键、启动程序以及压缩包和文件的 SHA-256。新插件需在 `studio-text.json` 注册三语名称和说明，并把两个文件加入 `release-files.txt` 和 Git 白名单。启动时通过子进程环境变量 `BP_PLUGIN_BLEND`、`BP_PLUGIN_BLENDER` 传入可选的模型和 Blender 路径。
+
+在线更新读取 [工坊的 GitHub Releases](https://github.com/NinePendoragon/BP-L4D2-Studio/releases)。发布者使用 `vX.Y.Z` 或 `vX.Y.Z-rc.N` 标签，附件命名为 `BP-L4D2-Studio-X.Y.Z-trial.zip` 或 `BP-L4D2-Studio-X.Y.Z.zip`，版本部分与去掉 v 的标签一致。请保留独立工坊的目录结构、启动程序、源码和模型选择入口。已安装稳定版的用户只接收稳定版。可运行 `./tests/test-plugin-update.ps1` 检查版本选择和失败回滚。
+
+更新导出器内置的离线工坊包时运行 `python3 tools/package_l4d2_plugin.py <工坊试用版ZIP路径>`。原始 ZIP 旁需有同名 `.sha256` 文件。打包脚本会加入模型选择逻辑并保留源码和许可。可在 Windows PowerShell 中运行 `./tests/test-plugins.ps1` 验证安装、修复和卸载。
 
 ## 致谢
 

@@ -104,6 +104,8 @@
       <DockPanel>
         <Button x:Name="CheckUpdate" DockPanel.Dock="Right" VerticalAlignment="Center"
                 Foreground="#FFFFFF" Background="#254479" BorderBrush="#6384BC" Content="{DynamicResource T.Update}"/>
+        <Button x:Name="Plugins" DockPanel.Dock="Right" VerticalAlignment="Center" Padding="12,7"
+                Foreground="White" Background="#254479" BorderBrush="#6384BC" Content="{DynamicResource T.Plugins}"/>
         <ComboBox x:Name="Language" DockPanel.Dock="Right" Width="114" Height="33" Margin="6,0" Padding="8,5"
                   VerticalContentAlignment="Center" AutomationProperties.Name="{DynamicResource T.Language}">
           <ComboBoxItem Content="简体中文"/><ComboBoxItem Content="日本語"/><ComboBoxItem Content="English"/>
@@ -138,12 +140,51 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="24,12">
         <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,10"/>
+        <Border x:Name="PluginPanel" Visibility="Collapsed" Style="{StaticResource Section}" Margin="0,0,0,12">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="CheckPlugins" DockPanel.Dock="Right" Content="{DynamicResource T.PluginCheck}"/>
+              <TextBlock FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center" Text="{DynamicResource T.PluginManager}"/>
+            </DockPanel>
+            <TextBlock Text="{DynamicResource T.PluginHint}" TextWrapping="Wrap" Foreground="#536885" Margin="0,4,0,12"/>
+            <ItemsControl x:Name="PluginList">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="#F4F7FD" BorderBrush="#DCE4F2" BorderThickness="1" CornerRadius="7" Padding="14,10" Margin="0,0,0,10">
+                    <StackPanel>
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="#265ADC" VerticalAlignment="Center"/>
+                        <CheckBox Content="{Binding Title}" IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  VerticalContentAlignment="Center" FontWeight="SemiBold" Margin="0,2,8,2"/>
+                      </DockPanel>
+                      <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Margin="24,4,0,0" Foreground="#536885" FontSize="13"/>
+                      <DockPanel Margin="24,10,0,0" Visibility="{Binding CanUpdate, Converter={StaticResource ShowWhenChecked}}">
+                        <Button DockPanel.Dock="Right" Tag="Upgrade" Content="{Binding Action}" IsEnabled="{Binding Chosen}"
+                                VerticalAlignment="Top" Foreground="White" Background="#16665F"/>
+                        <Expander Header="{DynamicResource T.PluginNotes}" VerticalAlignment="Center">
+                          <TextBox Text="{Binding Notes, Mode=OneWay}" IsReadOnly="True" FontSize="13" MaxHeight="145" Margin="0,6,0,0"
+                                   TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="White"/>
+                        </Expander>
+                      </DockPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <DockPanel>
+              <Button x:Name="ApplyPlugins" DockPanel.Dock="Right" Content="{DynamicResource T.PluginApply}" Background="#265ADC" Foreground="White"/>
+              <Button x:Name="ClosePlugins" DockPanel.Dock="Right" Content="{DynamicResource T.PluginClose}"/>
+              <TextBlock x:Name="PluginStatus" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#276457"/>
+            </DockPanel>
+          </StackPanel>
+        </Border>
         <StackPanel x:Name="Inputs">
           <Border Style="{StaticResource Section}">
             <StackPanel>
               <WrapPanel Margin="0,0,0,10">
                 <Button x:Name="Wardrobe" Content="{DynamicResource T.RoomName}" ToolTip="{DynamicResource T.RoomHint}"
                         IsEnabled="{Binding IsEnabled, ElementName=Start}" Background="#53466C" Foreground="White" Padding="14,6" Margin="0,0,16,0"/>
+                <WrapPanel x:Name="PluginLinks"/>
                 <RadioButton x:Name="FromSave" GroupName="Source" IsChecked="True" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,18,2" Content="{DynamicResource T.FromSave}"/>
                 <RadioButton x:Name="FromBlend" GroupName="Source" VerticalContentAlignment="Center" Padding="5,0" Margin="0,2,0,2" Content="{DynamicResource T.FromBlend}"/>
               </WrapPanel>
@@ -235,7 +276,10 @@
                      Margin="0,8,0,0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{DynamicResource T.Files}"/>
             <TextBox x:Name="Quality" IsReadOnly="True" TextWrapping="Wrap" Visibility="Collapsed"
                      MaxHeight="120" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" Foreground="#754314"/>
-            <Button x:Name="OpenModel" Visibility="Collapsed" Content="{DynamicResource T.Open}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+            <WrapPanel>
+              <Button x:Name="OpenModel" Visibility="Collapsed" Content="{DynamicResource T.Open}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+              <WrapPanel x:Name="ResultPlugins"/>
+            </WrapPanel>
             <Expander x:Name="Details" Header="{DynamicResource T.Details}" Margin="0,8,0,0">
               <StackPanel>
                 <TextBox x:Name="Log" Height="145" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Margin="0,8,0,0"

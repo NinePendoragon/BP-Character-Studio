@@ -1,6 +1,7 @@
 ﻿param([hashtable]$Paths)
 $ErrorActionPreference = 'Stop'
 $studioScripts = $PSScriptRoot
+. (Join-Path $studioScripts 'studio-plugins.ps1')
 Add-Type -AssemblyName PresentationFramework
 [xml]$layout = [IO.File]::ReadAllText((Join-Path $studioScripts 'studio.xaml'))
 $reader = New-Object System.Xml.XmlNodeReader $layout
@@ -113,6 +114,7 @@ function Set-StudioLanguage([int]$index) {
     if ($jobState.status) { $ui.Status.Text = (Tr $jobState.status) -f $jobState.first,$jobState.second }
     foreach ($item in $ui.Models.Items) { $item.Name = Get-ResultName $item }
     $ui.Models.Items.Refresh()
+    Update-PluginPanel
     Update-Result
     Update-ModList
     Update-CharacterList
@@ -124,6 +126,239 @@ function Get-ResultName($item) {
     if ($item.Warnings.Count) { $name += '  ·  ' + ((Tr 'Notes') -f $item.Warnings.Count) }
     return "$state  ·  $name"
 }
+
+function Add-PluginLink($plugin, [bool]$result) {
+    $button = New-Object Windows.Controls.Button
+    $button.Tag = $plugin
+    $title = Tr $plugin.title
+    if ($result) {
+        $button.Content = (Tr 'PluginSend') -f $title
+        $button.Margin = '6,8,0,0'
+        [void]$ui.ResultPlugins.Children.Add($button)
+    } else {
+        $button.Content = $title
+        $button.Margin = '0,0,16,0'
+        $button.Background = '#16665F'
+        $button.Foreground = 'White'
+        [void]$ui.PluginLinks.Children.Add($button)
+    }
+    $button.Add_Click({
+        param($sender, $event)
+        try {
+            $model = ''
+            if ($sender.Parent -eq $ui.ResultPlugins) {
+                $model = Full-File $ui.Models.SelectedItem.FullName (Tr 'BlendFile')
+            } elseif ($ui.FromBlend.IsChecked) {
+                $model = $ui.BlendPath.Text.Trim().Trim('"')
+            }
+            $process = Start-StudioPlugin $sender.Tag $model $ui.BlenderPath.Text.Trim().Trim('"')
+            $process.Dispose()
+        } catch { Show-Problem $_.Exception.Message }
+    })
+}
+
+$pluginJobs = @{ job=$null; offers=@{}; download=''; target=$null; automatic=$false }
+$pluginTimer = New-Object Windows.Threading.DispatcherTimer
+$pluginTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+
+function Get-PluginOffer($plugin, $old) {
+    if (!$old -or $old.broken) { return }
+    $current = Get-StudioVersionKey "v$($old.version)"
+    if (!$current) { return }
+    $online = $pluginJobs.offers[$plugin.id]
+    $bundle = Get-StudioVersionKey "v$($plugin.version)"
+    if (!$old.version.Contains('-') -and $plugin.version.Contains('-')) { $bundle = $null }
+    if ($online) {
+        $key = Get-StudioVersionKey "v$($online.Version)"
+        if ([string]::CompareOrdinal($key,$current) -gt 0 -and [string]::CompareOrdinal($key,$bundle) -ge 0) {
+            if ($key -eq $bundle) { $online.Bundled = $true }
+            return $online
+        }
+    }
+    if ([string]::CompareOrdinal($bundle,$current) -gt 0) {
+        return [pscustomobject]@{Id=$plugin.id; Version=$plugin.version; Bundled=$true; Notes=(Tr 'PluginBundled')}
+    }
+}
+
+function Update-PluginPanel([switch]$KeepChoices) {
+    $choices = @{}
+    if ($KeepChoices) {
+        foreach ($item in $ui.PluginList.Items) { $choices[$item.Plugin.id] = $item.Chosen }
+    }
+    $ui.PluginLinks.Children.Clear()
+    $ui.ResultPlugins.Children.Clear()
+    $ui.PluginList.Items.Clear()
+    $ui.PluginStatus.Text = ''
+    $count = 0
+    try {
+        foreach ($plugin in Get-StudioPlugins) {
+            $state = Get-PluginState $plugin
+            $old = Get-PluginReceipt $plugin
+            $offer = Get-PluginOffer $plugin $old
+            $chosen = $state -ne 'PluginAbsent'
+            if ($choices.ContainsKey($plugin.id)) { $chosen = $choices[$plugin.id] }
+            $number = if ($old.version) { $old.version } else { $plugin.version }
+            $notes = ''
+            $action = ''
+            if ($offer) {
+                $count++
+                $action = (Tr 'PluginUpdate') -f $offer.Version
+                $notes = if ($offer.Notes) { $offer.Notes } else { Tr 'PluginNoNotes' }
+            }
+            [void]$ui.PluginList.Items.Add([pscustomobject]@{
+                Plugin=$plugin; State=$state; Chosen=$chosen; Offer=$offer
+                Title="$(Tr $plugin.title)   ·   $number"
+                Detail=(Tr $plugin.description); Status=(Tr $state)
+                CanUpdate=[bool]$offer; Action=$action; Notes=$notes
+            })
+            if ($state -eq 'PluginInstalled') {
+                Add-PluginLink $plugin $false
+                Add-PluginLink $plugin $true
+            }
+        }
+        if (!$ui.PluginList.Items.Count) { $ui.PluginStatus.Text = Tr 'PluginEmpty' }
+    } catch { $ui.PluginStatus.Text = $_.Exception.Message }
+    $ui.Plugins.Content = if ($count) { "$(Tr 'Plugins') ($count)" } else { Tr 'Plugins' }
+    $ui.ApplyPlugins.IsEnabled = $ui.PluginList.Items.Count -gt 0 -and !$pluginJobs.download
+    $ui.CheckPlugins.IsEnabled = !$pluginJobs.job
+    $ui.PluginList.IsEnabled = !$pluginJobs.download
+    if ($pluginJobs.download) { $ui.PluginStatus.Text = Tr 'PluginDownloading' }
+    elseif ($pluginJobs.job) { $ui.PluginStatus.Text = Tr 'Checking' }
+}
+
+function Stop-PluginJob {
+    $pluginTimer.Stop()
+    if ($pluginJobs.job) { Remove-Job -Job $pluginJobs.job -Force -ErrorAction SilentlyContinue }
+    if ($pluginJobs.download) { Remove-Item -LiteralPath $pluginJobs.download -Force -ErrorAction SilentlyContinue }
+    $pluginJobs.job = $null
+    $pluginJobs.download = ''
+    $pluginJobs.target = $null
+}
+
+function Start-PluginCheck([switch]$Automatic) {
+    if ($pluginJobs.job -or ($Automatic -and !$ui.UpdateNotifications.IsChecked)) { return }
+    try {
+        $requests = @{}
+        foreach ($row in $ui.PluginList.Items) {
+            $id = $row.Plugin.id
+            if (!$pluginFeeds[$id]) { continue }
+            $installed = Get-PluginReceipt $row.Plugin
+            if ($installed.version) { $requests[$id] = $installed.version }
+        }
+        if (!$requests.Count) {
+            if (!$Automatic) { $ui.PluginStatus.Text = Tr 'PluginNoneInstalled' }
+            return
+        }
+        $pluginJobs.automatic = [bool]$Automatic
+        $pluginJobs.job = Start-Job -ArgumentList $studioScripts,$requests -ScriptBlock {
+            param($scripts,$requests)
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $scripts 'studio-update.ps1')
+            . (Join-Path $scripts 'studio-plugin-update.ps1')
+            foreach ($id in $requests.Keys) {
+                try {
+                    $offer = Find-PluginRelease $id $requests[$id]
+                    [pscustomobject]@{Id=$id; Offer=$offer; Failed=$false}
+                } catch { [pscustomobject]@{Id=$id; Failed=$true} }
+            }
+        }
+        $ui.CheckPlugins.IsEnabled = $false
+        $ui.PluginStatus.Text = Tr 'Checking'
+        $pluginTimer.Start()
+    } catch { if (!$Automatic) { $ui.PluginStatus.Text = Tr 'PluginCheckFailed' } }
+}
+
+function Start-PluginUpgrade($row) {
+    if (!$row.Offer -or $pluginJobs.download -or !$row.Chosen) { return }
+    try {
+        if ($pluginJobs.job) { Stop-PluginJob }
+        if ($row.Offer.Bundled) {
+            $backup = Install-PluginRelease $row.Plugin $row.Offer ''
+            Update-PluginPanel -KeepChoices
+            $ui.PluginStatus.Text = if ($backup) { (Tr 'PluginBackup') -f $backup } else { Tr 'PluginUpdated' }
+            return
+        }
+        $pluginJobs.automatic = $false
+        $pluginJobs.target = $row
+        $pluginJobs.download = Join-Path $pluginHome ('.download-' + [guid]::NewGuid().ToString('N'))
+        $pluginJobs.job = Start-Job -ArgumentList $studioScripts,$row.Offer,$pluginJobs.download -ScriptBlock {
+            param($scripts,$offer,$path)
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $scripts 'studio-plugin-update.ps1')
+            Save-PluginDownload $offer $path
+        }
+        $pluginTimer.Start()
+        Update-PluginPanel -KeepChoices
+    } catch {
+        Stop-PluginJob
+        Update-PluginPanel -KeepChoices
+        $ui.PluginStatus.Text = (Tr 'UpdateError') -f $_.Exception.Message
+    }
+}
+
+$pluginTimer.Add_Tick({
+    $job = $pluginJobs.job
+    if (!$job -or $job.State -notin 'Completed','Stopped','Failed') { return }
+    $pluginTimer.Stop()
+    $message = ''
+    try {
+        $results = Receive-Job -Job $job -ErrorAction Stop
+        if ($job.State -ne 'Completed') { throw (Tr 'Interrupted') }
+        if ($pluginJobs.download) {
+            $row = $pluginJobs.target
+            $backup = Install-PluginRelease $row.Plugin $row.Offer $pluginJobs.download
+            $message = if ($backup) { (Tr 'PluginBackup') -f $backup } else { Tr 'PluginUpdated' }
+        } else {
+            foreach ($result in $results) {
+                if ($result.Failed) { $message = Tr 'PluginCheckFailed' }
+                else { $pluginJobs.offers[$result.Id] = $result.Offer }
+            }
+        }
+    } catch { $message = (Tr 'UpdateError') -f $_.Exception.Message }
+    finally {
+        Stop-PluginJob
+        Update-PluginPanel -KeepChoices
+        if ($message) { $ui.PluginStatus.Text = $message }
+        elseif (!$pluginJobs.automatic) {
+            $ui.PluginStatus.Text = if ($ui.PluginList.Items | Where-Object CanUpdate) { Tr 'PluginAvailable' } else { Tr 'PluginLatest' }
+        }
+    }
+})
+$ui.CheckPlugins.Add_Click({ Start-PluginCheck })
+$ui.PluginList.AddHandler([Windows.Controls.Button]::ClickEvent, [Windows.RoutedEventHandler]{
+    param($sender,$event)
+    if ($event.OriginalSource.Tag -eq 'Upgrade') { Start-PluginUpgrade $event.OriginalSource.DataContext }
+})
+$ui.Plugins.Add_Click({
+    if ($ui.PluginPanel.Visibility -eq 'Visible') {
+        $ui.PluginPanel.Visibility = 'Collapsed'
+    } else {
+        Update-PluginPanel
+        $ui.PluginPanel.Visibility = 'Visible'
+        $window.UpdateLayout()
+        $ui.PluginPanel.BringIntoView()
+    }
+})
+$ui.ClosePlugins.Add_Click({ $ui.PluginPanel.Visibility = 'Collapsed' })
+$ui.ApplyPlugins.Add_Click({
+    try {
+        $added = $false
+        $backups = foreach ($row in $ui.PluginList.Items) {
+            if (($row.Chosen -and $row.State -ne 'PluginInstalled') -or
+                (!$row.Chosen -and $row.State -ne 'PluginAbsent')) {
+                Set-PluginInstalled $row.Plugin $row.Chosen
+                if ($row.Chosen -and $row.State -eq 'PluginAbsent') { $added = $true }
+            }
+        }
+        Update-PluginPanel
+        $ui.PluginStatus.Text = if ($backups) { (Tr 'PluginBackup') -f ($backups -join ', ') } else { Tr 'PluginDone' }
+        if ($added) { Start-PluginCheck -Automatic }
+    } catch {
+        $message = $_.Exception.Message
+        Update-PluginPanel
+        Show-Problem $message
+    }
+})
 
 function Restart-Studio {
     Start-Process -FilePath (Join-Path $env:BP_STUDIO_HOME 'BP-Character-Studio.exe') -ErrorAction Stop
@@ -197,6 +432,7 @@ $window.Add_ContentRendered({
     if (!$notice.started) {
         $notice.started = $true
         Start-StudioNotice
+        Start-PluginCheck -Automatic
     }
 })
 $ui.UpdateNotifications.Add_Click({
@@ -206,9 +442,13 @@ $ui.UpdateNotifications.Add_Click({
             [IO.File]::WriteAllText($noticeFile, [string][int][bool]$ui.UpdateNotifications.IsChecked)
         } catch { Show-Problem $_.Exception.Message }
     }
-    if ($ui.UpdateNotifications.IsChecked) { Start-StudioNotice } else { Stop-StudioNotice }
+    if ($ui.UpdateNotifications.IsChecked) { Start-StudioNotice; Start-PluginCheck -Automatic }
+    else {
+        Stop-StudioNotice
+        if ($pluginJobs.automatic -and $pluginJobs.job) { Stop-PluginJob; Update-PluginPanel -KeepChoices }
+    }
 })
-$window.Add_Closed({ Stop-StudioNotice })
+$window.Add_Closed({ Stop-StudioNotice; Stop-PluginJob })
 
 $ui.CheckUpdate.Add_Click({
     if ($jobState.process -or $update.job) { return }
@@ -794,6 +1034,7 @@ function Format-StudioNote([string]$note) {
 }
 function Update-Result {
     $item = $ui.Models.SelectedItem
+    $ui.ResultPlugins.Visibility = if ($item -and [IO.Path]::GetExtension($item.FullName) -eq '.blend') { 'Visible' } else { 'Collapsed' }
     $ui.OpenModel.Content = if ($item -and $item.FullName.EndsWith('.unitypackage')) { (Tr 'Locate') } else { (Tr 'Open') }
     if ($item -and $item.Warnings.Count) {
         $ui.Quality.Text = ($item.Warnings | ForEach-Object { Format-StudioNote $_ }) -join [Environment]::NewLine

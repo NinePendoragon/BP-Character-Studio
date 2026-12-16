@@ -12,16 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.5](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.5/BP-Character-Studio-v0.1.5.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.5)
+[Windows x64 stable v0.1.6](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.6/BP-Character-Studio-v0.1.6.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.6)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Fixed patchy shadows around the lips and eyelids in Blender when smiling, closing the eyes or opening the mouth. Daylight shading follows the original game normals and bone weights as the face moves.
-- Export again from your save with **渲染（捏脸日光着色）** enabled. Existing `.blend` files stay unchanged. Keep the **表情光照** modifier and the hidden **BP 面部法线** object in new files.
-
-This update affects Blender shading only. The basic material option is unchanged. Existing Unity avatars do not need to be reimported.
+- **Plugins** lets you install the optional L4D2 Mod Workshop 1.0 RC4 trial offline. It is off by default. The Blender and VRChat export workflows are unchanged.
+- Send an exported `.blend` to the workshop to create a survivor VPK. The workshop requires Blender 4.4, Left 4 Dead 2 and Steam’s Left 4 Dead 2 Authoring Tools.
+- Check for plugin updates, read release notes and choose when to upgrade each plugin. See [Optional L4D2 Mod Workshop](#optional-l4d2-mod-workshop).
 
 ## Requirements
 
@@ -154,6 +153,14 @@ For an existing Unity scene, update the Editor scripts, exit Play Mode and stop 
 When **Also create a VRChat PC test package** is enabled, Studio checks disconnected cloth panels. If a panel has no anchors and could reach below ground, Studio pins its upper edge in the VRChat package only. Blender’s cloth settings stay unchanged. If you have several avatars in Unity, select the newly imported folder under `Assets/BPCharacterStudio/Exports` and use **Tools → BP Character Studio → 打开导出的 VRChat 角色** (open exported avatar). Folder suffixes depend on the data included. For example, updated accessory materials use `-surface16`.
 
 **Test coverage.** Local checks covered 177 accessories and 8 additional material variants. Blender tests covered live and baked motion on 170 native cloth items, with fitting checks across two sets of body proportions. Unity Editor checks covered 179 garment sections and verified 584 physics chains. Stretch or residual motion on 11 outfits still needs visual review. Meshes were unavailable for 12 unnamed references. Individual items have not all been tested in the VRChat client. Lighting, dyes and motion can differ from the game.
+
+## Optional L4D2 Mod Workshop
+
+Open **Plugins**, select **L4D2 Mod Workshop**, then choose **Apply changes**. The Chinese-language 1.0 RC4 trial is bundled for offline installation and is off by default. Open the workshop from the main window or select an exported `.blend` and choose **Send to L4D2 Mod Workshop**.
+
+To update independently, open **Plugins → Check plugin updates**. Expand **Release notes**, close the workshop, then select **Update to …**. Close the panel to keep using your version. **Check for updates on startup** also checks installed plugins. Updates require a click. If file replacement fails, Studio restores the previous installation.
+
+In the workshop, open **路径设置** to confirm Blender 4.4 and the Left 4 Dead 2 folder. Install Left 4 Dead 2 Authoring Tools through Steam. Choose a survivor and click **生成 MOD** to write a VPK under `plugins/l4d2/output`. Voice support requires additional tools described in `plugins/l4d2/TRIAL.md`. Close the workshop, uncheck it and apply changes to uninstall. Settings, output and voice tools are kept.
 
 ## Convert a saved .blend for VRChat
 

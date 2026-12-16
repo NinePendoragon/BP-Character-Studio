@@ -68,6 +68,11 @@ skin_coverage.py
 src/launcher.c
 static_mesh.py
 studio-ui.ps1
+studio-plugins.ps1
+studio-plugin-update.ps1
+plugin-packages/l4d2-hook.ps1
+plugin-packages/l4d2.json
+plugin-packages/l4d2.zip
 studio-update.ps1
 studio.xaml
 studio_progress.py
