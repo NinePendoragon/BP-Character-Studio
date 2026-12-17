@@ -12,15 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.8](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.8/BP-Character-Studio-v0.1.8.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.8)
+[Windows x64 stable v0.1.9](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Character-Studio-v0.1.9.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.9)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Blender exports now apply the resting expression for the mouth selected in your save. This reduces the visible gap between the lips at rest. Each of the three mouth types keeps its own mesh and game expressions.
-- New VRChat packages preserve the native resting mouth shape while idle and retain voice-driven mouth movement.
-- Export again from your character save. Existing `.blend` files stay unchanged. A sliver of teeth may still be visible in extreme close-ups of the third mouth type.
+- Characters exported with the game animation pack now start in a standing idle. The backpack dance remains available.
+- Install [BP Pose Studio 1.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Pose-Studio.zip) to search VRChat commands by name or number, play complete sequences with available facial events and drag body, face and finger controls in Blender.
+- Fixed face clips that displaced the face from the head. For older files, use the add-on’s 单独表情 option. Re-export from your save to replace the original clips and add the new idles.
 
 ## Requirements
 
@@ -132,7 +132,8 @@ Some modifiers, text blocks and Unity commands have Chinese names. The instructi
 - **Rotate the character.** Select `Character`, open Modifiers (wrench icon) and drag `旋转 °` under `角色控制` from −180° to 180°. Enter `0` to reset. The lights stay fixed. Blender saves this angle, and VRChat conversion ignores it. Re-export older characters from the save to get this slider.
 - **Move or pose.** Move `Character root` to move the whole character. `Character` is the combined mesh. Select `Character Pose` and enter Pose Mode. Use bone collections to show facial, hair and helper bones.
 - **Check appearance.** Use Material Preview. Studio reads proportions, facial features, hair, makeup and dyes from the save. It handles occupied clothing slots, hidden underlayers and glove seams, and reconstructs hair shading, highlights and outlines from available materials.
-- **Play animations.** If you exported animations and a continuous preview is available, press Space to play or pause. To switch clips, select `Character Pose` and go to **Dope Sheet → Action Editor**. Search for `EMO` or `Dance`. If a clip ends early, set the scene frame range to the action.
+- **Standing idle**　Export with the animation pack to start in the game's standing idle. If no standing clip is available, the base pose is kept. Press Space to play. Select `Character Pose` and search for `LOC_Wait` or `Dance` in Dope Sheet → Action Editor.
+- **Optional Blender add-on**　In Preferences → Add-ons → Install from Disk, select `blender-addons/BP-Pose-Studio.zip` and enable it. In the 3D Viewport press N and open **BP 姿势** (Chinese UI). Search VRChat commands by name or ID (try #065). Numbered commands combine all phases and follow available facial events. Use 单独表情 to overlay face clips safely on older models. Under 关节微调 choose 身体 (body), 五官 (face) or 手指 (fingers) and drag a point. Hold Shift for precision or press Esc to cancel. Enable 拖动后打帧 to key all affected joints. Save a copy of the .blend first. Existing models use their own clip library. Re-export to add the new idles. VRChat conversion ignores these Blender pose layers.
 - **Change expressions.** Search for `Face ·` to find single-frame poses. Open `游戏表情动作清单` in the Text Editor to check clip sources, skipped items and unmatched tracks. Some game events are stored only as timeline markers.
 - **Inspect the export.** The scene property `bp_export_report` lists meshes, color sources, textures, warnings, accessory attachment points and bone chains. The `.blend` also retains appearance data. Review it before sharing.
 

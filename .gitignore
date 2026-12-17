@@ -12,6 +12,10 @@
 !/body_shape.py
 !/character.py
 !/character_actions.py
+!/bp_stance.py
+!/bp_commands.py
+!/blender-addons/playback.py
+!/blender-addons/handles.py
 !/game_motion.py
 !/garment_motion.py
 !/garment_drape.py
@@ -190,3 +194,9 @@
 !/studio-plugin-update.ps1
 !/plugin-packages/l4d2-hook.ps1
 !/tests/test-plugin-update.ps1
+
+!/blender-addons/
+!/blender-addons/bp_pose_studio.py
+!/blender-addons/BP-Pose-Studio.zip
+!/tools/package_pose_addon.py
+!/tests/test_pose_studio.py

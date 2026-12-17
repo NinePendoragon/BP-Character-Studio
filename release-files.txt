@@ -16,6 +16,9 @@ WardrobeTurn.cs
 wardrobe.xaml
 wardrobe.ps1
 character_actions.py
+bp_stance.py
+bp_commands.py
+blender-addons/BP-Pose-Studio.zip
 game_motion.py
 garment_drape.py
 garment_motion.py

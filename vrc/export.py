@@ -96,6 +96,12 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
     controls.animation_data_clear()
     controls.data.pose_position = "POSE"
     for pose in controls.pose.bones:
+        # Photo poses are local Blender edits. Do not bind the VRChat mesh
+        # with a tilted head or an expression already applied to its rest pose.
+        for con in pose.constraints:
+            if (con.type == "COPY_TRANSFORMS" and con.target and con.target.get("bpp_layer")
+                    and con.target.data == controls.data and con.name.startswith("BP Pose · ")):
+                con.mute = True
         pose.matrix_basis = Matrix.Identity(4)
     bpy.context.view_layer.update()
     proxy = next(m.object for m in body.modifiers if m.type == "ARMATURE")

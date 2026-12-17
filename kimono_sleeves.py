@@ -255,7 +255,13 @@ def bake(action, rig, source, fps):
     ticks = max(1, math.ceil((end-start)*rate/fps))
     dt = (end-start)/ticks/fps
     state, keys, last_root = {}, {}, {}
-    for tick in range(ticks+1):
+    # A standing loop must not drop accessories from bind pose at every wrap.
+    # Pre-roll one cycle, carrying velocity into frame 1 without a duplicate tick.
+    from bp_stance import idle_sources
+    standing = action.name in idle_sources("F") + idle_sources("M")
+    hip_back = standing and "_acc_hpb_" in mesh.lower()
+    for step in range(-ticks if standing else 0, ticks+1):
+        tick = step + ticks if step < 0 else step
         frame = start+(end-start)*tick/ticks
         world = {}
         for p in order:
@@ -269,6 +275,12 @@ def bake(action, rig, source, fps):
         for root, (bones, settings, scale, limits, direction, per_joint, planes) in branches.items():
             matrix = world[root]
             contacts = [(world[n] @ a, world[n].to_quaternion() @ normal) for n,a,normal in planes]
+            if hip_back:
+                # Keep the chain behind the hip-back socket when no skirt collider
+                # is provided. The rear axis follows the character, not the camera.
+                rear = rig.matrix_world.to_quaternion().inverted() @ Vector((0, 1, 0))
+                rear = matrix.to_quaternion() @ bones[0].bone.matrix_local.to_quaternion().inverted() @ rear
+                contacts.append((matrix.translation, rear))
             before = last_root.get(root, matrix)
             last_root[root] = matrix.copy()
             spheres = [(world[n] @ a, world[n] @ b, r) for n,a,b,r in limits]
@@ -305,7 +317,8 @@ def bake(action, rig, source, fps):
                 rows = keys.setdefault(p.name, [])
                 if rows and rotation.dot(rows[-1][1]) < 0:
                     rotation.negate()
-                rows.append((frame, rotation.copy()))
+                if step >= 0:
+                    rows.append((frame, rotation.copy()))
                 if child:
                     matrix = matrix @ rotation.to_matrix().to_4x4() @ relative
     created = []

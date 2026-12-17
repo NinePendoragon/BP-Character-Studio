@@ -13,6 +13,8 @@ import numpy as np
 from mathutils import Matrix
 
 from studio_progress import progress
+from bp_commands import facial_anchor
+from bp_stance import idle_sources, standing_order
 from accessory_fit import B, U
 from face_shape import apply_poses, pose_asset, read_poses, rotation
 from face_surface import load
@@ -216,6 +218,7 @@ def game_packages(folder, family, face_type, run, report):
     if family == "M":
         gaits.update(n.replace("AS_C000_", "AS_M000_") for n in gait_sources(family).values())
     gaits.update(jump_sources(family).values())
+    gaits.update(idle_sources(family))
     patterns.extend(sorted(gaits))
     if face_type:
         patterns.append(f"AS_CH_{face_type}_fac_*")
@@ -351,6 +354,8 @@ def import_batch(batch, assets, folder, run, controls, face, body, fps, report, 
                     skeleton_path, policies = skeletons(skeleton) if skeleton else (None, {})
                     targets = face if face_clip else body
                     samples = skeletal_channels(name, tracks, targets, policies, report)
+                    if face_clip:
+                        samples = [sample for sample in samples if not facial_anchor(sample[0].name)]
                     moving = any(np.max(np.abs(v[:, 1:] if prop == "rotation_quaternion" else v)) > 1e-5
                                  for _, prop, v in samples)
                     if moving or facial.get(name):
@@ -407,16 +412,15 @@ def import_batch(batch, assets, folder, run, controls, face, body, fps, report, 
             report["skipped"].setdefault(name, f"UModel 未返回该序列（退出码 {code}）")
 
 
-def check_playback(controls, report):
+def check_playback(controls, report, family):
     scene = bpy.context.scene
     mesh = scene.objects.get("Character")
     anim = controls.animation_data
     actions = [bpy.data.actions[entry["action"]] for entry in report["actions"]]
     face = next((a for a in actions if a.name.lower().startswith("face · e_close")), None)
-    clips = sorted((a for a in actions if a.frame_end > a.frame_start),
-                   key=lambda a: ("_EMO_" not in a.name, "Dance" not in a.name,
-                                  not a.name.endswith("_BackpackDance"), a.name))
-    if mesh is None or not (face or clips):
+    available = {a.name: a for a in actions if a.frame_end > a.frame_start}
+    clips = [available[n] for n in standing_order(family) if n in available]
+    if mesh is None:
         return
 
     def positions():
@@ -465,7 +469,7 @@ def check_playback(controls, report):
             report["preview_action"] = action.name
             break
     else:
-        warn("没有检测到能让角色网格随帧变化的动作，已保留初始姿态")
+        warn("没有可播放的站立待机，已保留初始姿态")
     if not np.allclose(positions(), before, atol=1e-5, rtol=0):
         raise ValueError("表情动作播放检查后未能恢复角色初始姿态")
 
@@ -619,12 +623,12 @@ def export_library(controls, parts, packages, appearance, nodes, adjustments, ne
     else:
         report["skipped"]["EMO"] = "无法确定当前角色的动作骨架类型"
     progress("检查动作播放")
-    check_playback(controls, report)
+    check_playback(controls, report, family)
     index = bpy.data.texts.new("游戏表情动作清单")
     index.use_fake_user = True
     if report.get("preview_action"):
-        index.write(f"打开文件后按空格播放 {report['preview_action']}。\n")
-    index.write("选中 Character Pose，在摄影表的动作编辑器中选择动作。Face · 开头的是单帧脸部姿势。\n")
+        index.write(f"默认站立，打开文件后按空格播放 {report['preview_action']}。\n")
+    index.write("选中 Character Pose，在摄影表的动作编辑器中搜索 LOC_Wait 切换站姿，搜索 Dance 选择舞蹈。Face · 开头的是单帧脸部姿势。\n")
     for entry in report["actions"]:
         index.write(f"{entry['action']}    {entry['frames']} 帧    {entry['source']}\n")
     for name, reason in report["skipped"].items():
