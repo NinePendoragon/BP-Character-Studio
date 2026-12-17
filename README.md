@@ -59,15 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.7](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.7/BP-Character-Studio-v0.1.7.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.7)
+[下载 Windows x64 稳定版 v0.1.8](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.8/BP-Character-Studio-v0.1.8.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.8)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 修复 Blender 近景中耳根与脸颊之间的折线、耳垂多余的尖线和下颌接缝处的黑点。保留耳廓描边和下颌阴影。
-- 修复 Blender 5.3.1 导出兼容问题。已在 Blender 4.4.1 和 5.3.1 验证角色导出与侧脸渲染。
-- 请更新后从角色存档重新导出。已有的 `.blend` 文件不会自动更改。
+- Blender 导出现在会读取存档所选嘴型的默认表情，改善角色静止时嘴唇张开、露出白缝的问题。三种嘴型沿用各自的游戏模型和表情数据。
+- 新导出的 VRChat 试穿包在待机时保留角色的默认嘴型，语音开合仍然可用。
+- 请从角色存档重新导出。已有的 `.blend` 不会自动更改。第三种嘴型在极近距离仍可能露出少量牙齿。
 
 ## 需要准备什么
 

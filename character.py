@@ -582,7 +582,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
         from eyelid_fit import neutral_poses
         neutral, sources = neutral_poses(packages, cache, exe, pak)
         bpy.context.scene["bp_orbital_poses"] = json.dumps(sources)
-        print("Neutral eye and brow: " + ", ".join(sources.values()), flush=True)
+        print("Neutral facial poses: " + ", ".join(sources.values()), flush=True)
         from part_presets import extract
         orbital_cache = cache / "orbital-meshes"
         orbital_cache.mkdir(exist_ok=True)

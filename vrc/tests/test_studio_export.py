@@ -704,6 +704,22 @@ class StudioExportTests(unittest.TestCase):
                              if n.endswith("/pathname")]
                 self.assertIn(directory.replace("model-surface4", mode + "-surface11") + "Avatar.fbx", paths)
 
+    def test_native_mouth_rest_removes_only_the_legacy_idle_correction(self):
+        reference = studio.read(studio.HERE / "legacy_role1/MouthPlayback.json")["idle"]["lanes"]
+        shapes = {c["shape"] for lane in reference for c in lane["curves"]} | {"M_open_01"}
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            studio.write(stage / "FaceShapes.json", {"shapes": [{"name": s} for s in shapes]})
+            for variant in ("100", "101", "102"):
+                parts = {"mouth": "SK_CH_F100_mou_01_" + variant}
+                for native in (False, True):
+                    studio.prepare_mouth(stage, {}, parts, None, "abcd", native_rest=native)
+                    idle = studio.read(stage / "Editor/MouthPlayback.json")["idle"]["lanes"]
+                    self.assertEqual(idle[1:], reference[1:])
+                    curves = {c["shape"] for c in idle[0]["curves"]}
+                    expected = {"M_ang_04", "M_smile_01"} if variant == "101" else {"M_ang_04"}
+                    self.assertEqual(curves, set() if native else expected)
+
     def test_model_and_action_assets_are_isolated(self):
         reference = studio.read(studio.HERE / 'legacy_role1/MouthPlayback.json')
         shapes = {c['shape'] for take in [reference['idle'], *reference['takes']]

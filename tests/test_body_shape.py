@@ -59,6 +59,22 @@ class OrbitalSkinningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             section_palette(section, len(section), 13, 24, 5, 16, remap)
 
+    def test_mouth_rest_uses_selected_part_pose_asset_including_shared_teeth_variants(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from eyelid_fit import neutral_poses
+
+        for mesh, pose in (("100", "100"), ("101", "101"), ("102", "102"), ("401", "201")):
+            part = "CP_CH_F100_mou_01_" + mesh
+            asset = Path("PO_CH_F100_mou_" + pose + ".uasset")
+            tracks = {"jaw_top": object()}
+            with self.subTest(mesh=mesh), patch("face_shape.pose_asset", return_value=asset) as lookup, \
+                    patch("face_shape.read_poses", return_value={"M_def": tracks, "M_open_01": {}}):
+                neutral, sources = neutral_poses({"mouth": part}, None, None, None)
+                lookup.assert_called_once_with(part, None, None, None, "FacialPoseAssetMouth")
+                self.assertEqual(neutral, {"mouth": tracks})
+                self.assertEqual(sources, {"mouth": asset.stem + "/M_def"})
+
     def test_mouth_pose_keeps_authored_nose_and_cheek_tracks(self):
         from eyelid_fit import orbital_layers
         nodes = [{"name": n} for n in ("mouth_root", "nose_under", "L_cheek_inside")]

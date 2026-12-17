@@ -1,4 +1,4 @@
-"""Resolve eye and brow poses and fit the selected eyelids in bind space."""
+"""Resolve facial rest poses and fit the selected eyelids in bind space."""
 from paths import warn
 
 
@@ -47,9 +47,13 @@ def fit_eye_corners(mesh, material, positions, indices):
 def neutral_poses(packages, cache, exe, pak):
     from face_shape import pose_asset, read_poses
 
+    # A mouth mesh is authored slightly open. Use the selected part's
+    # PoseAsset for its closed rest pose, including teeth variants that
+    # share a pose library but have different geometry.
     tracks, sources = {}, {}
     for slot, field, label in (("eye", "FacialPoseAssetEye", "E_def"),
-                               ("brow", "FacialPoseAssetBrow", "B_def")):
+                               ("brow", "FacialPoseAssetBrow", "B_def"),
+                               ("mouth", "FacialPoseAssetMouth", "M_def")):
         part = packages.get(slot)
         if not part:
             continue

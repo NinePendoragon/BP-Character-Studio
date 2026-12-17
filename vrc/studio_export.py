@@ -264,12 +264,16 @@ def export_commands(body, rig, stage):
         write(stage / "SkippedCommands.json", skipped)
 
 
-def prepare_mouth(stage, appearance, parts, catalog, digest):
+def prepare_mouth(stage, appearance, parts, catalog, digest, *, native_rest=False):
     shapes = {s["name"] for s in read(stage / "FaceShapes.json")["shapes"]}
     reference = read(HERE / "legacy_role1" / "MouthPlayback.json")
     same_mouth = parts.get("mouth") == "SK_CH_F100_mou_01_101"
     idle = reference["idle"]
-    if not same_mouth:
+    if native_rest:
+        # M_def is already in the mesh. With no voice input the controller
+        # writes zero for every mouth blend shape. Keep both speaking lanes.
+        idle["lanes"][0]["curves"] = []
+    elif not same_mouth:
         idle["lanes"][0]["curves"] = [c for c in idle["lanes"][0]["curves"] if c["shape"] != "M_smile_01"]
     def supported(t):
         return all(c["shape"] in shapes for lane in t["lanes"] for c in lane["curves"])
@@ -507,7 +511,9 @@ def export_package(model, actions, *, output=None):
             write(file, catalog)
         if not (stage / "FaceShapes.json").exists():
             raise RuntimeError("当前角色缺少可导出的面部形态键。")
-        notes = prepare_mouth(stage, appearance, parts, catalog, digest)
+        neutral = json.loads(scene.get("bp_orbital_poses", "{}"))
+        notes = prepare_mouth(stage, appearance, parts, catalog, digest,
+                              native_rest=neutral.get("mouth", "").endswith("/M_def"))
         if scene.get("bp_accessories"):
             notes.extend(package_accessories(stage, json.loads(scene["bp_accessories"])))
         if (stage / "SkippedCommands.json").exists():

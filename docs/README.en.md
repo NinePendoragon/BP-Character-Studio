@@ -12,15 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.7](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.7/BP-Character-Studio-v0.1.7.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.7)
+[Windows x64 stable v0.1.8](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.8/BP-Character-Studio-v0.1.8.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.8)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Fixed lines where the ears meet the cheeks, stray strokes below the earlobes and dark specks along the jaw. Ear outlines and jaw shadows are preserved.
-- Fixed export compatibility with Blender 5.3.1. Character export and profile renders were tested in Blender 4.4.1 and 5.3.1.
-- Export again from your character save to apply the fixes. Existing `.blend` files stay unchanged.
+- Blender exports now apply the resting expression for the mouth selected in your save. This reduces the visible gap between the lips at rest. Each of the three mouth types keeps its own mesh and game expressions.
+- New VRChat packages preserve the native resting mouth shape while idle and retain voice-driven mouth movement.
+- Export again from your character save. Existing `.blend` files stay unchanged. A sliver of teeth may still be visible in extreme close-ups of the third mouth type.
 
 ## Requirements
 
