@@ -59,15 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.9](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Character-Studio-v0.1.9.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.9)
+[下载 Windows x64 稳定版 v0.1.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.10/BP-Character-Studio-v0.1.10.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.10)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 勾选「包含游戏动作包」导出后，角色默认站立待机。背包舞仍可在动作列表中选择。
-- 可选 [BP Pose Studio 1.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Pose-Studio.zip) 支持按中文名或编号搜索 VRChat 动作，自动衔接动作片段并同步已有的表情事件。按 N → BP 姿势 → 关节微调，可直接拖动身体、五官和手指。
-- 修复部分脸部动画让面部脱离头部的问题。旧模型可在插件里使用「单独表情」。要更新原始片段或补齐新待机，请从存档重新导出。
+- 修复散星、连续四角星和菱格等渐变图案被横向拉长的问题。主发、双马尾和接发会分别读取游戏材质里的重复次数和偏移量。
+- 渐变位置和范围沿用角色存档。要在 Blender 里微调，请在头发材质的着色器编辑器中找到 `BP Hair Height`（位置）和 `BP Hair Range`（范围），单位为厘米。用材质预览或渲染视图查看效果，实体视图的烘焙贴图不会随节点更新。
+- **更新后请从存档重新导出**。已有的 `.blend` 文件不会自动改变。无需重装 BP Pose Studio 或 Unity 日光扩展。
 
 ## 需要准备什么
 

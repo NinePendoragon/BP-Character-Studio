@@ -12,15 +12,15 @@ BP Character Studio は『BLUE PROTOCOL』のローカルセーブとゲーム�
 
 ## ダウンロード
 
-[Windows x64 安定版 v0.1.9](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Character-Studio-v0.1.9.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.9)
+[Windows x64 安定版 v0.1.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.10/BP-Character-Studio-v0.1.10.zip) · [リリースノート](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.10)
 
 旧版では「更新を確認」をクリックしてください。v0.1.2 からは起動時に GitHub で更新を確認し、承認後にダウンロードとインストールを行います。「必要なツールとパス」で「起動時に更新を確認」をオフにできます。
 
 **変更点**
 
-- ゲームのモーションを含めて出力すると、立った状態で待機します。バックパックダンスも一覧から選べます。
-- [BP Pose Studio 1.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Pose-Studio.zip) では VRChat の動作を名前や番号で検索できます。開始から終了までをつなぎ、表情イベントがあれば同期します。体、顔、指の操作点をドラッグして姿勢を調整できます。
-- 一部の表情で顔が頭から離れる問題を修正しました。既存のモデルでは「单独表情」をお使いください。元のモーションの修正や新しい待機動作の追加には、セーブデータからの再出力が必要です。
+- 髪のグラデーションで、散りばめた星、連続する四つ星、ひし形などの模様が横に伸びる問題を修正しました。髪本体、ツインテール、エクステには、それぞれのゲーム内マテリアルの繰り返し回数とオフセットを適用します。
+- グラデーションの位置と範囲はセーブデータから読み込みます。Blender で微調整するには、髪のマテリアルのシェーダーエディターで `BP Hair Height`（位置）と `BP Hair Range`（範囲）を cm 単位で変更してください。結果はマテリアルプレビューかレンダー表示で確認できます。ソリッド表示用のベイク済みテクスチャには反映されません。
+- **更新後はセーブデータから再出力してください**。既存の `.blend` ファイルは自動では変わりません。BP Pose Studio と Unity の日光拡張は再インストール不要です。
 
 ## 必要なもの
 

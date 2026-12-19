@@ -4,7 +4,7 @@ import json
 import re
 import struct
 from pathlib import Path
-from paths import iris_texture_stem, ROOT, CACHE, selected_texture, material_asset, warn
+from paths import iris_texture_stem, ROOT, CACHE, selected_texture, warn
 from materials import clothing_layers, hair_extension, npc_dye_channel, npc_fabric_base, textures
 from part_presets import color_label
 
@@ -399,13 +399,6 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 hair_mask = hair and "Dye mask" in maps and (strands or extension)
                 grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask and strands else None
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
-                offset = 0.0
-                if gradient:
-                    props = material_asset(CACHE, name, ".props.txt")
-                    if props:
-                        setting = re.search(r"Name=BundleHairGradationHeightOffset\s*\}\s*ParameterValue\s*=\s*([-\d.]+)", props.read_text(errors="replace"))
-                        if setting:
-                            offset = float(setting[1])
                 from materials import has_upper_shader
                 outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
                 game_upper = outfit and (fixed_base
@@ -414,12 +407,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                                          or (accessory and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      preview=preview_dyes is not None,
-                     tint_from_mask=hair_mask, gradient=gradient, hair_offset=offset,
+                     tint_from_mask=hair_mask, gradient=gradient,
                      hair_mesh=meshes.get(slot) if extension else hair_mesh,
                      hair_transform=np.array(obj.matrix_world) if extension and gradient else None,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
-                     height_setting=a.get("hair_gradation_height",0),
-                     range_setting=a.get("hair_gradation_range",0),
+                     height_setting=a.get("hair_gradation_height", 170.0),
+                     range_setting=a.get("hair_gradation_range", 15.0),
                      shadows=shadow if hair_mask else None,
                      switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      game_upper=game_upper, fabric_tint=bool(recipe and override),

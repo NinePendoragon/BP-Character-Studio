@@ -103,6 +103,7 @@
 !/tests/test_body_shape.py
 !/hair_outline.py
 !/tests/test_hair_outline.py
+!/tests/test_hair_gradient.py
 !/tools/audit_part_catalog.py
 !/tools/render_art_check.py
 !/tests/test_eyelid_shading.py

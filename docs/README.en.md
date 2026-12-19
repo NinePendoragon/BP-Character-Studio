@@ -12,15 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.9](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Character-Studio-v0.1.9.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.9)
+[Windows x64 stable v0.1.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.10/BP-Character-Studio-v0.1.10.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.10)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Characters exported with the game animation pack now start in a standing idle. The backpack dance remains available.
-- Install [BP Pose Studio 1.1.0](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.9/BP-Pose-Studio.zip) to search VRChat commands by name or number, play complete sequences with available facial events and drag body, face and finger controls in Blender.
-- Fixed face clips that displaced the face from the head. For older files, use the add-on’s 单独表情 option. Re-export from your save to replace the original clips and add the new idles.
+- Fixed horizontal stretching in scattered stars, repeating four-point stars and diamonds. Hair sections, twin tails and extensions now use the repeat counts and offsets from their own game materials.
+- Studio reads gradient height and range from your save. To fine-tune them in Blender, adjust `BP Hair Height` and `BP Hair Range` in the hair material’s Shader Editor. Both use centimeters. Check the result in Material Preview or Rendered mode. The baked texture in Solid mode stays unchanged.
+- **Re-export from your save** to apply the fix. Existing `.blend` files remain unchanged. You can keep your installed BP Pose Studio add-on and Unity daylight extension.
 
 ## Requirements
 

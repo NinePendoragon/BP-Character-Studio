@@ -138,7 +138,7 @@ def preview_filter(data, width, height):
 
 
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
-         height_setting=0, range_setting=0, shadows=None, outfit=False, hair_mesh=None, hair_offset=0, highlight_uv="",
+         height_setting=170.0, range_setting=15.0, shadows=None, outfit=False, hair_mesh=None, highlight_uv="",
          switches=(0,0,0,0), iris=False, game_upper=False, vertex_color="", hair_transform=None, pixels_only=False,
          fabric_tint=False, preview=False):
     import bpy
@@ -200,7 +200,12 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     else:
         mask = pixels(mask_image, True)
     weight = 0.0
+    mapping = None
+    patterned = False
     if gradient:
+        from hair_gradient import HairGradient
+        mapping = HairGradient.from_material(name, height_setting, range_setting)
+        patterned = gradient.stem.lower() != "c000_gra_000_mask"
         gradient_image = bpy.data.images.load(str(gradient), check_existing=True)
         if preview and hair_mesh and mask_image and shadows is not None:
             # EEVEE evaluates the height ramp directly from bind coordinates.
@@ -211,9 +216,9 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             import re
             material = re.sub(r"\.\d{3}$", "", name)
             atlas = hair_image_pixels(gradient_image, gradient)[::-1, :, 0]
-            curve = atlas[:, 0] if gradient.stem.lower() == "c000_gra_000_mask" else atlas
-            weight = height_ramp(hair_mesh,material,width,height,height_setting,
-                                 range_setting,curve,hair_offset,transform=hair_transform)
+            curve = atlas if patterned else atlas[:, 0]
+            weight = height_ramp(hair_mesh, material, width, height, mapping, curve,
+                                 transform=hair_transform)
         else:
             grad = hair_image_pixels(gradient_image, gradient)
             weight = pattern_weight(resample_uv(grad, width, height)[...,0],height_setting,range_setting)
@@ -283,10 +288,9 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             tree.links.new(key_factor(tree, hair=True), mix.inputs[0])
         from hair_shader import strand_coverage, surface_palette
         if mask_image and (hair_mesh or gradient is None):
-            patterned = gradient and gradient.stem.lower() != "c000_gra_000_mask"
             bright_color, shadow_color = surface_palette(
                 tree, mask_image, gradient_image if gradient else None,
-                height_setting + hair_offset, range_setting, inks, shadows, switches, patterned)
+                mapping, inks, shadows, switches, patterned)
             # Keep a lighting-independent color for texture baking and VRChat.
             strand = tree.nodes.new("ShaderNodeMixRGB")
             strand.label = "Hair palette with original DI"
@@ -294,6 +298,10 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             tree.links.new(shadow_color, strand.inputs[1])
             tree.links.new(bright_color, strand.inputs[2])
             bright_color = strand.outputs[0]
+            if patterned:
+                # Mirrored islands share UV0 but can land on different stars.
+                # Use bind-space shading for Principled/Cycles as well as EEVEE.
+                tree.links.new(bright_color, shader.inputs["Base Color"])
         else:
             # A gradient without a source mesh can only use the UV-baked palette.
             shade = bpy.data.images.new("BP hair shadow "+name,width,height,alpha=True)

@@ -1,5 +1,4 @@
 """Evaluate the avatar hair masks and saved gradient on the skinned surface."""
-import math
 from pathlib import Path
 import re
 
@@ -34,43 +33,59 @@ def bind_coordinates(obj):
     attr.data.foreach_set("vector", [component * 100 for point in coords for component in point])
 
 
-def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches, patterned):
+def surface_palette(tree, mask, ramp, mapping, inks, shadows, switches, patterned):
     def node(kind, label):
         n = tree.nodes.new(kind)
         n.label = label
         return n
 
     if ramp is not None:
+        def control(name, label, value, y):
+            n = node("ShaderNodeValue", label)
+            n.name = name
+            n.outputs[0].default_value = value
+            n.location = (-1930, y)
+            n.width = 220
+            return n.outputs[0]
+
+        def math_node(op, label, a, b, x, y):
+            n = node("ShaderNodeMath", label)
+            n.operation = op
+            n.location = (x, y)
+            tree.links.new(a, n.inputs[0])
+            if hasattr(b, "node"):
+                tree.links.new(b, n.inputs[1])
+            else:
+                n.inputs[1].default_value = b
+            return n.outputs[0]
+
         attr = node("ShaderNodeAttribute", "Hair bind position (cm)")
         attr.attribute_name = "bp_hair_bind_cm"
+        attr.location = (-1930, 480)
         pos = node("ShaderNodeSeparateXYZ", "Hair bind coordinates")
+        pos.location = (-1640, 480)
         tree.links.new(attr.outputs["Vector"], pos.inputs[0])
-        scale = node("ShaderNodeMapRange", "Saved gradient height and width")
-        span = max(0.01, spread)
-        scale.inputs["From Min"].default_value = height - span / 2
-        scale.inputs["From Max"].default_value = height + span / 2
-        tree.links.new(pos.outputs["Z"], scale.inputs["Value"])
+        # Keep the two editable save values in cm, separate from bundle offsets.
+        height = control("BP Hair Height", "渐变位置 · HairGradationHeight", mapping.height, 960)
+        span = control("BP Hair Range", "渐变范围 · HairGradationRange", mapping.span, 810)
+        center = math_node("ADD", "Bundle height offset", height, mapping.height_offset, -1640, 960)
+        span = math_node("MAXIMUM", "Minimum gradient span", span, 0.01, -1640, 720)
+        delta = math_node("SUBTRACT", "Height relative to gradient", pos.outputs["Z"], center, -1440, 960)
+        fraction = math_node("DIVIDE", "Saved gradient range", delta, span, -1240, 960)
+        v = math_node("ADD", "Gradient V", fraction, 0.5, -1040, 960)
         uv = node("ShaderNodeCombineXYZ", "Game gradient coordinates")
+        uv.location = (-640, 620)
         uv.inputs["X"].default_value = 0.5
-        v = scale.outputs[0]
         if patterned:
             # The original glTF X,Z plane corresponds to Blender X,-Y.
-            neg_y = node("ShaderNodeMath", "Bind forward")
-            neg_y.operation = "MULTIPLY"
-            tree.links.new(pos.outputs["Y"], neg_y.inputs[0])
-            neg_y.inputs[1].default_value = -1
-            angle = node("ShaderNodeMath", "Angle around head")
-            angle.operation = "ARCTAN2"
-            tree.links.new(pos.outputs["X"], angle.inputs[0])
-            tree.links.new(neg_y.outputs[0], angle.inputs[1])
-            turn = node("ShaderNodeMath", "Angle to wrapped U")
-            turn.operation = "MULTIPLY_ADD"
-            tree.links.new(angle.outputs[0], turn.inputs[0])
-            turn.inputs[1].default_value = -0.5 / math.pi
-            turn.inputs[2].default_value = 0.5
-            tree.links.new(turn.outputs[0], uv.inputs["X"])
+            forward = math_node("MULTIPLY", "Bind forward", pos.outputs["Y"], -1, -1440, 400)
+            angle = math_node("ARCTAN2", "Angle around head", pos.outputs["X"], forward, -1240, 480)
+            turn = math_node("MULTIPLY_ADD", "Angle to wrapped U", angle, mapping.angle_scale, -1040, 480)
+            turn.node.inputs[2].default_value = mapping.angle_bias
+            tree.links.new(turn, uv.inputs["X"])
             # Wrap U at the back of the head, extend the end texels in V.
             limit = node("ShaderNodeClamp", "Gradient end texels")
+            limit.location = (-840, 960)
             half = 0.5 / ramp.size[1]
             limit.inputs["Min"].default_value = half
             limit.inputs["Max"].default_value = 1 - half
@@ -78,11 +93,13 @@ def surface_palette(tree, mask, ramp, height, spread, inks, shadows, switches, p
             v = limit.outputs[0]
         tree.links.new(v, uv.inputs["Y"])
         curve = node("ShaderNodeTexImage", "Game gradient curve")
+        curve.location = (-450, 620)
         curve.image = ramp
         curve.extension = "REPEAT" if patterned else "EXTEND"
         curve.interpolation = "Linear"
         tree.links.new(uv.outputs[0], curve.inputs["Vector"])
         red = node("ShaderNodeSeparateColor", "Gradient red")
+        red.location = (-150, 620)
         tree.links.new(curve.outputs["Color"], red.inputs[0])
     ids = node("ShaderNodeTexImage", "Hair ID mask")
     ids.image = mask
