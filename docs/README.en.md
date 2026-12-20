@@ -12,18 +12,17 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.13](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.13/BP-Character-Studio-v0.1.13.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.13)
+[Windows x64 stable v0.1.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.14/BP-Character-Studio-v0.1.14.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.14)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- **Adjust skin and clothing outlines separately.** Enable **Use game outlines** and set each width from 0 to 2×. Both default to 1×. Use 0 to turn off either group. Hair, facial features and separate accessories keep their original widths.
-- In Blender, select `Character` and use the `角色控制` modifier. Save the file to carry both settings into a VRChat PC package. In Unity, select the avatar and open `Tools → BP Character Studio → 着色 → 身体与服装描边`. Changes affect shared materials and support Undo.
-- Fixed a green highlight under the chin when viewed from below and reduced the cyan cast on light fabrics such as wedding gowns in Blender and Unity’s lilToon daylight shader.
-- Re-export older `.blend` files from the original save to get the sliders and shading fixes. The full Unity package includes the extension. No PC Toon installation is needed.
+- **Blender** now keeps outlines continuous where accessories overlap hair and improves contours where arms or gloves cross clothing. You can still adjust skin and clothing widths separately.
+- **Unity and VRChat PC** now preserve contours along hard edges on reflective accessories, including the lower edge of the feather headpiece. Lighting and width settings stay the same.
+- **Updating existing avatars** — Export a new Blender file from your save. For v0.1.13 Unity packages, import the updated standalone lilToon extension, then select the original `Avatar.fbx` and choose **Assets → BP Character Studio → Create PC Avatar** to create a new try-on scene. Keep any scenes you have edited. Full packages include the extension. No PC Toon installation is needed.
 
-For v0.1.13 we verified the new controls in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
+For v0.1.14 we verified export, reopening and rendering in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 
 ## Requirements
 
@@ -49,6 +48,7 @@ The download excludes game assets, saves, keys and third-party software. **Blend
 - Import the entire package. Daylight includes its own contour and shadow passes. Keep the dedicated lens and native outline shaders.
 - New avatars use **BP Character Studio/lilToon Daylight**. If [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) is missing, you can install the bundled 2.4.1 offline in `Packages/jp.lilxyzw.liltoon` when opening the avatar, or install it through VCC first. Creation stops if Daylight fails to load. Choose the new export folder containing `-lil-` to avoid reopening an older scene.
 - Existing scenes keep their materials. After importing the new package, select the avatar root in the Hierarchy and choose **Tools → BP Character Studio → 着色 → lilToon 捏脸日光**. Keep the old shader installed until you have converted any legacy PC Toon materials. This affects all instances sharing those materials. Lenses and native outlines retain their dedicated shaders. World lighting, fog and post-processing affect the final colors.
+- To adjust skin and clothing outlines separately in Unity, select the avatar and choose **Tools → BP Character Studio → 着色 → 身体与服装描边**. Changes affect shared materials and support Undo.
 
 ## First export
 

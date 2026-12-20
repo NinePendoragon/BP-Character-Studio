@@ -249,6 +249,92 @@ class BodyOutlineTests(unittest.TestCase):
                 finally:
                     bpy.data.images.remove(image)
 
+    def test_overlap_follows_visible_layer_and_accessory_coverage(self):
+        scene, layer = self._coverage_scene()
+        import bpy
+        import tempfile
+        from pathlib import Path
+        from blender_nodes import scene_compositor, set_modifier_input
+        from body_post import bind_material, composite_body
+        from character_outline import add_outline_switch
+
+        scene.render.resolution_x = scene.render.resolution_y = 64
+        scene.eevee.taa_render_samples = 16
+        scene.camera.data.type = "ORTHO"
+        scene.camera.data.ortho_scale = 2
+        mesh = bpy.data.meshes.new("Occlusion")
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        # Bottom: skin over a sloping garment with identical UV priority.
+        # Middle: ornament over hair. Top: hair hides the same ornament.
+        vertices, faces = [], []
+
+        def plane(xmax, bottom, top, depth, slope=0):
+            start = len(vertices)
+            faces.append(tuple(range(start, start + 4)))
+            vertices.extend((x, y, -depth - slope*x)
+                            for x, y in ((-1.1, bottom), (xmax, bottom), (xmax, top), (-1.1, top)))
+
+        plane(1.1, -1.1, -.33, 2.12, .35)
+        plane(0, -1.1, -.33, 2)
+        plane(1.1, -.33, .33, 2.06)
+        plane(0, -.33, .33, 2)
+        plane(1.1, .33, 1.1, 2.06)
+        plane(0, .33, 1.1, 2)
+        mesh.from_pydata(vertices, [], faces)
+        body = bpy.data.objects.new("Occlusion", mesh)
+        scene.collection.objects.link(body)
+        self.addCleanup(bpy.data.objects.remove, body, do_unlink=True)
+        for name in ("Coat", "M_CH_skin_F000_bdu_test", "Hair", "M_CH_C000_acc_test"):
+            mat = bpy.data.materials.new(name)
+            self.addCleanup(bpy.data.materials.remove, mat, do_unlink=True)
+            mat.use_nodes = True
+            mesh.materials.append(mat)
+            if name != "Hair":
+                self.assertTrue(bind_material(mat, None))
+        mesh.polygons.foreach_set("material_index", [0, 1, 2, 3, 3, 2])
+        weights = mesh.attributes.new(WEIGHTS, "FLOAT_VECTOR", "CORNER")
+        weights.data.foreach_set("vector", [1., .6, 0.] * len(vertices))
+        add_outline_switch(body, True)
+        mod = body.modifiers["角色控制"]
+        self.addCleanup(bpy.data.node_groups.remove, mod.node_group, do_unlink=True)
+        inputs = mod.node_group.interface.items_tree
+        composite_body(scene, layer)
+        tree = scene_compositor(scene)
+        group = next(n for n in tree.nodes if n.type == "GROUP")
+        self.addCleanup(bpy.data.node_groups.remove, group.node_tree, do_unlink=True)
+        tree.links.remove(group.inputs["Image"].links[0])
+        group.inputs["Image"].default_value = (1, 1, 1, 1)
+        with tempfile.TemporaryDirectory() as folder:
+            for skin, cloth, enabled in ((0., 2., True), (1., 1., True), (1., 0., True),
+                                         (2., 1., True), (2., 2., False)):
+                for name, value in (("身体描边粗细", skin), ("服装描边粗细", cloth), ("启用描边", enabled)):
+                    set_modifier_input(mod, inputs[name].identifier, value)
+                body.update_tag()
+                bpy.context.view_layer.update()
+                scene.render.filepath = str(Path(folder) / "overlap.exr")
+                bpy.ops.render.render(scene=scene.name, write_still=True)
+                image = bpy.data.images.load(scene.render.filepath)
+                try:
+                    red = np.array(image.pixels[:]).reshape(64, 64, 4)[:, :, 0]
+                    # A sloping plane alone must not trip the step detector.
+                    self.assertGreater(red[10, 48], .98)
+                    self.assertGreater(red[54, 32:36].min(), .98)
+                    self.assertGreater(red[54, 31], .98)
+                    if not enabled:
+                        self.assertGreater(red[:, 30:35].min(), .98)
+                        continue
+                    self.assertLess(red[32, 32], .45)
+                    if not skin:
+                        self.assertGreater(red[10, 30:35].min(), .98)
+                    else:
+                        self.assertLess(red[10, 32], .60)
+                        if skin == 2:
+                            self.assertLess(red[10, 33], .55)
+                        else:
+                            self.assertGreater(red[10, 33], .70)
+                finally:
+                    bpy.data.images.remove(image)
+
     def test_partial_body_coverage_does_not_add_ink_at_the_jaw(self):
         scene, layer = self._coverage_scene()
         import bpy

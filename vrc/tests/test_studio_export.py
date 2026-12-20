@@ -461,6 +461,40 @@ class StudioExportTests(unittest.TestCase):
         self.assertIn("_AccessoryMatCapIntensity <= 0 && depth == 0", contour)
         self.assertIn("min(clearance*_BPHeight, 4.5*width*pixelSize)", contour)
 
+    def test_accessory_contour_uses_spare_uv_without_replacing_shading_normals(self):
+        import numpy as np
+        from vrc.surface_ink import oct_encode
+
+        editor = (studio.HERE / "Editor/BPFaceNormals.cs").read_text()
+        self.assertIn("BindAccessoryInk(copy, materials);", editor)
+        binder = editor.split("static void BindAccessoryInk(", 1)[1].split("static void SaveCopy", 1)[0]
+        self.assertIn('mat.IsKeywordEnabled("BP_SURFACE_INK")', binder)
+        self.assertIn("uv[index].sqrMagnitude != 0f", binder)
+        self.assertIn("uv[index] = oct - new Vector2(0, 3)", binder)
+        self.assertNotIn("mesh.normals =", binder)
+        self.assertNotIn("mesh.tangents =", binder)
+        shader = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        vert = shader.split("ContourData contourVert", 1)[1].split("half4 contourFrag", 1)[0]
+        self.assertIn("_AccessoryMatCapIntensity > 0 && v.texcoord1.y < -1.5", vert)
+        self.assertIn("earNormal(v.texcoord1.xy + float2(0,3))", vert)
+        self.assertIn("float4(contourNormal, 0)", vert)
+
+        # Hard edge with opposite tangent signs. Both copies of the same
+        # position must expand in the same direction after UV compression.
+        frames = np.array([[[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                           [[0, 0, 1], [0, 1, 0], [1, 0, 0]]], dtype=float)
+        for direction in ([1., .1, .3], [-.7, .1, -.2], [0., 0., -1.]):
+            axis = direction / np.linalg.norm(direction)
+            packed = (oct_encode(frames @ axis) - [0, 3]).astype(np.float16).astype(float)
+            self.assertTrue((packed[:, 1] < -1.5).all())
+            xy = packed + [0, 3]
+            z = 1 - np.abs(xy).sum(axis=1, keepdims=True)
+            xy += np.where(xy >= 0, -1., 1.) * np.clip(-z, 0, 1)
+            decoded = np.hstack((xy, z))
+            decoded /= np.linalg.norm(decoded, axis=1, keepdims=True)
+            np.testing.assert_allclose(np.einsum("bij,bi->bj", frames, decoded),
+                                       np.tile(axis, (2, 1)), atol=.004)
+
     def test_close_clothing_contour_is_bounded_and_opt_in(self):
         shader = (studio.HERE / "BPDaylight.lilcontainer").read_text()
         builder = (studio.HERE / "Editor/BPAvatarBuilder.cs").read_text()

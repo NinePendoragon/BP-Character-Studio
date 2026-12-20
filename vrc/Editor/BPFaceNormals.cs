@@ -193,6 +193,63 @@ internal static class BPFaceNormals
         if (tangents != null) mesh.tangents = tangents;
     }
 
+    // Split shading normals pull the back-face contour apart at hard
+    // edges. Weld only the displacement direction, never the lit normal.
+    static void BindAccessoryInk(Mesh mesh, Material[] materials)
+    {
+        var uv = mesh.uv2;
+        var tangents = mesh.tangents;
+        if (uv.Length != mesh.vertexCount || tangents.Length != uv.Length) return;
+        var positions = mesh.vertices;
+        var normals = mesh.normals;
+        if (normals.Length != uv.Length || materials.Length < mesh.subMeshCount) return;
+        bool changed = false;
+        for (int slot = 0; slot < mesh.subMeshCount; ++slot)
+        {
+            var mat = materials[slot];
+            if (!mat || !mat.IsKeywordEnabled("BP_SURFACE_INK") ||
+                !mat.HasProperty("_AccessoryMatCapIntensity") || mat.GetFloat("_AccessoryMatCapIntensity") <= 0)
+                continue;
+            var indices = mesh.GetTriangles(slot);
+            // Angle weighting keeps triangulation density out of the result.
+            var sums = new Dictionary<Vector3, Vector3>();
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    var p = positions[indices[i + j]];
+                    var a = positions[indices[i + (j + 1) % 3]] - p;
+                    var b = positions[indices[i + (j + 2) % 3]] - p;
+                    var cross = Vector3.Cross(a, b);
+                    float area = cross.magnitude;
+                    if (area < 1e-12f) continue;
+                    sums.TryGetValue(p, out var sum);
+                    sums[p] = sum + cross * (Mathf.Atan2(area, Vector3.Dot(a, b)) / area);
+                }
+            }
+            foreach (int index in indices.Distinct())
+            {
+                // Preserve UV2 distances on raised trim. UV3 retains the source textures.
+                if (uv[index].sqrMagnitude != 0f || !sums.TryGetValue(positions[index], out var sum)) continue;
+                var t = tangents[index];
+                var n = normals[index];
+                if (sum.sqrMagnitude < 1e-8f || ((Vector3)t).sqrMagnitude < .5f) continue;
+                var b = Vector3.Cross(n, t) * t.w;
+                if (b.sqrMagnitude < .5f) continue;
+                var local = new Vector3(Vector3.Dot(sum, t), Vector3.Dot(sum, b), Vector3.Dot(sum, n));
+                // Octahedral encoding in the skinned tangent frame. Offset Y
+                // into [-4, -2] to distinguish this data from old materials.
+                local /= Mathf.Abs(local.x) + Mathf.Abs(local.y) + Mathf.Abs(local.z);
+                var oct = new Vector2(local.x, local.y);
+                if (local.z < 0)
+                    oct = new Vector2(Mathf.Sign(oct.x) * (1 - Mathf.Abs(oct.y)), Mathf.Sign(oct.y) * (1 - Mathf.Abs(oct.x)));
+                uv[index] = oct - new Vector2(0, 3);
+                changed = true;
+            }
+        }
+        if (changed) mesh.uv2 = uv;
+    }
+
     static void SaveCopy(SkinnedMeshRenderer skin, Mesh copy, string path, Material[] materials)
     {
         AssetDatabase.CreateAsset(copy, AssetDatabase.GenerateUniqueAssetPath(path));
@@ -221,6 +278,7 @@ internal static class BPFaceNormals
             var materials = skin.sharedMaterials;
             int count = BindBrowInk(copy, dir, bake.sha256, materials);
             BindFaceInk(copy, materials);
+            BindAccessoryInk(copy, materials);
             SaveCopy(skin, copy, dir + "/BP Face Mesh.asset", materials);
             Debug.Log($"BP 已校验 {copy.blendShapeCount} 个表情，眉间描线 {count} 个三角面，原始 FBX 已保留。", skin);
             return count;

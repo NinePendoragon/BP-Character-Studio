@@ -405,7 +405,17 @@ Shader "BP Character Studio/lilToon Daylight" {
                 o.normal = UnityObjectToWorldNormal(v.normal);
                 // Use the donor surface for shadow lookup, before the pixel displacement.
                 UNITY_TRANSFER_LIGHTING(o, v.texcoord1.xy);
-                float4 normalClip = mul(UNITY_MATRIX_VP, float4(o.normal, 0));
+                float3 contourNormal = o.normal;
+                #if defined(BP_SURFACE_INK)
+                // Unused UV2 on reflective accessories carries the tangent-space
+                // contour direction. Original and raised trim UVs keep their normals.
+                if (_AccessoryMatCapIntensity > 0 && v.texcoord1.y < -1.5) {
+                    float3 axis = earNormal(v.texcoord1.xy + float2(0,3));
+                    float3 bitangent = cross(v.normal,v.tangent.xyz) * v.tangent.w;
+                    contourNormal = UnityObjectToWorldNormal(axis.x*v.tangent.xyz + axis.y*bitangent + axis.z*v.normal);
+                }
+                #endif
+                float4 normalClip = mul(UNITY_MATRIX_VP, float4(contourNormal, 0));
                 float2 pixels = _ScreenParams.xy;
                 #if defined(UNITY_SINGLE_PASS_STEREO)
                 pixels *= unity_StereoScaleOffset[unity_StereoEyeIndex].xy;

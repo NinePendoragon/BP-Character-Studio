@@ -59,16 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.13](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.13/BP-Character-Studio-v0.1.13.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.13)
+[下载 Windows x64 稳定版 v0.1.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.14/BP-Character-Studio-v0.1.14.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.14)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- **身体和服装描边可以分开调了。** 在导出器里开启「使用游戏原版描边」后，两项都能在 0 到 2 倍之间调整。默认 1 倍，设为 0 可单独关闭。头发、五官和独立配饰保留原有线宽。
-- 在 Blender 中选中 `Character`，打开「角色控制」即可修改。保存后转成 VRChat PC 试穿包会沿用这两项设置。在 Unity 中选中角色，打开 `Tools → BP Character Studio → 着色 → 身体与服装描边`。调整会影响共享材质的角色，支持撤销。
-- 修复仰视时下巴出现的偏绿亮斑，减轻婚纱等浅色衣料的青绿色偏色。Blender 和 Unity 的 lilToon 日光着色已同步更新。
-- 旧版 `.blend` 请从存档重新导出以获得滑块和着色修复。完整试穿包已包含新版扩展，无需 PC Toon。
+- **Blender** 修复头饰与头发重叠时的描边断线，改善手套、手臂与衣物交叠处的线条。身体和服装的线宽仍可分开调整。
+- **Unity 和 VRChat PC** 修复部分反光饰品在硬边处轮廓变细或消失的问题，保留原有的光照和线宽。白色羽毛头饰的下缘尤其明显。
+- **更新已有角色** 请从存档重新导出 Blender 文件。使用 v0.1.13 试穿包的用户可导入新版独立 lilToon 扩展，再选中原导出目录的 `Avatar.fbx`，执行 **Assets → BP Character Studio → Create PC Avatar** 创建新试穿场景。请保留自己修改过的旧场景。完整试穿包已包含扩展，无需 PC Toon。
 
 ## 需要准备什么
 
@@ -77,7 +76,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 | 依赖 | 准备方法 |
 | --- | --- |
 | Windows x64 | 启动器使用 Windows PowerShell 和 WPF。解压到可以写入文件的文件夹，给模型、贴图和缓存留出空间。 |
-| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐 **4.4.1**。本版已验证 4.2.23、4.4.1、5.3.1 的描边滑块。v0.1.12 另已实测 4.2.23、4.3.2、4.4.3、4.5.18、5.0.1、5.1.2、5.2.6、5.3.1 的原版角色导出、同版打开、EEVEE 渲染。4.2.23 视口提示合成支持不完整，请用 F12 复核。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
+| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐 **4.4.1**。本版已在 4.2.23、4.4.1、5.3.1 验证导出、同版重开与渲染。v0.1.12 另已实测 4.2.23、4.3.2、4.4.3、4.5.18、5.0.1、5.1.2、5.2.6、5.3.1 的原版角色导出、同版打开、EEVEE 渲染。4.2.23 视口提示合成支持不完整，请用 F12 复核。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
 | [UModel / UE Viewer](https://www.gildor.org/en/projects/umodel) | 使用能读取本机游戏包的 Windows 版本，保留配套 DLL。在「UModel」一栏选择实际的 EXE，例如 `umodel_64.exe`。不同构建对材质和游戏包的支持可能不同。 |
 | 本机游戏资源 | 在「游戏包目录」选择含 `.pak` 的 `BLUEPROTOCOL\Content\Paks` 文件夹。存档只记录外观选择，模型和贴图需要从本机游戏资源读取。 |
 | 本地角色存档 JSON | 可使用 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 离线模式保存的角色文件。支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
@@ -95,6 +94,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - 请完整导入试穿包。lilToon 捏脸日光内置身体描边和投影通道，无需 PC Toon。请保留包内的眼镜、原生描边着色器和编辑器脚本。
 - **lilToon 捏脸日光**。新建角色使用 `BP Character Studio/lilToon Daylight`。若当前项目缺少 [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)，首次打开角色时可选择从包内离线安装 2.4.1 到 `Packages/jp.lilxyzw.liltoon`。也可以先用 VCC 安装。着色器加载失败时会停止创建并提示原因。
 - 已有试穿场景会保留原材质。导入新版包后，在 Hierarchy 选中角色根对象，通过 **Tools → BP Character Studio → 着色 → lilToon 捏脸日光** 将旧 PC Toon 材质转为 lilToon。转换前请保留旧项目中的原着色器。共享这些材质的实例会一起变化。眼镜和原生描边仍用专用着色器。世界灯光、雾效和后处理会影响最终颜色。
+- 在 Unity 中选中角色，通过 **Tools → BP Character Studio → 着色 → 身体与服装描边** 分别调整皮肤和服装线宽。调整会影响共享材质，支持撤销。
 
 ## 第一次导出
 

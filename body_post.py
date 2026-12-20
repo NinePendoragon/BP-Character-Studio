@@ -11,6 +11,7 @@ CONTROL = "BP Body Outline"
 NORMAL = "BP Body View Normal"
 ALBEDO = "BP Body Base Color"
 FACE = "BP Face Coverage"
+LAYER_DEPTH = "BP Body Layer Depth"
 SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "hat"}
 PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_"
                     r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)"
@@ -135,6 +136,18 @@ def mark_body_surfaces(scene):
     return sorted(mat.name for mat in bound if bound[mat])
 
 
+def bind_layer_depth(mat, camera):
+    """Keep equipment coverage separate from native hair and face ink."""
+    tree = mat.node_tree
+    layer = tree.nodes.new("ShaderNodeCombineXYZ")
+    layer.parent = camera.parent
+    layer.location = (490, 635)
+    tree.links.new(camera.outputs["View Z Depth"], layer.inputs[0])
+    if "_acc_" in mat.name.lower() or mat.get("bp_accessory_family") or mat.get("bp_embedded_accessory"):
+        layer.inputs[1].default_value = 1.
+    return layer.outputs[0]
+
+
 def bind_material(mat, detail):
     import bpy
 
@@ -184,6 +197,10 @@ def bind_material(mat, detail):
     keep.inputs[1].default_value = .5
 
     camera = node("ShaderNodeCameraData", 0, 320)
+    # The Z pass only records one sample. The AOV follows EEVEE's filtered
+    # coverage, including at an edge between two fully opaque materials.
+    aov(LAYER_DEPTH, bind_layer_depth(mat, camera), 800, 635)
+
     def ramp(limits, values, x, y):
         n = node("ShaderNodeMapRange", x, y)
         n.clamp = True
@@ -318,6 +335,8 @@ def composite_body(scene, layer):
                (ALBEDO, passes.outputs[ALBEDO]), ("Shadow", passes.outputs["Shadow"])]
     if layer.aovs.get(FACE):
         sources.append((FACE, passes.outputs[FACE]))
+    if layer.aovs.get(LAYER_DEPTH):
+        sources.append((LAYER_DEPTH, passes.outputs[LAYER_DEPTH]))
     for name, _ in sources:
         kind = "NodeSocketFloat" if name == "Depth" else "NodeSocketColor"
         tree.interface.new_socket(name=name, in_out="INPUT", socket_type=kind)
@@ -371,7 +390,9 @@ def composite_body(scene, layer):
     valid = math("GREATER_THAN", width, 0)
     depth = math("DIVIDE", 1, entry.outputs["Depth"])
     coverage = math("MULTIPLY", valid, split(entry.outputs[CONTROL])[3])
-    neighbors = pack(width, priority, depth)
+    layers = entry.outputs.get(LAYER_DEPTH)
+    ornament = split(layers)[1] if layers is not None else 0
+    neighbors = pack(width, priority, depth, ornament)
     fields = pack(width, priority, math("MULTIPLY", valid, depth), coverage)
 
     # A pixel outside the mesh borrows the width of eligible neighbours.
@@ -383,6 +404,8 @@ def composite_body(scene, layer):
     for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
         sample = split(shift(neighbors, (1., 1., 0.), x * WIDTH, y * WIDTH))
         w, p, z = list(sample)[:3]
+        if layers is not None:
+            ornament = math("MAXIMUM", ornament, sample[3])
         front = math("MAXIMUM", front, z)
         back = math("MINIMUM", back, z)
         z = math("MULTIPLY", math("GREATER_THAN", w, 0), z)
@@ -401,6 +424,39 @@ def composite_body(scene, layer):
                     math("MULTIPLY", outside, math("DIVIDE", total, count)))
 
     radius = math("MULTIPLY", WIDTH, borrow(width, radii))
+
+    # At an overlap the foreground owns the stroke, even where it expands
+    # onto the back layer. Probe out to the 2x slider limit. A disabled
+    # foreground still occludes the clothing behind it.
+    if layers is not None:
+        def ramp(value, start, span):
+            fac = math("DIVIDE", math("SUBTRACT", value, start), span)
+            fac.node.use_clamp = True
+            return fac
+
+        metric = split(straight(layers))[0]
+        probes = pack(width, metric)
+        reach = WIDTH * 2
+        closest = furthest = metric
+        donor = pack(width, .5, .5)
+        for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            probe = split(shift(probes, (1., 1., 0.), x * reach, y * reach))
+            distance = probe[1]
+            nearer = math("LESS_THAN", distance, closest)
+            donor = mix(nearer, donor, pack(probe[0], float(x > 0), float(y > 0)))
+            closest = math("MINIMUM", closest, distance)
+            furthest = math("MAXIMUM", furthest, distance)
+        donor_width, dx, dy = list(split(stage(donor)))[:3]
+        # Reject missing AOVs (including hair and open background). Fade in
+        # over a few centimetres, leaving shallow fabric folds to the DI.
+        gap = math("SUBTRACT", furthest, closest)
+        overlap = math("MULTIPLY", math("GREATER_THAN", closest, 0), ramp(gap, .021, .032))
+        overlap, metric, gap = stage_values(overlap, metric, gap)
+        donor_radius = math("MULTIPLY", WIDTH, donor_width)
+        radius = math("ADD", radius, math("MULTIPLY", overlap,
+                      math("SUBTRACT", donor_radius, radius)))
+        near_sample = metric
+
     neg = math("MULTIPLY", -1, radius)
     ref_prio = borrow(priority, exterior_priority)
     ref_depth = borrow(depth, exterior_depth)
@@ -417,8 +473,14 @@ def composite_body(scene, layer):
             if x == y == 0:
                 continue
             step = .71 if x and y else 1.
-            sample = split(shift(fields, (abs(x)*step, abs(y)*step, 0.),
-                                 neg if x < 0 else radius, neg if y < 0 else radius))
+            tap = ((abs(x)*step, abs(y)*step, 0.), neg if x < 0 else radius, neg if y < 0 else radius)
+            sample = split(shift(fields, *tap))
+            if layers is not None:
+                other = split(straight(shift(layers, *tap)))[0]
+                # Skip unmarked geometry between the centre and the probe.
+                missing = math("LESS_THAN", other, .00001)
+                other = math("ADD", other, math("MULTIPLY", missing, metric))
+                near_sample = math("MINIMUM", near_sample, other)
             w, p, z = list(sample)[:3]
             spread = math("MAXIMUM", spread, sample[3])
             p = math("MULTIPLY", math("GREATER_THAN", w, 0), p)
@@ -499,6 +561,47 @@ def composite_body(scene, layer):
     tint = mix(math("MULTIPLY", shadow, .5), tint, (0., 0., 0., 1.))
     ink = mix(.5, mix(1, (*COLOR, 1.), pack(strength, strength, strength), "MULTIPLY"), tint)
     edge_color = mix(valid, shift(ink, (1., 1., 0.), *offsets), ink)
+    if layers is not None:
+        # Hair and face have no body coverage. At a feather crossing hair
+        # the distant-background test fails even with a clear depth step.
+        # Use the visible accessory's mask and compensate for partial pixels.
+        delta_z = math("SUBTRACT", entry.outputs["Depth"], math("DIVIDE", 1., nearest))
+        # At a mixed pixel Z may be the hair sample. Compare filtered
+        # equipment depth to the far neighbour instead of that one sample.
+        partial_z = math("SUBTRACT", math("DIVIDE", 1., back), metric)
+        gap_z = math("ADD", delta_z, math("MULTIPLY", valid, math("SUBTRACT", partial_z, delta_z)))
+        in_front = ramp(gap_z, .005, .006)
+        uncovered = math("SUBTRACT", 1., split(entry.outputs[CONTROL])[3])
+        visible = math("MULTIPLY", ornament, math("SUBTRACT", 1., silhouette))
+        border = math("MINIMUM", spread, math("MULTIPLY", 1.45, uncovered))
+        border = math("MULTIPLY", border, math("MULTIPLY", visible, in_front))
+        hidden = math("MULTIPLY", visible, math("SUBTRACT", 1., in_front))
+        hidden = math("MULTIPLY", hidden, math("GREATER_THAN", uncovered, .001))
+        amount = math("MAXIMUM", math("MULTIPLY", amount, math("SUBTRACT", 1., hidden)), border)
+        edge_color = mix(border, edge_color, (.29, .29, .29, 1.), "MULTIPLY")
+
+        # Equal-priority layers can fall below the Sobel threshold. Use
+        # the fraction of the depth step crossed by the tap as coverage.
+        # Only supplement weak edges. Preserve authored creases and tint
+        # from the foreground, even across a change of background material.
+        near_sample, = stage_values(near_sample)
+        fraction = math("DIVIDE", math("SUBTRACT", metric, near_sample), gap)
+        # A plane with constant slope spans at least twice the probe
+        # reach along its gradient. Only ink steeper local transitions.
+        slope = math("MULTIPLY", radius, .5 / reach)
+        line = ramp(fraction, math("MAXIMUM", .14, math("ADD", slope, .02)), .52)
+        enabled = math("GREATER_THAN", donor_width, .002)
+        line = math("MULTIPLY", line, enabled)
+        painted = math("MULTIPLY", valid, math("SUBTRACT", 1, keep))
+        retained = math("MAXIMUM", painted, math("MULTIPLY", amount, enabled))
+        target = math("MAXIMUM", retained, line)
+        amount = math("ADD", amount, math("MULTIPLY", overlap, math("SUBTRACT", target, amount)))
+        delta = [math("MULTIPLY", reach, math("SUBTRACT", math("MULTIPLY", 2, d), 1))
+                 for d in (dx, dy)]
+        pigment = shift(ink, (1., 1., 0.), *delta)
+        pigment = mix(1., pigment, (.43, .43, .43, 1.), "MULTIPLY")
+        blend = math("MULTIPLY", overlap, ramp(line, 0., .45))
+        edge_color = mix(blend, edge_color, pigment)
     # Unlit albedo can be brighter than the shaded garment. Keep the
     # original interior ink but give the outer stroke a darker pigment.
     edge_color = mix(silhouette, edge_color, (.24, .24, .24, 1.), "MULTIPLY")
