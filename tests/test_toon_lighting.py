@@ -11,6 +11,54 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class HairPreviewTests(unittest.TestCase):
+    def test_iris_preview_keeps_authored_glint_and_pupil_contrast(self):
+        import bpy
+        from toon_lighting import _preview_material
+
+        mat = bpy.data.materials.new("Iris preview test")
+        try:
+            mat.use_nodes = True
+            tree = mat.node_tree
+            shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+            power = shader.inputs["Emission Strength"]
+            mask = tree.nodes.new("ShaderNodeValue").outputs[0]
+            tree.links.new(mask, power)
+            _preview_material(tree, shader, "Iris", shader.inputs["Base Color"])
+            self.assertEqual(power.links[0].from_socket, mask)
+            self.assertEqual(tree.get_output_node("CYCLES").inputs[0].links[0].from_node, shader)
+            add = tree.get_output_node("EEVEE").inputs[0].links[0].from_node
+            self.assertEqual(add.type, "ADD_SHADER")
+            glow = add.inputs[1].links[0].from_node
+            gain = glow.inputs["Strength"].links[0].from_node
+            self.assertEqual(gain.operation, "MULTIPLY")
+            self.assertEqual(gain.inputs[0].links[0].from_socket, mask)
+            self.assertAlmostEqual(gain.inputs[1].default_value, .82)
+            group = tree.nodes["BP creation daylight"].node_tree
+            nodes = {n.label: n for n in group.nodes}
+            fill = nodes["Iris sky fill"]
+            self.assertLess(max(fill.inputs[2].default_value[:3]), .004)
+            blend = fill.inputs[1].links[0].from_node
+            mask = blend.inputs[0].links[0].from_node
+            self.assertEqual(mask.interpolation_type, "SMOOTHSTEP")
+            self.assertAlmostEqual(mask.inputs["From Min"].default_value, .055)
+            self.assertAlmostEqual(mask.inputs["From Max"].default_value, .14)
+            minimum = mask.inputs[0].links[0].from_node
+            pair = minimum.inputs[0].links[0].from_node
+            self.assertEqual((minimum.operation, pair.operation), ("MINIMUM", "MINIMUM"))
+            rgb = [i.links[0].from_socket for i in (*pair.inputs[:2], minimum.inputs[1])]
+            self.assertEqual([x.name for x in rgb], ["Red", "Green", "Blue"])
+            self.assertTrue(all(x.node.inputs[0].links[0].from_socket.name == "Palette" for x in rgb))
+            chroma = blend.inputs[2].links[0].from_node
+            self.assertAlmostEqual(chroma.inputs["Saturation"].default_value, 1.15)
+            bright = chroma.inputs["Color"].links[0].from_node.mapping
+            self.assertGreater(bright.evaluate(bright.curves[3], .25), .26)
+            response = nodes["Daylight response"].mapping
+            curve = response.curves[3]
+            self.assertLess(response.evaluate(curve, .06), .014)
+            self.assertGreater(response.evaluate(curve, .56), .5)
+        finally:
+            bpy.data.materials.remove(mat)
+
     def test_white_cloth_balance_uses_weakest_dye_channel_and_light_saturation(self):
         from toon_lighting import _daylight_group
 

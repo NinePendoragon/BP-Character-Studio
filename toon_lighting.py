@@ -574,7 +574,12 @@ DAYLIGHT_CURVES = {
     # The thin lash cards retain more sky fill than dyed fabric. Keep
     # the pupil dark independently of the authored glint and coverage.
     "Lash": ((.10, .046), (.30, .19), (.60, .49), (1., .81)),
-    "Iris": ((.06, .016), (.20, .118), (.58, .438), (1., .81)),
+    # The creation screen separates bright iris markings from the dark
+    # pupil. Preserve intermediate dyes and roll off before white.
+    "Iris": ((.06, .0135), (.14, .062), (.26, .164), (.42, .33),
+             (.56, .508), (.8, .69), (1., .83)),
+    "IrisLight": ((.06, .011), (.105, .045), (.16, .12), (.25, .28),
+                  (.42, .46), (.56, .57), (.8, .74), (1., .83)),
     "Costume": ((.06, .002), (.11, .01), (.14, .024), (.20, .063), (.26, .115),
                 (.36, .22), (.53, .486), (.68, .61), (.84, .745), (1., .83)),
 }
@@ -645,10 +650,39 @@ def _daylight_group(role, *, fabric=False):
             _connect(group, source, socket)
         return n.outputs[0]
 
+    def pale_mask(source, label, low, high):
+        channels = new("ShaderNodeSeparateColor")
+        channels.location = (-1680, -390)
+        link(source, channels.inputs[0])
+        floor = channels.outputs[0]
+        for i in (1, 2):
+            minimum = new("ShaderNodeMath")
+            minimum.operation, minimum.location = "MINIMUM", (-1670 + i*190, -400)
+            link(floor, minimum.inputs[0])
+            link(channels.outputs[i], minimum.inputs[1])
+            floor = minimum.outputs[0]
+        pale = new("ShaderNodeMapRange")
+        pale.label, pale.location = label, (-1090, -390)
+        pale.interpolation_type = "SMOOTHSTEP"
+        pale.inputs["From Min"].default_value = low
+        pale.inputs["From Max"].default_value = high
+        link(floor, pale.inputs[0])
+        return pale
+
     curve = "Fabric" if fabric else {"Brow": "Skin", "Ink": "Costume"}.get(role, role)
     color = _curve(group, entry.outputs[0], DAYLIGHT_CURVES[curve], "Daylight response", (-1010, 400))
     if role == "Iris":
-        color = mix("Iris sky fill", (-740, 400), color, (.002, .003, .006, 1.), mode="ADD")
+        # Grade the dye before illumination. A bright pixel in just one
+        # channel can be a saturated iris, so fade in on the lowest channel.
+        pale = pale_mask(entry.outputs[0], "Light iris dye", .055, .14)
+        lift = _curve(group, entry.outputs[0], DAYLIGHT_CURVES["IrisLight"],
+                      "Light iris response", (-1010, 980))
+        chroma = new("ShaderNodeHueSaturation")
+        chroma.label, chroma.location = "Iris chroma", (-740, 980)
+        chroma.inputs["Saturation"].default_value = 1.15
+        link(lift, chroma.inputs["Color"])
+        color = mix("Iris dye contrast", (-520, 460), color, chroma.outputs[0], pale.outputs[0], "MIX")
+        color = mix("Iris sky fill", (-300, 460), color, (.001, .0035, .0038, 1.), mode="ADD")
     if role in ("Skin", "Costume"):
         # Generated coordinates follow the joined rest mesh through posing.
         # The same cloth gets cooler and darker from shoulder to hem.
@@ -673,22 +707,7 @@ def _daylight_group(role, *, fabric=False):
         if fabric:
             # Only near-white albedo has *all* three channels high. Keep the
             # authored dye, the cooler hem and the original gain on dark cloth.
-            channels = new("ShaderNodeSeparateColor")
-            channels.location = (-1680, -390)
-            link(entry.outputs["Albedo"], channels.inputs[0])
-            floor = channels.outputs[0]
-            for i in (1, 2):
-                minimum = new("ShaderNodeMath")
-                minimum.operation, minimum.location = "MINIMUM", (-1670 + i*190, -400)
-                link(floor, minimum.inputs[0])
-                link(channels.outputs[i], minimum.inputs[1])
-                floor = minimum.outputs[0]
-            pale = new("ShaderNodeMapRange")
-            pale.label, pale.location = "Pale cloth", (-1090, -390)
-            pale.interpolation_type = "SMOOTHSTEP"
-            pale.inputs["From Min"].default_value = .49
-            pale.inputs["From Max"].default_value = .82
-            link(floor, pale.inputs[0])
+            pale = pale_mask(entry.outputs["Albedo"], "Pale cloth", .49, .82)
             high = mix("Neutral upper cloth", (-840, -370), high, (1.058,)*3 + (1.,),
                        pale.outputs[0], "MIX")
         fill = mix("Height tint", (-580, -20), low, high, level, "MIX")
@@ -872,7 +891,7 @@ def _daylight_group(role, *, fabric=False):
         if role == "Lash":
             shade, lit = (.86, .72, 1., 1.), (1.48, 1., 1.05, 1.)
         else:
-            shade, lit = (.76, .78, 1., 1.), (1.06, 1., 1., 1.)
+            shade, lit = (.73, .82, 1., 1.), (.99, 1., 1., 1.)
         tint = mix("Eye palette", (400, -90), shade, lit, sun.outputs[0], "MIX")
         color = mix("Eye response", (760, 350), color, tint)
     end_x = 2110 if fabric else 1210
@@ -942,6 +961,15 @@ def _preview_material(tree, shader, role, source, control=None):
             glow = new("ShaderNodeEmission")
             glow.location = (740, -700)
             _connect(tree, shader.inputs["Emission Color"], glow.inputs[0])
+            if role == "Iris":
+                # Leave headroom for the additive white catchlight in Standard.
+                # Scale only this preview branch, never the authored SP mask.
+                gain = new("ShaderNodeMath")
+                gain.label, gain.location = "Iris glint exposure", (490, -740)
+                gain.operation = "MULTIPLY"
+                gain.inputs[1].default_value = .82
+                _connect(tree, power, gain.inputs[0])
+                power = gain.outputs[0]
             _connect(tree, power, glow.inputs[1])
             add = new("ShaderNodeAddShader")
             add.location = (980, -480)

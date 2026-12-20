@@ -106,10 +106,23 @@ Shader "BP Character Studio/lilToon Daylight" {
                     + bpRamp(x, float2(0.87, 0.72), float2(1.0, 0.81));
             }
             float3 bpIris(float3 x) {
-                return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.016))
-                    + bpRamp(x, float2(0.06, 0.016), float2(0.2, 0.118))
-                    + bpRamp(x, float2(0.2, 0.118), float2(0.58, 0.438))
-                    + bpRamp(x, float2(0.58, 0.438), float2(1.0, 0.81));
+                return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.0135))
+                    + bpRamp(x, float2(0.06, 0.0135), float2(0.14, 0.062))
+                    + bpRamp(x, float2(0.14, 0.062), float2(0.26, 0.164))
+                    + bpRamp(x, float2(0.26, 0.164), float2(0.42, 0.33))
+                    + bpRamp(x, float2(0.42, 0.33), float2(0.56, 0.508))
+                    + bpRamp(x, float2(0.56, 0.508), float2(0.8, 0.69))
+                    + bpRamp(x, float2(0.8, 0.69), float2(1.0, 0.83));
+            }
+            float3 bpIrisLight(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.011))
+                    + bpRamp(x, float2(0.06, 0.011), float2(0.105, 0.045))
+                    + bpRamp(x, float2(0.105, 0.045), float2(0.16, 0.12))
+                    + bpRamp(x, float2(0.16, 0.12), float2(0.25, 0.28))
+                    + bpRamp(x, float2(0.25, 0.28), float2(0.42, 0.46))
+                    + bpRamp(x, float2(0.42, 0.46), float2(0.56, 0.57))
+                    + bpRamp(x, float2(0.56, 0.57), float2(0.8, 0.74))
+                    + bpRamp(x, float2(0.8, 0.74), float2(1.0, 0.83));
             }
             float3 bpLash(float3 x) {
                 return bpRamp(x, float2(0.0, 0.0), float2(0.1, 0.046))
@@ -230,8 +243,13 @@ Shader "BP Character Studio/lilToon Daylight" {
                 #if defined(BP_NATIVE_HAIR)
                     col = bpHairSurface(lit,shade.rgb,float4(uv01.zw,uv23.xy),dot(n,view),weight);
                 #elif defined(BP_NATIVE_IRIS)
-                    col = (bpIris(lit) + float3(.002,.003,.006))
-                        * lerp(float3(.76,.78,1),float3(1.06,1,1),weight);
+                    float lightDye = smoothstep(.055,.14,min(lit.r,min(lit.g,lit.b)));
+                    float3 lift = bpIrisLight(lit);
+                    // Match Blender HSV saturation while preserving the peak.
+                    float peak = max(lift.r,max(lift.g,lift.b));
+                    lift = max(0, lerp(peak.xxx,lift,1.15));
+                    col = (lerp(bpIris(lit),lift,lightDye) + float3(.001,.0035,.0038))
+                        * lerp(float3(.73,.82,1),float3(.99,1,1),weight);
                 #elif defined(BP_NATIVE_LASH)
                     col = bpLash(lit) * lerp(float3(.86,.72,1),float3(1.48,1,1.05),weight);
                 #else
@@ -280,7 +298,7 @@ Shader "BP Character Studio/lilToon Daylight" {
                 #endif
                 col *= lightColor * _Color.rgb;
                 #if defined(BP_NATIVE_IRIS)
-                    col += tex2D(_IrisSpec,uv01.zw).a * _IrisEmission.rgb * _IrisEmission.w;
+                    col += tex2D(_IrisSpec,uv01.zw).a * _IrisEmission.rgb * _IrisEmission.w * .82;
                 #elif defined(BP_NATIVE_ACCESSORY)
                     col += bpAccessoryEmission(uv01.zw);
                 #elif defined(BP_SURFACE_INK)

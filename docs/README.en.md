@@ -12,17 +12,17 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.14/BP-Character-Studio-v0.1.14.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.14)
+[Windows x64 stable v0.1.15](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.15/BP-Character-Studio-v0.1.15.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.15)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- **Blender** now keeps outlines continuous where accessories overlap hair and improves contours where arms or gloves cross clothing. You can still adjust skin and clothing widths separately.
-- **Unity and VRChat PC** now preserve contours along hard edges on reflective accessories, including the lower edge of the feather headpiece. Lighting and width settings stay the same.
-- **Updating existing avatars** — Export a new Blender file from your save. For v0.1.13 Unity packages, import the updated standalone lilToon extension, then select the original `Avatar.fbx` and choose **Assets → BP Character Studio → Create PC Avatar** to create a new try-on scene. Keep any scenes you have edited. Full packages include the extension. No PC Toon installation is needed.
+- **Blender** now shows brighter, more vivid light irises under character creation daylight. Green, purple and mismatched eyes retain more detail while pupils and white highlights stay distinct.
+- **Unity and VRChat on PC** use the same correction in lilToon Daylight. You can keep your saved eye colors. No PC Toon installation is needed.
+- **Existing avatars** — Keep any files you have edited and export a new `.blend` from your save. Unity projects already using the standalone v0.1.14 lilToon Daylight shader can import the updated extension directly.
 
-For v0.1.14 we verified export, reopening and rendering in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
+For v0.1.15 we verified export, reopening and rendering in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 
 ## Requirements
 

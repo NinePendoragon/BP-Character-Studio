@@ -59,15 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.14](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.14/BP-Character-Studio-v0.1.14.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.14)
+[下载 Windows x64 稳定版 v0.1.15](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.15/BP-Character-Studio-v0.1.15.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.15)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- **Blender** 修复头饰与头发重叠时的描边断线，改善手套、手臂与衣物交叠处的线条。身体和服装的线宽仍可分开调整。
-- **Unity 和 VRChat PC** 修复部分反光饰品在硬边处轮廓变细或消失的问题，保留原有的光照和线宽。白色羽毛头饰的下缘尤其明显。
-- **更新已有角色** 请从存档重新导出 Blender 文件。使用 v0.1.13 试穿包的用户可导入新版独立 lilToon 扩展，再选中原导出目录的 `Avatar.fbx`，执行 **Assets → BP Character Studio → Create PC Avatar** 创建新试穿场景。请保留自己修改过的旧场景。完整试穿包已包含扩展，无需 PC Toon。
+- **Blender** 改善捏脸日光下浅色虹膜偏暗、发灰的问题。绿瞳、紫瞳和异色瞳的亮色纹样更清晰，瞳孔和白色高光保持独立。
+- **Unity 和 VRChat PC** 的 lilToon 捏脸日光同步更新。无需调整存档瞳色或安装 PC Toon。
+- **更新已有角色** 请保留编辑过的文件，从存档重新导出新的 `.blend`。已使用 v0.1.14 独立 lilToon 捏脸日光的 Unity 工程可以直接导入新版独立扩展。
 
 ## 需要准备什么
 

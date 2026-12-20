@@ -408,7 +408,7 @@ class StudioExportTests(unittest.TestCase):
         from toon_lighting import DAYLIGHT_CURVES
 
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
-        for role in ("Iris", "Lash"):
+        for role in ("Iris", "IrisLight", "Lash"):
             with self.subTest(role=role):
                 body = source.split(f"float3 bp{role}(float3 x)", 1)[1].split("}", 1)[0]
                 knots = [(0., 0.), *DAYLIGHT_CURVES[role]]
