@@ -63,6 +63,40 @@ def character_creation_sky(tree, background, tint, *, backdrop=None):
     background.inputs["Strength"].default_value = .8
 
 
+def _warm_key(tree, sun):
+    """Read the actual key colour, without relying on scene time or sun elevation."""
+    def channel(path):
+        value = tree.nodes.new("ShaderNodeValue")
+        value.label = "Key " + path
+        driver = value.outputs[0].driver_add("default_value").driver
+        driver.type = "AVERAGE"
+        variable = driver.variables.new()
+        variable.type = "SINGLE_PROP"
+        target = variable.targets[0]
+        target.id_type = "LIGHT"
+        target.id, target.data_path = sun, path
+        return value.outputs[0]
+
+    def op(operation, a, b):
+        node = tree.nodes.new("ShaderNodeMath")
+        node.operation = operation
+        _connect(tree, a, node.inputs[0])
+        _connect(tree, b, node.inputs[1])
+        return node.outputs[0]
+
+    energy = channel("energy")
+    r, g, b = (op("MULTIPLY", channel(f"color[{i}]"), energy) for i in range(3))
+    # Reject saturated red and magenta effects. Match bpWarmKey in BPSurface.
+    amber = op("SUBTRACT", op("MINIMUM", r, op("MULTIPLY", g, 1.8)), b)
+    peak = op("MAXIMUM", r, g)
+    warmth = tree.nodes.new("ShaderNodeMapRange")
+    warmth.interpolation_type = "SMOOTHSTEP"
+    warmth.inputs["From Min"].default_value = .26
+    warmth.inputs["From Max"].default_value = .72
+    tree.links.new(op("DIVIDE", amber, op("MAXIMUM", peak, .05)), warmth.inputs[0])
+    return op("MULTIPLY", warmth.outputs[0], op("MINIMUM", peak, 1.))
+
+
 def create_preview_light(scene):
     """Use the serialized sun transform and colors from CharaCreateMap_SKY."""
     import bpy
@@ -98,6 +132,10 @@ def create_preview_light(scene):
     group.interface.new_socket(name="Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Direction", in_out="OUTPUT", socket_type="NodeSocketVector")
     group.interface.new_socket(name="Hair Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Skin Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Fabric Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Warm Key", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Fabric Backlight", in_out="OUTPUT", socket_type="NodeSocketFloat")
     angles = group.nodes.new("ShaderNodeCombineXYZ")
     for socket, axis in zip(angles.inputs, "XYZ"):
         driver = socket.driver_add("default_value").driver
@@ -118,18 +156,56 @@ def create_preview_light(scene):
     geometry = group.nodes.new("ShaderNodeNewGeometry")
     group.links.new(geometry.outputs["Normal"], dot.inputs[0])
     group.links.new(direction.outputs[0], dot.inputs[1])
-    # The bun stays lit farther around its silhouette than the cheek.
-    # Filter the two terminators independently on the same animated normal.
+    # Side locks catch a little more sky along their silhouette. The
+    # reflected band follows the view while the main boundary follows the sun.
+    facing = group.nodes.new("ShaderNodeVectorMath")
+    facing.operation = "DOT_PRODUCT"
+    group.links.new(geometry.outputs["Normal"], facing.inputs[0])
+    group.links.new(geometry.outputs["Incoming"], facing.inputs[1])
+    magnitude = group.nodes.new("ShaderNodeMath")
+    magnitude.operation = "ABSOLUTE"
+    group.links.new(facing.outputs["Value"], magnitude.inputs[0])
+    wrap = group.nodes.new("ShaderNodeMapRange")
+    wrap.label = "Hair edge fill"
+    wrap.interpolation_type = "SMOOTHSTEP"
+    wrap.inputs["From Min"].default_value = .30
+    wrap.inputs["From Max"].default_value = .94
+    wrap.inputs["To Min"].default_value = .083
+    wrap.inputs["To Max"].default_value = 0.
+    group.links.new(magnitude.outputs[0], wrap.inputs[0])
+    hair = group.nodes.new("ShaderNodeMath")
+    hair.operation = "ADD"
+    group.links.new(dot.outputs["Value"], hair.inputs[0])
+    group.links.new(wrap.outputs[0], hair.inputs[1])
+
+    # Lit fabric wraps farther around the form. The authored AO and
+    # fabric visibility still gate this band downstream, including folds.
     output = group.nodes.new("NodeGroupOutput")
-    for name, center in (("Light", 0.), ("Hair Light", -.215)):
+    fabric, back = _fabric_direction(group, geometry, direction.outputs[0], dot.outputs["Value"])
+    group.links.new(back, output.inputs["Fabric Backlight"])
+    # Keep the shadow threshold fixed while warm fill softens the edge.
+    # Use the same lamp signal as the hair palette, including its energy.
+    warmth = _warm_key(group, sun)
+    for name, center, width in (("Light", 0., .022), ("Hair Light", -.328, .004),
+                                ("Skin Light", -.065, .055), ("Fabric Light", -.42, .014)):
         band = group.nodes.new("ShaderNodeMapRange")
         band.label = name
         band.interpolation_type = "SMOOTHERSTEP"
-        band.inputs["From Min"].default_value = center - .022
-        band.inputs["From Max"].default_value = center + .022
-        group.links.new(dot.outputs["Value"], band.inputs["Value"])
+        band.inputs["From Min"].default_value = center - width
+        band.inputs["From Max"].default_value = center + width
+        if name == "Hair Light":
+            for socket, sign in (("From Min", -1), ("From Max", 1)):
+                limit = group.nodes.new("ShaderNodeMath")
+                limit.operation = "MULTIPLY_ADD"
+                group.links.new(warmth, limit.inputs[0])
+                limit.inputs[1].default_value = sign * (.0105 - width)
+                limit.inputs[2].default_value = center + sign * width
+                group.links.new(limit.outputs[0], band.inputs[socket])
+        signal = {"Hair Light": hair.outputs[0], "Fabric Light": fabric}.get(name, dot.outputs["Value"])
+        group.links.new(signal, band.inputs["Value"])
         group.links.new(band.outputs[0], output.inputs[name])
     group.links.new(direction.outputs[0], output.inputs["Direction"])
+    group.links.new(warmth, output.inputs["Warm Key"])
     return lamp
 
 
@@ -154,11 +230,66 @@ def link_character_shadows(scene, lamp, body):
     environment.light_linking.receiver_collection = stage
 
 
-def key_factor(tree, *, hair=False):
+def _fabric_direction(group, geometry, direction, ndl):
+    """Keep fold lighting responsive to the sun, even with baked occlusion."""
+    def op(kind, a, b):
+        n = group.nodes.new("ShaderNodeMath")
+        n.operation = kind
+        _connect(group, a, n.inputs[0])
+        _connect(group, b, n.inputs[1])
+        return n.outputs[0]
+
+    def vertical(socket):
+        n = group.nodes.new("ShaderNodeSeparateXYZ")
+        group.links.new(socket, n.inputs[0])
+        return n.outputs["Z"]
+
+    # Partial sky wrap on down-facing folds, limited to avoid illuminating
+    # the underside of a panel or altering light from below.
+    nz = vertical(geometry.outputs["Normal"])
+    sky = op("MAXIMUM", vertical(direction), 0.)
+    slope = op("MINIMUM", op("MAXIMUM", op("MULTIPLY", nz, -1.), 0.), .4)
+    # With a high sun the horizontal component is small. Strong fill then
+    # erases the moving shadow on almost vertical sleeves as they turn.
+    fill = group.nodes.new("ShaderNodeMapRange")
+    fill.label = "High sun fabric fill"
+    fill.interpolation_type = "SMOOTHSTEP"
+    fill.inputs["From Min"].default_value = .81
+    fill.inputs["From Max"].default_value = .96
+    fill.inputs["To Min"].default_value = .55
+    fill.inputs["To Max"].default_value = .21
+    group.links.new(sky, fill.inputs["Value"])
+    wrapped = op("ADD", ndl, op("MULTIPLY", op("MULTIPLY", slope, sky), fill.outputs[0]))
+
+    # Project the sun onto the ground. Near zenith the backlight fades out.
+    flat = group.nodes.new("ShaderNodeVectorMath")
+    flat.operation = "MULTIPLY"
+    flat.inputs[1].default_value = (-1., -1., 0.)
+    group.links.new(direction, flat.inputs[0])
+    length = group.nodes.new("ShaderNodeVectorMath")
+    length.operation = "LENGTH"
+    group.links.new(flat.outputs[0], length.inputs[0])
+    dot = group.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    group.links.new(flat.outputs[0], dot.inputs[0])
+    group.links.new(geometry.outputs["Incoming"], dot.inputs[1])
+    back = group.nodes.new("ShaderNodeMapRange")
+    back.interpolation_type = "SMOOTHSTEP"
+    back.label = "Fabric backlight"
+    back.inputs["From Min"].default_value = .27
+    back.inputs["From Max"].default_value = .91
+    group.links.new(op("DIVIDE", dot.outputs["Value"], op("MAXIMUM", length.outputs["Value"], .32)),
+                    back.inputs[0])
+    return wrapped, back.outputs[0]
+
+
+def key_factor(tree, *, hair=False, skin=False):
     import bpy
     group = tree.nodes.new("ShaderNodeGroup")
     group.node_tree = bpy.data.node_groups[KEY_GROUP]
-    return group.outputs["Hair Light" if hair else "Light"]
+    if not hair and not skin and tree.nodes.get(DETAIL):
+        return group.outputs["Fabric Light"]
+    return group.outputs["Hair Light" if hair else "Skin Light" if skin else "Light"]
 
 
 def shadow_stops(index):
@@ -308,6 +439,54 @@ def lip_highlight(tree, shader, enabled):
         tree.links.new(level.links[0].from_socket, shader.inputs["Emission Strength"])
 
 
+def ear_folds(tree, palette):
+    """Tint the inner ear in both palettes, independently of DI alpha ink."""
+    from ear_outline import EAR_REGION
+    from ear_post import CONTROL
+
+    # The back of the head and the ear share a material. Only ear islands
+    # use the dark red-channel shapes as a recessed skin mask.
+    if not any(n.bl_idname == "ShaderNodeOutputAOV" and n.aov_name == CONTROL
+               for n in tree.nodes):
+        return
+    tint = next((n for n in tree.nodes if n.label == "Face DI blue - tint coverage"), None)
+    if not tint or not tint.inputs[0].is_linked:
+        return
+    channels = tint.inputs[0].links[0].from_node
+    if channels.bl_idname != "ShaderNodeSeparateColor":
+        return
+    link = tree.links.new
+    region = tree.nodes.new("ShaderNodeAttribute")
+    region.attribute_name = EAR_REGION
+    # X is switched off with outline ink. Y remains valid for shading.
+    split = tree.nodes.new("ShaderNodeSeparateXYZ")
+    link(region.outputs["Vector"], split.inputs[0])
+    fold = tree.nodes.new("ShaderNodeMath")
+    fold.operation = "SUBTRACT"
+    fold.inputs[0].default_value = 1.
+    link(channels.outputs["Red"], fold.inputs[1])
+    mask = tree.nodes.new("ShaderNodeMath")
+    mask.operation = "MULTIPLY"
+    mask.label = "Ear folds · DI red"
+    link(fold.outputs[0], mask.inputs[0])
+    link(split.outputs["Y"], mask.inputs[1])
+    _shade_patch(tree, palette, mask.outputs[0], "Ear folds", (.61, .64, .66), (.77, .73, .77))
+
+
+def _shade_patch(tree, palette, coverage, label, shadow, sunlight):
+    """Include local occlusion in both the live and baked palettes."""
+    link = tree.links.new
+    for index, color in ((1, shadow), (2, sunlight)):
+        target = palette.inputs[index]
+        tint = tree.nodes.new("ShaderNodeMixRGB")
+        tint.blend_type = "MULTIPLY"
+        tint.label = label + (" · shadow" if index == 1 else " · sun")
+        link(coverage, tint.inputs[0])
+        _connect(tree, target, tint.inputs[1])
+        tint.inputs[2].default_value = (*color, 1.)
+        link(tint.outputs[0], target)
+
+
 def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
     from paths import warn
     materials = {m for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
@@ -352,7 +531,7 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
                 tree.links.new(base.links[0].from_socket, target)
             else:
                 target.default_value = base.default_value
-        weight = key_factor(tree)
+        weight = key_factor(tree, skin=family in {"Skin", "Face"})
         if family in {"Skin", "Face"}:
             threshold = material_scalar(mat.name, "SpecularThreshold", None)
             if threshold is not None:
@@ -368,19 +547,41 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
         tree.links.new(weight, mix.inputs[0])
         tree.links.new(shadow.outputs[0], mix.inputs[1])
         tree.links.new(mix.outputs[0], base)
+        if family == "Face":
+            ear_folds(tree, mix)
+            if patches := tree.nodes.get("BP facial patches"):
+                # Nose and jaw masks occupy disjoint regions of the same
+                # channel. Split the signs explicitly before mixing colors.
+                for sign, label, dark, lit in (
+                    (1, "Nose tip", (.67, .735, .74), (.855, .795, .84)),
+                    (-1, "Jaw falloff", (.95, .924, .924), (.919, .865, .86)),
+                ):
+                    mask = tree.nodes.new("ShaderNodeMath")
+                    mask.operation, mask.use_clamp = "MULTIPLY", True
+                    mask.inputs[1].default_value = sign
+                    tree.links.new(patches.outputs["Y"], mask.inputs[0])
+                    _shade_patch(tree, mix, mask.outputs[0], label, dark, lit)
         mat["bp_shadow_color_table"] = int(index)
 
 
 # Approximate the middle daylight setting in the character creator. Values
 # are linear-light knots fitted to the supplied stills, not texture data.
 DAYLIGHT_CURVES = {
-    "Hair": ((.10, .05), (.27, .182), (.34, .297), (.50, .555),
-             (.58, .617), (.80, .742), (1., .86)),
+    "Hair": ((.10, .05), (.27, .182), (.34, .297), (.50, .528),
+             (.58, .603), (.67, .692), (.80, .745), (1., .86)),
     "Skin": ((.12, .10), (.42, .39), (.58, .565), (.68, .639),
              (.87, .72), (1., .81)),
+    # The thin lash cards retain more sky fill than dyed fabric. Keep
+    # the pupil dark independently of the authored glint and coverage.
+    "Lash": ((.10, .046), (.30, .19), (.60, .49), (1., .81)),
+    "Iris": ((.06, .016), (.20, .118), (.58, .438), (1., .81)),
     "Costume": ((.06, .002), (.11, .01), (.14, .024), (.20, .063), (.26, .115),
                 (.36, .22), (.53, .486), (.68, .61), (.84, .745), (1., .83)),
 }
+# Keep the response of opaque fabric continuous through the midtones.
+# The old steep segment exaggerated light straps when DI green varied.
+DAYLIGHT_CURVES["Fabric"] = DAYLIGHT_CURVES["Costume"][:6] + (
+    (.53, .365), (.68, .506), (.84, .68), (1., .83))
 # Compress only the irradiance of a white diffuse probe. Bright surfaces
 # retain their painted values while shadows and colored lights still respond.
 IRRADIANCE = ((.10, .70), (.24, .948), (.45, .97), (.78, .992), (1., 1.))
@@ -412,10 +613,10 @@ def _connect(tree, source, target):
         target.default_value = source.default_value
 
 
-def _daylight_group(role):
+def _daylight_group(role, *, fabric=False):
     import bpy
 
-    name = "BP 捏脸日光 · " + role
+    name = "BP 捏脸日光 · " + ("Fabric" if fabric else role)
     if group := bpy.data.node_groups.get(name):
         return group
     group = bpy.data.node_groups.new(name, "ShaderNodeTree")
@@ -424,8 +625,15 @@ def _daylight_group(role):
     if role in ("Skin", "Costume", "Hair"):
         control = "Highlight" if role == "Hair" else "Light"
         group.interface.new_socket(name=control, in_out="INPUT", socket_type="NodeSocketFloat")
+    if role == "Hair":
+        for socket in ("Light", "Strands"):
+            group.interface.new_socket(name=socket, in_out="INPUT", socket_type="NodeSocketFloat").default_value = 1.
+        group.interface.new_socket(name="Warm Key", in_out="INPUT", socket_type="NodeSocketFloat")
     if role == "Costume":
         group.interface.new_socket(name="Albedo", in_out="INPUT", socket_type="NodeSocketColor")
+    if fabric:
+        for name in ("Backlight", "Occlusion"):
+            group.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Color", in_out="OUTPUT", socket_type="NodeSocketColor")
     entry = new("NodeGroupInput")
     entry.location = (-1250, 300)
@@ -437,8 +645,10 @@ def _daylight_group(role):
             _connect(group, source, socket)
         return n.outputs[0]
 
-    curve = {"Iris": "Skin", "Ink": "Costume"}.get(role, role)
+    curve = "Fabric" if fabric else {"Brow": "Skin", "Ink": "Costume"}.get(role, role)
     color = _curve(group, entry.outputs[0], DAYLIGHT_CURVES[curve], "Daylight response", (-1010, 400))
+    if role == "Iris":
+        color = mix("Iris sky fill", (-740, 400), color, (.002, .003, .006, 1.), mode="ADD")
     if role in ("Skin", "Costume"):
         # Generated coordinates follow the joined rest mesh through posing.
         # The same cloth gets cooler and darker from shoulder to hem.
@@ -455,8 +665,8 @@ def _daylight_group(role):
         link(axis.outputs["Z"], height.inputs[0])
         level = height.outputs[0]
         if role == "Skin":
-            low, high = (.78, .82, .90, 1), (1.045, 1.05, 1.05, 1)
-            shade = (.945, .93, .95, 1)
+            low, high = (.78, .82, .90, 1), (1.075, 1.05, 1.03, 1)
+            shade = (.865, .805, .83, 1)
         else:
             low, high = (.50, .555, .67, 1), (.99, 1.08, 1.04, 1)
             shade = (.57, .57, .695, 1)
@@ -493,19 +703,142 @@ def _daylight_group(role):
             link(bounce.outputs[0], amount.inputs[1])
             dark = mix("Diffuse bounce", (770, 30), dark, entry.outputs["Albedo"], amount.outputs[0], "MIX")
         color = mix("Sun visibility", (990, 350), dark, color, light, "MIX")
+    if fabric:
+        # Ambient sky on dark dyes. Leave pure black and bright trim alone.
+        def window(start, end, low, high, y):
+            n = new("ShaderNodeMapRange")
+            n.interpolation_type = "SMOOTHSTEP"
+            n.location = (420, y)
+            n.inputs["From Min"].default_value = start
+            n.inputs["From Max"].default_value = end
+            n.inputs["To Min"].default_value = low
+            n.inputs["To Max"].default_value = high
+            link(entry.outputs["Albedo"], n.inputs[0])
+            return n.outputs[0]
+
+        amount = level
+        for i, mask in enumerate((window(0., .11, 0., 1., -290), window(.17, .49, 1., 0., -570))):
+            scale = new("ShaderNodeMath")
+            scale.operation, scale.location = "MULTIPLY", (630 + i*180, -280)
+            link(mask, scale.inputs[0])
+            link(amount, scale.inputs[1])
+            amount = scale.outputs[0]
+        sky = mix("Cloth sky tint", (1000, -120), (.010, .013, .019, 1.),
+                  (.022, .025, .026, 1.), light, "MIX")
+        color = mix("Cloth sky fill", (1210, 350), color, sky, amount, "ADD")
+
+        # The painted creases deepen in backlight. The unoccluded side
+        # remains cooler and lighter when the sun moves behind the cloth.
+        def product(a, b, x, y):
+            n = new("ShaderNodeMath")
+            n.operation, n.location = "MULTIPLY", (x, y)
+            _connect(group, a, n.inputs[0])
+            _connect(group, b, n.inputs[1])
+            return n.outputs[0]
+
+        mid = product(amount, window(.14, .30, 0., 1., -800), 1050, -530)
+        back = product(mid, entry.outputs["Backlight"], 1240, -530)
+        crease = product(back, entry.outputs["Occlusion"], 1450, -530)
+        indirect = mix("Fabric ambient", (1450, -80), (.001, .016, .014, 1.), (0., 0., 0., 1.), light, "MIX")
+        color = mix("Cloth indirect light", (1450, 350), color, indirect, mid, "ADD")
+        color = mix("Cool backlight", (1670, 350), color, (.014, .023, .040, 1.), back, "ADD")
+        color = mix("Occluded folds", (1890, 350), color, (.16, .24, .37, 1.), crease)
     if role == "Hair":
-        color = mix("Atlas glint", (350, 350), color, (1., 1., 1., 1.), entry.outputs["Highlight"], "MIX")
+        # DI already mixes the two palettes in sun. In shade both inputs
+        # coincide, so retain the painted strokes as a relative attenuation.
+        def scalar(op, location, *args):
+            node = new("ShaderNodeMath")
+            node.operation, node.location = op, location
+            for src, dest in zip(args, node.inputs):
+                _connect(group, src, dest)
+            return node.outputs[0]
+
+        sun = entry.outputs["Light"]
+        shade = scalar("SUBTRACT", (-1000, 80), 1., sun)
+        ink = scalar("SUBTRACT", (-1000, -110), 1., entry.outputs["Strands"])
+        strokes = scalar("MULTIPLY", (-780, 80), shade, ink)
+        grey = new("ShaderNodeRGBToBW")
+        grey.location = (-790, 420)
+        link(color, grey.inputs[0])
+        tint = scalar("MULTIPLY", (-580, 180), shade, .32)
+        color = mix("Shadow chroma", (-560, 430), color, grey.outputs[0], tint, "MIX")
+        color = mix("Shadow strands", (-340, 400), color, (.69, .69, .69, 1.), strokes)
+        # Preserve the cool reflected light on shaded locks, separately
+        # from the neutral glints and the original gradient texture.
+        fill = mix("Hair sky fill", (-335, -190), (.79, .86, 1.02, 1.),
+                   (.987, 1., 1.045, 1.), sun, "MIX")
+        color = mix("Hair indirect tint", (-105, 670), color, fill)
+        # Warm bounce fills the shadow palette and the darker painted strokes.
+        # Screen against the dyed colour so black roots stay black.
+        warmth = entry.outputs["Warm Key"]
+        indirect = scalar("MULTIPLY", (-850, 1060), ink, .68)
+        covered = scalar("MULTIPLY_ADD", (-655, 1060), sun, indirect, shade)
+        amount = scalar("MULTIPLY", (-465, 1060), warmth, covered)
+        bounce = mix("Warm hair bounce", (-275, 1110), color, (1.34, .91, .14, 1.))
+        color = mix("Warm shadow fill", (-90, 1110), color, bounce, amount, "SCREEN")
+        direct = scalar("MULTIPLY", (110, 940), warmth, sun)
+        color = mix("Warm key tint", (300, 1110), color, (1.02, .97, .94, 1.), direct)
+        # Sky reflections stay visible where the direct light drops out.
+        # The atlas mask already includes the material's specular intensity.
+        gloss = scalar("MULTIPLY_ADD", (-560, 10), sun, -.36, 1.22)
+        mask = scalar("MULTIPLY", (-330, 10), entry.outputs["Highlight"], gloss)
+        color = mix("Atlas glint", (-100, 400), color, (1., 1., 1., 1.), mask, "MIX")
+
+        geo = new("ShaderNodeNewGeometry")
+        geo.location = (-90, 140)
+        dot = new("ShaderNodeVectorMath")
+        dot.operation, dot.location = "DOT_PRODUCT", (120, 140)
+        for i, name in enumerate(("Normal", "Incoming")):
+            link(geo.outputs[name], dot.inputs[i])
+        facing = scalar("ABSOLUTE", (320, 140), dot.outputs["Value"])
+        rim = new("ShaderNodeMapRange")
+        rim.interpolation_type, rim.location = "SMOOTHSTEP", (530, 140)
+        rim.inputs["From Min"].default_value = .14
+        rim.inputs["From Max"].default_value = .32
+        rim.inputs["To Min"].default_value = .64
+        rim.inputs["To Max"].default_value = 0.
+        link(facing, rim.inputs[0])
+        strength = scalar("MULTIPLY", (750, 140), rim.outputs[0], sun)
+        color = mix("Sunlit hair rim", (980, 400), color, (.96, .985, 1., 1.), strength, "MIX")
 
     white = new("ShaderNodeBsdfDiffuse")
     white.location = (-450, -430)
     white.inputs["Color"].default_value = (1., 1., 1., 1.)
+    if role == "Skin":
+        # The palette already shades the underside of the chin. Sample sky
+        # fill there, avoiding another hard wedge from the lower hemisphere.
+        geom = new("ShaderNodeNewGeometry")
+        geom.location = (-1000, -420)
+        normal = new("ShaderNodeMix")
+        normal.data_type, normal.location = "VECTOR", (-720, -420)
+        normal.label = "Skin sky fill"
+        normal.inputs[4].default_value = (0., 0., 1.)
+        link(geom.outputs["Normal"], normal.inputs[5])
+        link(entry.outputs["Light"], normal.inputs[0])
+        link(normal.outputs[1], white.inputs["Normal"])
     rgb = new("ShaderNodeShaderToRGB")
     rgb.location = (-210, -430)
     link(white.outputs[0], rgb.inputs[0])
     light = _curve(group, rgb.outputs[0], IRRADIANCE, "Scene illumination", (80, -410))
-    result = mix("Scene light", (1210, 350), color, light)
+    if role in ("Lash", "Iris"):
+        # Read the diffuse probe before its display compression. A soft
+        # transition keeps the eye cards stable as the head turns.
+        sun = new("ShaderNodeMapRange")
+        sun.label, sun.location = "Eye sunlight", (90, -140)
+        sun.interpolation_type = "SMOOTHSTEP"
+        sun.inputs["From Min"].default_value = .45
+        sun.inputs["From Max"].default_value = 1.12
+        link(rgb.outputs[0], sun.inputs[0])
+        if role == "Lash":
+            shade, lit = (.86, .72, 1., 1.), (1.48, 1., 1.05, 1.)
+        else:
+            shade, lit = (.76, .78, 1., 1.), (1.06, 1., 1., 1.)
+        tint = mix("Eye palette", (400, -90), shade, lit, sun.outputs[0], "MIX")
+        color = mix("Eye response", (760, 350), color, tint)
+    end_x = 2110 if fabric else 1210
+    result = mix("Scene light", (end_x, 350), color, light)
     out = new("NodeGroupOutput")
-    out.location = (1420, 350)
+    out.location = (end_x + 210, 350)
     link(result, out.inputs[0])
     return group
 
@@ -522,13 +855,35 @@ def _preview_material(tree, shader, role, source, control=None):
         output.target = "EEVEE"
     output.location = (1540, -480)
     group = new("ShaderNodeGroup")
-    group.node_tree = _daylight_group(role)
+    group.node_tree = _daylight_group(role, fabric=role == "Costume" and DETAIL in tree.nodes)
     group.name, group.location = "BP creation daylight", (490, -480)
     _connect(tree, source, group.inputs[0])
     if control is not None:
         _connect(tree, control, group.inputs[1])
+    if role == "Hair" and source.is_linked:
+        palette = source.links[0].from_node
+        _connect(tree, palette.inputs[0], group.inputs["Light"])
+        if palette.inputs[0].is_linked:
+            warm = palette.inputs[0].links[0].from_node.outputs.get("Warm Key")
+            if warm is not None:
+                link(warm, group.inputs["Warm Key"])
+        strands = next((n for n in tree.nodes if n.label == "Hair palette with original DI"), None)
+        if strands:
+            _connect(tree, strands.inputs[0], group.inputs["Strands"])
     if role == "Costume":
         _connect(tree, tree.nodes["BP lit and shadow palettes"].inputs[2], group.inputs["Albedo"])
+        if detail := tree.nodes.get(DETAIL):
+            # Reuse the sun driving the fabric ramp. Older material trees
+            # can lack the backlight output, in which case it stays at zero.
+            for node in tree.nodes:
+                if node.type == "GROUP" and "Fabric Backlight" in node.outputs:
+                    link(node.outputs["Fabric Backlight"], group.inputs["Backlight"])
+                    break
+            occlusion = new("ShaderNodeMath")
+            occlusion.operation = "SUBTRACT"
+            occlusion.inputs[0].default_value = 1.
+            link(detail.outputs[0], occlusion.inputs[1])
+            link(occlusion.outputs[0], group.inputs["Occlusion"])
     pigment = new("ShaderNodeEmission")
     pigment.location = (740, -480)
     link(group.outputs[0], pigment.inputs[0])
@@ -586,12 +941,20 @@ def apply_creation_preview(scene):
             _preview_material(tree, shader, "Hair", hair.inputs[0], highlight)
         elif palette := tree.nodes.get("BP lit and shadow palettes"):
             name = mat.name.lower().split(".")[0]
-            if "_brw_" in name or name.endswith("_mouth"):
+            if "_brw_" in name:
+                _preview_material(tree, shader, "Brow", shader.inputs["Base Color"])
+            elif name.endswith("_mouth"):
                 _preview_material(tree, shader, "Ink", shader.inputs["Base Color"])
             else:
                 role = "Skin" if "_skin_" in name else "Costume"
                 _preview_material(tree, shader, role, shader.inputs["Base Color"], palette.inputs[0])
+                # In EEVEE 5.1.2 the blended pass darkens Shader to RGB on
+                # lace. Keep its alpha socket and use stochastic coverage.
+                if mat.get("bp_accessory_family") == "CostumeBlend" and shader.inputs["Alpha"].is_linked:
+                    import bpy
+                    if bpy.app.version == (5, 1, 2):
+                        mat.surface_render_method = "DITHERED"
         elif "BP iris diffuse" in labels or "Filtered eyelash coverage" in labels:
-            role = "Iris" if "BP iris diffuse" in labels else "Ink"
+            role = "Iris" if "BP iris diffuse" in labels else "Lash"
             _preview_material(tree, shader, role, shader.inputs["Base Color"])
         tree.nodes.active = active

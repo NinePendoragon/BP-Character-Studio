@@ -151,6 +151,19 @@ class EarRegionTests(unittest.TestCase):
         actual = array(doc, binary, shell["attributes"]["POSITION"])
         np.testing.assert_allclose(actual[:, 2] - points[:, 2], [.000001]*4 + [.000501]*2, atol=1e-8)
 
+    def test_only_matching_neck_head_weights_can_share_a_seam_proxy(self):
+        from skin_boundaries import _neck_pair
+
+        for suffix in ("", "__offset"):
+            def pair(value):
+                return {"Head_J" + suffix: value, "Neck_J" + suffix: 1 - value}
+
+            self.assertTrue(_neck_pair([pair(127/255), pair(128/255)]))
+            self.assertFalse(_neck_pair([pair(127/255), pair(129/255)]))
+            self.assertFalse(_neck_pair([pair(.5), {"Spine_J": .5, "Head_J": .5}]))
+            self.assertFalse(_neck_pair([pair(.5), {"Head_J": 1.}]))
+        self.assertFalse(_neck_pair([{"Neck_J": .5, "Head_J__offset": .5}]))
+
     def test_face_anchor_candidates_require_unique_opposite_open_edges(self):
         from skin_boundaries import skin_joins
 

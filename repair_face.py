@@ -44,8 +44,9 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
         save = Path(folder)/"appearance.json"
         save.write_text(json.dumps({"characreate":appearance}))
         asset = Path(folder)/"face.glb"
-        bind_points, lid_points = [], []
-        expected_lashes = build(save, asset, resolved_parts, adjustments, neutral, orbital_packages, bind_points, lid_points, expression_nodes)
+        bind_points, lid_points, nose_points, ink_points = [], [], [], []
+        expected_lashes = build(save, asset, resolved_parts, adjustments, neutral, orbital_packages,
+                                bind_points, lid_points, expression_nodes, nose_points=nose_points, ink_points=ink_points)
         old = [o for o in scene.objects if o.get("bp_slot") in parts | {"face_surface"}]
         before = set(bpy.data.objects)
         # The game skins the authored normals along with positions. Importing
@@ -75,10 +76,19 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
         from gltf_arrays import brow_ink_uvs
         glb = asset.read_bytes()
         brow = brow_ink_uvs(glb)
+        # Share one attribute across all three facial masks. Large avatars can
+        # exhaust EEVEE's mesh attribute slots if every island needs its own.
+        patches = np.zeros((len(points), 3), np.float32)
+        patches[:, 0] = np.concatenate(lid_points)
+        patches[:, 1] = np.concatenate(nose_points)
+        # On separate hull vertices, negative Z identifies jaw and mouth.
+        # The brow on ordinary facial skin remains positive.
+        patches[:, 2] = np.concatenate(ink_points)
         if brow:
-            mask = np.zeros(len(points), np.float32)
-            mask[list(brow)] = 1
-            mesh.data.attributes.new("bp_inner_brow", "FLOAT", "POINT").data.foreach_set("value", mask)
+            patches[list(brow), 2] = 1
+        if patches.any():
+            attr = mesh.data.attributes.new("bp_face_regions", "FLOAT_VECTOR", "POINT")
+            attr.data.foreach_set("vector", patches.ravel())
         # Only persisted scenes need the embedded facial rig for later conversion.
         if store_native:
             import base64
@@ -87,11 +97,8 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
             native.write(base64.b85encode(zlib.compress(glb)).decode("ascii"))
             native.use_fake_user = True
             scene["bp_native_face_skin"] = native.name
-        lids = np.concatenate(lid_points)
-        if lids.any():
-            lid = mesh.data.attributes.new("bp_upper_lid", "FLOAT", "POINT")
-            lid.data.foreach_set("value", lids)
-            print(f"Upper eyelid shading: {np.count_nonzero(lids)} vertices on backed eye skin", flush=True)
+        if patches[:, 0].any():
+            print(f"Upper eyelid shading: {np.count_nonzero(patches[:, 0])} vertices on backed eye skin", flush=True)
         # glTF sets camera culling only. The single-sided facial skin, brows and
         # lash cards also use their front faces in the game's shadow pass.
         for material in mesh.data.materials:

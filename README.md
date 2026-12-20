@@ -59,15 +59,16 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.10/BP-Character-Studio-v0.1.10.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.10)
+[下载 Windows x64 稳定版 v0.1.11](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.11/BP-Character-Studio-v0.1.11.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.11)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 修复散星、连续四角星和菱格等渐变图案被横向拉长的问题。主发、双马尾和接发会分别读取游戏材质里的重复次数和偏移量。
-- 渐变位置和范围沿用角色存档。要在 Blender 里微调，请在头发材质的着色器编辑器中找到 `BP Hair Height`（位置）和 `BP Hair Range`（范围），单位为厘米。用材质预览或渲染视图查看效果，实体视图的烘焙贴图不会随节点更新。
-- **更新后请从存档重新导出**。已有的 `.blend` 文件不会自动改变。无需重装 BP Pose Studio 或 Unity 日光扩展。
+- 调整刘海、耳后、下颚和后颈的阴影范围与边缘，改善侧光下的头颈衔接和描边。减少 Unity 拉远镜头时鼻梁和嘴周的暗纹。
+- 改善服装在侧光、逆光和高角度日光下的明暗。修复部分婚纱裙摆的黑点，恢复头纱的透光网纹。去掉部分袖口误显示的绿色条带，保留布料和骨骼数据。
+- Unity 和 VRChat PC 试穿包的 lilToon 日光着色器已内置描边与投影，无需 PC Toon。
+- **请从存档重新导出**。Unity 用户请完整导入新试穿包并用新角色创建场景。单独使用日光扩展的用户也请更新扩展。已有模型和默认导出姿势保持原样，BP Pose Studio 无需重装。
 
 ## 需要准备什么
 
@@ -76,7 +77,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 | 依赖 | 准备方法 |
 | --- | --- |
 | Windows x64 | 启动器使用 Windows PowerShell 和 WPF。解压到可以写入文件的文件夹，给模型、贴图和缓存留出空间。 |
-| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐项目使用过的 **4.4.1**。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
+| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐 **4.4.1**。另已实测 4.2.23、4.3.2、4.4.3、4.5.18、5.0.1、5.1.2、5.2.6、5.3.1 的原版角色导出、同版打开、EEVEE 渲染。4.2.23 视口提示合成支持不完整，请用 F12 复核。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
 | [UModel / UE Viewer](https://www.gildor.org/en/projects/umodel) | 使用能读取本机游戏包的 Windows 版本，保留配套 DLL。在「UModel」一栏选择实际的 EXE，例如 `umodel_64.exe`。不同构建对材质和游戏包的支持可能不同。 |
 | 本机游戏资源 | 在「游戏包目录」选择含 `.pak` 的 `BLUEPROTOCOL\Content\Paks` 文件夹。存档只记录外观选择，模型和贴图需要从本机游戏资源读取。 |
 | 本地角色存档 JSON | 可使用 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 离线模式保存的角色文件。支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
@@ -90,9 +91,10 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 - 通过 [VRChat Creator Companion（VCC）](https://vcc.docs.vrchat.com/) 创建 **Avatars** 项目，使用 Windows PC 构建目标，并安装 VRChat SDK - Avatars。
 - 本项目使用 **Unity 2022.3.22f1**，参考工程的 Avatars SDK 和 Base SDK 均为 **3.10.6**。Unity 版本请核对 [VRChat 官方版本说明](https://creators.vrchat.com/sdk/upgrade/current-unity-version/)。SDK 版本号供排查兼容问题参考。
 - 本地试穿需要 VRChat PC 客户端。支持桌面模式，无需 VR 头显。当前试穿包面向 PC，未验证 Quest 或 Android。
-- 请完整导入试穿包。捏脸日光会复用 PC Toon 的描边和投影通道，请保留两套着色器和编辑器脚本。
+- 如需新版侧脸描边和 Blender 光照，请从角色存档重新导出，选中带新编号的角色创建场景。旧场景保留已有材质和修改。
+- 请完整导入试穿包。lilToon 捏脸日光内置身体描边和投影通道，无需 PC Toon。请保留包内的眼镜、原生描边着色器和编辑器脚本。
 - **lilToon 捏脸日光**。新建角色使用 `BP Character Studio/lilToon Daylight`。若当前项目缺少 [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)，首次打开角色时可选择从包内离线安装 2.4.1 到 `Packages/jp.lilxyzw.liltoon`。也可以先用 VCC 安装。着色器加载失败时会停止创建并提示原因。
-- 已有试穿场景会保留原材质。导入新版包后，在 Hierarchy 选中角色根对象，通过 **Tools → BP Character Studio → 着色 → lilToon 捏脸日光** 切换，同一菜单可切回 PC Toon。共享这些材质的实例会一起变化。眼镜和原生描边仍用专用着色器。世界灯光、雾效和后处理会影响最终颜色。
+- 已有试穿场景会保留原材质。导入新版包后，在 Hierarchy 选中角色根对象，通过 **Tools → BP Character Studio → 着色 → lilToon 捏脸日光** 将旧 PC Toon 材质转为 lilToon。转换前请保留旧项目中的原着色器。共享这些材质的实例会一起变化。眼镜和原生描边仍用专用着色器。世界灯光、雾效和后处理会影响最终颜色。
 
 ## 第一次导出
 
@@ -218,7 +220,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 | 导出很慢 | 首次导出和动作烘焙耗时较长。先关闭动作包检查外观。重复导出可复用本机资源缓存，换装时会按骨架匹配情况复用动作文件或身体曲线。 |
 | Blender 时间轴走了但人物不动 | 确认已勾选动作包、选中 `Character Pose`，并选择连续身体动作。`Face ·` 是单帧姿势。 |
 | Unity 导入后没有出现角色 | 导入完成后还要使用上面的 Tools 菜单创建场景。菜单未出现时，先检查 Console 中最早的红色编译错误。 |
-| PC Toon 不可用或 Build & Test 失败 | 核对 PC 构建目标、Avatars SDK、Unity 版本和着色器是否完整导入。检查 SDK Builder 与 Console 的第一条具体报错。 |
+| lilToon 捏脸日光不可用或 Build & Test 失败 | 核对 PC 构建目标、Avatars SDK、Unity 版本和着色器是否完整导入。检查 SDK Builder 与 Console 的第一条具体报错。 |
 
 需要反馈时，在「运行日志与反馈」点「保存反馈包…」，可以选择是否附上存档。公开反馈前请检查日志中的本机路径，勿公开密钥或私人存档。
 

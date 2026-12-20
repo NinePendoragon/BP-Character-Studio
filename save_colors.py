@@ -399,11 +399,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 hair_mask = hair and "Dye mask" in maps and (strands or extension)
                 grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask and strands else None
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
-                from materials import has_upper_shader
+                from materials import has_upper_shader, wedding_skirt
                 outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
                 game_upper = outfit and (fixed_base
                                          or (recipe is not None and recipe["npc_channel"] is not None)
                                          or ({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
+                                         or mat.get("bp_accessory_family") == "CostumeBlend"
                                          or (accessory and mat.get("bp_accessory_family")))
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      preview=preview_dyes is not None,
@@ -416,6 +417,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                      shadows=shadow if hair_mask else None,
                      switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      game_upper=game_upper, fabric_tint=bool(recipe and override),
+                     skirt=slot == "upper" and game_upper and wedding_skirt(obj.data, mat, maps),
                      vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
                      outfit=outfit)
                 if preview_dyes is not None and recipe and outfit and baked:

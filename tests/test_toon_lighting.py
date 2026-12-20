@@ -1,3 +1,4 @@
+import importlib.util
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -6,6 +7,252 @@ import numpy as np
 from ear_post import ear_geometry_normals
 from hair_shader import strand_light_coverage
 from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_gate
+
+
+@unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+class HairPreviewTests(unittest.TestCase):
+    def test_warm_key_follows_lamp_data_without_script_execution(self):
+        import bpy
+        from toon_lighting import _warm_key
+
+        sun = bpy.data.lights.new("Hair key test", "SUN")
+        group = bpy.data.node_groups.new("Lamp test", "ShaderNodeTree")
+        try:
+            strength = _warm_key(group, sun)
+            self.assertEqual(strength.node.operation, "MULTIPLY")
+            paths = set()
+            for curve in group.animation_data.drivers:
+                driver = curve.driver
+                self.assertEqual(driver.type, "AVERAGE")
+                target = driver.variables[0].targets[0]
+                self.assertEqual(target.id, sun)
+                paths.add(target.data_path)
+            self.assertEqual(paths, {"energy", "color[0]", "color[1]", "color[2]"})
+        finally:
+            bpy.data.node_groups.remove(group)
+            bpy.data.lights.remove(sun)
+
+    def test_hair_transition_keeps_center_in_daylight_and_warm_fill(self):
+        import bpy
+        from toon_lighting import create_preview_light
+
+        scene = bpy.data.scenes.new("Hair transition test")
+        old_groups = set(bpy.data.node_groups)
+        try:
+            lamp = create_preview_light(scene)
+            world, sun = scene.world, lamp.data
+            group, = (g for g in bpy.data.node_groups if g not in old_groups
+                      and any(n.label == "Hair Light" for n in g.nodes))
+            output = next(n for n in group.nodes if n.type == "GROUP_OUTPUT")
+            warmth = output.inputs["Warm Key"].links[0].from_socket
+            band = output.inputs["Hair Light"].links[0].from_node
+            for socket, sign in (("From Min", -1), ("From Max", 1)):
+                limit = band.inputs[socket].links[0].from_node
+                self.assertEqual(limit.operation, "MULTIPLY_ADD")
+                self.assertEqual(limit.inputs[0].links[0].from_socket, warmth)
+                for fill, width in ((0, .004), (.5, .00725), (1, .0105)):
+                    value = fill * limit.inputs[1].default_value + limit.inputs[2].default_value
+                    self.assertAlmostEqual(value, -.328 + sign * width)
+            back = output.inputs["Fabric Backlight"].links[0].from_node
+            self.assertEqual(back.interpolation_type, "SMOOTHSTEP")
+            self.assertAlmostEqual(back.inputs["From Min"].default_value, .27)
+            self.assertAlmostEqual(back.inputs["From Max"].default_value, .91)
+            cloth = output.inputs["Fabric Light"].links[0].from_node
+            wrapped = cloth.inputs["Value"].links[0].from_node
+            self.assertEqual(wrapped.operation, "ADD")
+            gain = wrapped.inputs[1].links[0].from_node
+            self.assertEqual(gain.operation, "MULTIPLY")
+            fill = gain.inputs[1].links[0].from_node
+            self.assertEqual(fill.interpolation_type, "SMOOTHSTEP")
+            for key, value in (("From Min", .81), ("From Max", .96), ("To Min", .55), ("To Max", .21)):
+                self.assertAlmostEqual(fill.inputs[key].default_value, value)
+            sky = gain.inputs[0].links[0].from_node.inputs[1].links[0].from_socket
+            self.assertEqual(fill.inputs["Value"].links[0].from_socket, sky)
+            self.assertEqual(sky.node.operation, "MAXIMUM")
+            self.assertAlmostEqual(cloth.inputs["From Min"].default_value, -.434)
+            self.assertAlmostEqual(cloth.inputs["From Max"].default_value, -.406)
+            for label in ("Light", "Skin Light", "Fabric Light"):
+                other = output.inputs[label].links[0].from_node
+                self.assertFalse(other.inputs["From Min"].is_linked)
+                self.assertFalse(other.inputs["From Max"].is_linked)
+        finally:
+            bpy.data.scenes.remove(scene)
+            for group in set(bpy.data.node_groups) - old_groups:
+                bpy.data.node_groups.remove(group)
+            if "lamp" in locals():
+                bpy.data.objects.remove(lamp, do_unlink=True)
+                bpy.data.lights.remove(sun)
+                bpy.data.worlds.remove(world)
+
+    def test_cloth_visibility_keeps_occlusion_separate_from_di_green(self):
+        import bpy
+        import tempfile
+        from pathlib import Path
+        from materials import upper_shadow_detail
+        from toon_lighting import DETAIL
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample_DI.png"
+            image = bpy.data.images.new("Packed cloth input", 2, 2)
+            image.filepath_raw = str(path)
+            image.file_format = "PNG"
+            image.save()
+            bpy.data.images.remove(image)
+            loaded = bpy.data.images.load(str(path))
+            try:
+                for family in ("Armor", "ArmorOuter", "Costume", "Outer", "Stockings",
+                               "CostumeBlend", "Skin", None):
+                    with self.subTest(family=family), patch("toon_lighting.avatar_family", return_value=family), \
+                            patch("materials.material_scalar", return_value=.36):
+                        tree = bpy.data.node_groups.new("Cloth visibility test", "ShaderNodeTree")
+                        try:
+                            upper_shadow_detail(tree, {"Packed detail": path}, "sample", "Col")
+                            mask = tree.nodes[DETAIL]
+                            if family in ("CostumeBlend", "Skin", None):
+                                self.assertEqual(mask.inputs[1].links[0].from_socket.name, "Green")
+                                mask = mask.inputs[0].links[0].from_node
+                            else:
+                                self.assertEqual(mask.type, "MAP_RANGE")
+                            self.assertAlmostEqual(mask.inputs["From Min"].default_value, .36 - .5/255)
+                            product = mask.inputs["Value"].links[0].from_node
+                            self.assertEqual(product.operation, "MULTIPLY")
+                            self.assertEqual([i.links[0].from_socket.name for i in product.inputs[:2]],
+                                             ["Red", "Blue"])
+                        finally:
+                            bpy.data.node_groups.remove(tree)
+            finally:
+                bpy.data.images.remove(loaded)
+
+    def test_cloth_sky_fill_is_independent_of_legacy_and_skin_groups(self):
+        from toon_lighting import _daylight_group
+
+        legacy = _daylight_group("Costume")
+        cloth = _daylight_group("Costume", fabric=True)
+        self.assertNotEqual(legacy, cloth)
+        self.assertEqual(cloth, _daylight_group("Costume", fabric=True))
+        for group in (legacy, _daylight_group("Skin"), _daylight_group("Hair")):
+            self.assertFalse(any(n.label == "Cloth sky fill" for n in group.nodes))
+        nodes = {n.label: n for n in cloth.nodes}
+        chain = ("Cloth sky fill", "Cloth indirect light", "Cool backlight", "Occluded folds", "Scene light")
+        for before, after in zip(chain, chain[1:]):
+            self.assertEqual(nodes[after].inputs[1].links[0].from_node, nodes[before])
+        crease = nodes["Occluded folds"].inputs[0].links[0].from_node
+        self.assertEqual(crease.inputs[1].links[0].from_socket.name, "Occlusion")
+        back = nodes["Cool backlight"].inputs[0].links[0].from_node
+        self.assertEqual(crease.inputs[0].links[0].from_node, back)
+        self.assertEqual(back.inputs[1].links[0].from_socket.name, "Backlight")
+        tint = nodes["Cloth sky tint"]
+        self.assertEqual(tint.inputs[0].links[0].from_socket.name, "Light")
+        np.testing.assert_allclose(tint.inputs[1].default_value[:3], (.010, .013, .019))
+        np.testing.assert_allclose(tint.inputs[2].default_value[:3], (.022, .025, .026))
+        limits = [(n.inputs["From Min"].default_value, n.inputs["From Max"].default_value,
+                   n.inputs["To Min"].default_value, n.inputs["To Max"].default_value)
+                  for n in cloth.nodes if n.type == "MAP_RANGE" and n.interpolation_type == "SMOOTHSTEP"]
+        np.testing.assert_allclose(sorted(limits), [(0., .11, 0., 1.), (.14, .30, 0., 1.), (.17, .49, 1., 0.)])
+
+    def test_painted_face_keeps_nose_mask_without_white_lid_fallback(self):
+        import bpy
+        import tempfile
+        from pathlib import Path
+        from materials import apply_face_detail
+
+        mat = bpy.data.materials.new("Painted face")
+        mat.use_nodes = True
+        images = set(bpy.data.images)
+        try:
+            tree = mat.node_tree
+            shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+            tree.links.new(tree.nodes.new("ShaderNodeRGB").outputs[0], shader.inputs["Base Color"])
+            with tempfile.TemporaryDirectory() as directory:
+                maps = {}
+                for role, name in (("Packed detail", "Face_DI"), ("Base Color", "Face_D")):
+                    path = Path(directory) / (name + ".png")
+                    image = bpy.data.images.new(name, width=2, height=2)
+                    image.filepath_raw = str(path)
+                    image.file_format = "PNG"
+                    image.save()
+                    maps[role] = path
+                apply_face_detail(mat, maps)
+            split = tree.nodes["BP facial patches"]
+            self.assertEqual(split.inputs[0].links[0].from_node.attribute_name, "bp_face_regions")
+            self.assertNotIn("Upper lid · facial ink / skin", {n.label for n in tree.nodes})
+            self.assertEqual(shader.inputs["Base Color"].links[0].from_node.label, "Face DI blue - tint coverage")
+        finally:
+            bpy.data.materials.remove(mat)
+            for image in set(bpy.data.images) - images:
+                bpy.data.images.remove(image)
+
+    def test_ear_shading_preserves_both_palettes_when_outlines_are_disabled(self):
+        import bpy
+        from ear_outline import EAR_REGION
+        from ear_post import CONTROL
+        from toon_lighting import ear_folds
+
+        mat = bpy.data.materials.new("Ear DI")
+        mat.use_nodes = True
+        try:
+            tree = mat.node_tree
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            tint = tree.nodes.new("ShaderNodeMixRGB")
+            tint.label = "Face DI blue - tint coverage"
+            tree.links.new(split.outputs["Blue"], tint.inputs[0])
+            palette = tree.nodes.new("ShaderNodeMixRGB")
+            tree.links.new(tint.outputs[0], palette.inputs[2])
+            shadow = tuple(palette.inputs[1].default_value)
+            # An ordinary face uses the same DI layout without an ear island.
+            ear_folds(tree, palette)
+            self.assertFalse(palette.inputs[1].is_linked)
+            self.assertEqual(palette.inputs[2].links[0].from_node, tint)
+            tree.nodes.new("ShaderNodeOutputAOV").aov_name = CONTROL
+            ear_folds(tree, palette)
+            dark, light = (palette.inputs[i].links[0].from_node for i in (1, 2))
+            self.assertEqual(tuple(dark.inputs[1].default_value), shadow)
+            self.assertEqual(light.inputs[1].links[0].from_node, tint)
+            self.assertLess(dark.inputs[2].default_value[0], light.inputs[2].default_value[0])
+            mask = dark.inputs[0].links[0].from_node
+            self.assertEqual(light.inputs[0].links[0].from_node, mask)
+            region = mask.inputs[1].links[0]
+            self.assertEqual(region.from_socket.name, "Y")
+            self.assertEqual(region.from_node.inputs[0].links[0].from_node.attribute_name, EAR_REGION)
+            invert = mask.inputs[0].links[0].from_node
+            self.assertEqual(invert.operation, "SUBTRACT")
+            self.assertEqual(invert.inputs[1].links[0].from_socket, split.outputs["Red"])
+        finally:
+            bpy.data.materials.remove(mat)
+
+    def test_preview_reuses_di_without_replacing_the_export_palettes(self):
+        import bpy
+        from toon_lighting import _preview_material
+
+        mat = bpy.data.materials.new("Test native hair")
+        mat.use_nodes = True
+        try:
+            tree = mat.node_tree
+            shader = next(n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED')
+            hair = tree.nodes.new("ShaderNodeBsdfDiffuse")
+            strand = tree.nodes.new("ShaderNodeMixRGB")
+            strand.label = "Hair palette with original DI"
+            sun, coverage, shade, lit = [tree.nodes.new("ShaderNodeValue").outputs[0] for _ in range(4)]
+            palette = tree.nodes.new("ShaderNodeMixRGB")
+            for node, sources in ((strand, (coverage, shade, lit)), (palette, (sun, shade, strand.outputs[0]))):
+                for dest, source in zip(node.inputs, sources):
+                    tree.links.new(source, dest)
+            tree.links.new(palette.outputs[0], hair.inputs[0])
+            out = tree.nodes.new("ShaderNodeOutputMaterial")
+            out.target = "EEVEE"
+            out.is_active_output = True
+            tree.links.new(hair.outputs[0], out.inputs[0])
+            _preview_material(tree, shader, "Hair", hair.inputs[0])
+            group = tree.nodes["BP creation daylight"]
+            self.assertIn("Hair indirect tint", {n.label for n in group.node_tree.nodes})
+            self.assertEqual(group.inputs["Warm Key"].default_value, 0.)
+            self.assertFalse(group.inputs["Warm Key"].is_linked)
+            self.assertEqual(group.inputs["Light"].links[0].from_socket, sun)
+            self.assertEqual(group.inputs["Strands"].links[0].from_socket, coverage)
+            self.assertEqual(palette.inputs[1].links[0].from_socket, shade)
+            self.assertEqual(strand.inputs[2].links[0].from_socket, lit)
+        finally:
+            bpy.data.materials.remove(mat)
 
 
 class ShadowTableTests(unittest.TestCase):
@@ -48,9 +295,10 @@ class ShadowTableTests(unittest.TestCase):
         for name, special, palette, role in (
             ("M_CH_skin_F000_fac_000.002", "", True, "Skin"),
             ("M_CH_F000_bdu_test", "", True, "Costume"),
-            ("M_CH_cmn_brw_000.001", "", True, "Ink"),
+            ("M_CH_cmn_brw_000.001", "", True, "Brow"),
+            ("M_CH_F000_mouth.002", "", True, "Ink"),
             ("Iris", "BP iris diffuse", False, "Iris"),
-            ("Lashes", "Filtered eyelash coverage", False, "Ink"),
+            ("Lashes", "Filtered eyelash coverage", False, "Lash"),
             ("Pony", "Hair palette under scene lighting", False, "Hair"),
             ("Unknown", "", False, None),
             ("Lens", "", True, None),

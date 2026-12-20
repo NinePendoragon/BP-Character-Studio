@@ -117,10 +117,11 @@ def _colliders(sim, body, rig, rename):
             skin = arm.matrix_world @ bone.matrix @ bone.bone.matrix_local.inverted() @ arm.matrix_world.inverted()
             world = np.asarray(rig.matrix_world @ rig.data.bones[target].matrix_local @
                                (controls.matrix_world @ driver.bone.matrix_local).inverted() @ skin @ obj.matrix_world)
-            radius_scale = abs(np.linalg.det(world[:3, :3])) ** (1 / 3)
+            # Blender 5.x can expose float32 matrices. Keep JSON values native.
+            radius_scale = float(abs(np.linalg.det(world[:3, :3]))) ** (1 / 3)
             def point(p):
                 x, y, z = world[:3, :3] @ p + world[:3, 3]
-                return [-x, z, -y]
+                return [-float(x), float(z), -float(y)]
             a, ra, b, rb = geometry
             result.append(dict(bone=target, a=point(a), b=point(b), ra=ra*radius_scale, rb=rb*radius_scale))
     return result, skipped

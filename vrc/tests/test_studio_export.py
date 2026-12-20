@@ -295,10 +295,51 @@ class StudioExportTests(unittest.TestCase):
                         paths = [archive.extractfile(n).read() for n in archive.getnames() if n.endswith("/pathname")]
                     self.assertEqual(any(p.endswith(b"-surface13/Accessories.json") for p in paths), fresh)
 
+    @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+    def test_atlas_masks_keep_red_channel_and_unconnected_defaults(self):
+        import bpy
+        from vrc.export import wire_atlas_masks
+
+        tree = bpy.data.node_groups.new("Mask packing", "ShaderNodeTree")
+        try:
+            color = tree.nodes.new("ShaderNodeEmission").inputs[0]
+            rgb = tree.nodes.new("ShaderNodeRGB").outputs[0]
+            value = tree.nodes.new("ShaderNodeValue").outputs[0]
+            for alpha, visibility in ((rgb, value), (value, rgb), (None, None)):
+                wire_atlas_masks(tree, color, alpha, .375, visibility)
+                channels = color.links[0].from_node
+                self.assertEqual(channels.mode, "RGB")
+                for i, source in enumerate((alpha, visibility)):
+                    socket = channels.inputs[i]
+                    if source is None:
+                        self.assertFalse(socket.is_linked)
+                        self.assertEqual(socket.default_value, (.375, 1.0)[i])
+                    elif source == rgb:
+                        split = socket.links[0].from_node
+                        self.assertEqual(socket.links[0].from_socket, split.outputs[0])
+                        self.assertEqual(split.inputs[0].links[0].from_socket, rgb)
+                    else:
+                        self.assertEqual(socket.links[0].from_socket, value)
+        finally:
+            bpy.data.node_groups.remove(tree)
+
+    def test_face_ink_preserves_unmarked_outline_widths_and_legacy_materials(self):
+        shader = (studio.HERE / "BPNativeOutline.shader").read_text()
+        self.assertIn('_FaceTint ("Face skin tint", Vector) = (0,0,0,0)', shader)
+        self.assertIn('if (_FaceTint.w > .5 && width > 1.5)', shader)
+        self.assertIn('width -= mouth ? 4 : 2;', shader)
+        self.assertIn('dot(ramp,_Profile.xy) * width * _Profile.z', shader)
+        self.assertIn('UnityObjectToWorldDir(v.tangent.xyz)', shader)
+        self.assertNotIn('UnityObjectToWorldDir(v.normal)', shader)
+        normals = (studio.HERE / "Editor/BPFaceNormals.cs").read_text()
+        self.assertIn('mat.GetVector("_FaceTint").w < .5f', normals)
+        self.assertIn('BindFaceInk(copy, materials);', normals)
+
     def test_daylight_extension_is_complete_in_both_package_modes(self):
         from vrc.package_tryon import ROOT
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
-        files = ("BPToon.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+        files = ("BPNativeOutline.shader", "BPGlasses.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+        self.assertNotIn("vrc/BPToon.shader", release)
         self.assertIn("vrc/jp.lilxyzw.liltoon-2.4.1.zip", release)
         for name in files:
             self.assertIn("vrc/" + name, release)
@@ -306,6 +347,7 @@ class StudioExportTests(unittest.TestCase):
             stage = Path(tmp) / "Avatar"
             (stage / "Editor").mkdir(parents=True)
             target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "Outline.json", {"materials": []})
             for actions in (False, True):
                 if actions:
                     studio.write(stage / "Editor/Commands.json", {"commands": []})
@@ -314,8 +356,9 @@ class StudioExportTests(unittest.TestCase):
                     paths = {archive.extractfile(n).read().decode(): n.rsplit("/", 1)[0]
                              for n in archive.getnames() if n.endswith("/pathname")}
                     mode = "actions" if actions else "model"
-                    self.assertTrue(any(f"-lil-{mode}-" in name and name.endswith("/StudioExport.json")
+                    self.assertTrue(any(f"-face-lil-{mode}-" in name and name.endswith("/StudioExport.json")
                                         for name in paths))
+                    self.assertFalse(any(p.endswith("/BPToon.shader") for p in paths))
                     for name in files:
                         key = paths[ROOT + "/" + name]
                         self.assertEqual(archive.extractfile(key + "/asset").read(),
@@ -327,6 +370,9 @@ class StudioExportTests(unittest.TestCase):
                     builder = archive.extractfile(paths[ROOT + "/Editor/BPAvatarBuilder.cs"] + "/asset").read().decode()
                     self.assertIn(hashlib.sha256(payload).hexdigest(), builder)
                     self.assertIn("new Material(daylight)", builder)
+                    self.assertIn(paths[ROOT + "/BPDaylight.lilcontainer"], builder)
+                    self.assertNotIn("LoadPcShader", builder)
+                    self.assertNotIn("着色/PC Toon", builder)
                     with zipfile.ZipFile(io.BytesIO(payload)) as dependency:
                         self.assertIsNone(dependency.testzip())
                         meta = json.loads(dependency.read("package.json"))
@@ -335,16 +381,187 @@ class StudioExportTests(unittest.TestCase):
                                      "Shader/lts.shader", "Shader/Includes/lil_pass_forward.hlsl"):
                             self.assertIn(name, dependency.namelist())
 
+    def test_hair_ramp_segments_match_blender_daylight(self):
+        from toon_lighting import DAYLIGHT_CURVES
+
+        source = (studio.HERE / "BPSurface.cginc").read_text(encoding="utf-8")
+        hair = source.split("float3 bpHair(float3 x)", 1)[1].split("}", 1)[0]
+        points = [(float(x), float(y)) for x, y in re.findall(
+            r"float2\(([.0-9]+),\s*([.0-9]+)\)", hair)]
+        knots = [(0., 0.), *DAYLIGHT_CURVES["Hair"]]
+        self.assertEqual(points[::2], knots[:-1])
+        self.assertEqual(points[1::2], knots[1:])
+
+    def test_costume_ramp_matches_the_fabric_group(self):
+        from toon_lighting import DAYLIGHT_CURVES
+
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        body = source.split("float3 bpCostume(float3 x)", 1)[1].split("}", 1)[0]
+        points = [(float(x), float(y)) for x, y in re.findall(
+            r"float2\(([.0-9]+),\s*([.0-9]+)\)", body)]
+        knots = [(0., 0.), *DAYLIGHT_CURVES["Fabric"]]
+        self.assertEqual(points[::2], knots[:-1])
+        self.assertEqual(points[1::2], knots[1:])
+        self.assertTrue(all(a[1] < b[1] for a, b in zip(knots, knots[1:])))
+
+    def test_eye_ramps_match_blender_and_keep_glint_separate(self):
+        from toon_lighting import DAYLIGHT_CURVES
+
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        for role in ("Iris", "Lash"):
+            with self.subTest(role=role):
+                body = source.split(f"float3 bp{role}(float3 x)", 1)[1].split("}", 1)[0]
+                knots = [(0., 0.), *DAYLIGHT_CURVES[role]]
+                points = [(float(x), float(y)) for x, y in re.findall(
+                    r"float2\(([.0-9]+),\s*([.0-9]+)\)", body)]
+                self.assertEqual(points[::2], knots[:-1])
+                self.assertEqual(points[1::2], knots[1:])
+                self.assertLess(source.index(f"bp{role}(lit)"), source.index("col += tex2D(_IrisSpec"))
+        self.assertIn("col.a = tex2D(_LashCoverage", source)
+
+    def test_chin_wrap_and_atlas_sharpening_stay_on_the_face(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        sample, light = source.split("float3 bpLight(", 1)
+        skin = sample.split("#elif defined(BP_FACE_ATLAS)")[-1].split("#else", 1)[0]
+        self.assertIn("if (clearSkin) shade.a = 1;", skin)
+        self.assertIn("else shade.a = lerp(smoothstep(.045,.955,shade.a),shade.a,fade)", skin)
+        face = light.split("#elif defined(BP_FACE_ATLAS)", 1)[1].split("#elif", 1)[0]
+        self.assertIn(".51 * smoothstep(.57,1.0,-n.y)", face)
+        self.assertIn(".5 * fill * smoothstep(.25,.75,key.y)", face)
+
+    def test_cloth_bounce_and_sky_use_the_same_linear_albedo(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        fabric = source.split("col = bpCostume(baseColor)", 1)[1].split("} else", 1)[0]
+        self.assertIn("float reflectance = dot(lit,float3(.2126,.7152,.0722));", fabric)
+        self.assertIn("float bounce = saturate((reflectance-.14)/.68)*.32*h*h;", fabric)
+        self.assertIn("float sky = smoothstep(0,.11,reflectance)", fabric)
+        self.assertIn("lit,bounce),col,weight)", fabric)
+        self.assertNotIn("lilLuminance(lit)", fabric)
+
+    def test_cloth_backlight_distinguishes_folds_and_respects_lining_clearance(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        cloth = source.split("col = bpCostume(baseColor)", 1)[1].split("} else", 1)[0]
+        self.assertIn("smoothstep(.27,.91,-dot(key.xz,view.xz)/max(length(key.xz),.32))", cloth)
+        self.assertIn("back*(1-shade.a)", cloth)
+        contour = source.split("ContourData contourVert", 1)[1].split("half4 contourFrag", 1)[0]
+        self.assertIn("_UseCostumeShadowDetail > .5 && _BPLaceSkirt < .5", contour)
+        self.assertIn("_AccessoryMatCapIntensity <= 0 && depth == 0", contour)
+        self.assertIn("min(.00425*_BPHeight, 4.5*width*pixelSize)", contour)
+
+    def test_cloth_light_precedes_occlusion_and_does_not_recolor_the_atlas(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        surface = (studio.HERE / "BPSurface.cginc").read_text()
+        band = source.index("border -= .21 + fill*slope*sky;")
+        cloth = source[source.index("float slope = clamp(-n.y,0,.4);"):band]
+        self.assertIn("float sky = max(0,key.y);", cloth)
+        self.assertIn("float fill = lerp(.275,.105,smoothstep(.81,.96,sky));", cloth)
+        self.assertLess(band, source.index("float sun = lilTooningScale"))
+        self.assertLess(source.index("weight *= shade.a"), source.index("float sky = smoothstep"))
+        self.assertIn("lerp(float3(.010,.013,.019),float3(.022,.025,.026),weight)", source)
+        ink = surface.split("float3 bodyInk(", 1)[1].split("}", 1)[0]
+        self.assertIn("if (_UseCostumeShadowDetail > .5)", ink)
+        self.assertIn("min(pigment.r,min(pigment.g,pigment.b))", ink)
+        self.assertIn("float tint = .9 * (1 - _BPLaceSkirt * smoothstep(.4,.8,white))", ink)
+        self.assertIn("lerp(pigment,float3(.16,.16,.215),tint)", ink)
+        self.assertIn('_BPLaceSkirt (', source.split("SubShader")[0])
+        self.assertNotIn("bodyInk(", source.split("float4 bpSample(", 1)[1].split("float3 bpLight(", 1)[0])
+
     def test_daylight_uses_liltoon_and_retains_native_shader_contract(self):
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
-        original = (studio.HERE / "BPToon.shader").read_text()
-        properties = lambda text: set(re.findall(r"\b(_\w+)\s*\(\s*\"", text.split("SubShader")[0]))
-        self.assertFalse(properties(original) - properties(source))
+        self.assertNotIn("UsePass", source)
+        self.assertNotIn("PC Toon", source)
+        for uniform in ("_MainTex", "_ShadowTex", "_BodyOutlineScale", "_Cutoff", "_AtlasOpaque",
+                        "_UseShadowPalette", "_UseCostumeShadowDetail", "_NativeCostumeUV", "_BrowDI"):
+            self.assertIn(uniform + ' ("', source.split("SubShader")[0])
         self.assertIn('_lilToonVersion ("Version", Int) = 0', source)
         self.assertIn('#include "Includes/lil_pass_forward.hlsl"', source)
         for name in ("BODY_CONTOUR", "SHADOWCASTER"):
-            self.assertIn('UsePass "BP Character Studio/PC Toon/' + name + '"', source)
-            self.assertIn('Name "' + name + '"', original)
+            self.assertEqual(source.count('Name "' + name + '"'), 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+    def test_accessory_reflection_is_removed_from_both_bakes_only_after_export(self):
+        import bpy
+        from vrc.surface_ink import accessory_matcap
+
+        tree = bpy.data.node_groups.new("Accessory atlas", "ShaderNodeTree")
+        cap = bpy.data.images.new("Test reflection", 1, 1)
+        mask = bpy.data.images.new("Test SP", 1, 1)
+        try:
+            node, link = tree.nodes.new, tree.links.new
+            pigment = node("ShaderNodeRGB")
+            sp, tex = node("ShaderNodeTexImage"), node("ShaderNodeTexImage")
+            sp.image = mask
+            gain = node("ShaderNodeVectorMath")
+            gain.operation = "SCALE"
+            gain.inputs["Scale"].default_value = 1.25
+            link(tex.outputs[0], gain.inputs[0])
+            mix = node("ShaderNodeMixRGB")
+            mix.label = "Game armor MatCap · SP red"
+            link(sp.outputs[0], mix.inputs[0])
+            link(pigment.outputs[0], mix.inputs[1])
+            link(gain.outputs[0], mix.inputs[2])
+            targets = [node("ShaderNodeEmission").inputs[0] for _ in range(2)]
+            for target in targets:
+                link(mix.outputs[0], target)
+            surface = {"slot": "Pin", "accessoryMask": "existing_SP.tga"}
+            writes = []
+
+            def write(image, dest, name):
+                writes.append(image)
+                return name + ".tga"
+
+            accessory_matcap(tree, targets[0], surface, None, write)
+            self.assertFalse(writes)
+            self.assertTrue(all(s.links[0].from_node == mix for s in targets))
+            tex.image = cap
+            accessory_matcap(tree, targets[0], surface, None, write)
+            self.assertEqual(writes, [cap])
+            self.assertEqual(surface["matCapIntensity"], 1.25)
+            self.assertEqual(surface["accessoryMatCap"], "Pin_MatCap.tga")
+            self.assertTrue(all(s.links[0].from_node == pigment for s in targets))
+        finally:
+            bpy.data.node_groups.remove(tree)
+            for image in (cap, mask):
+                bpy.data.images.remove(image)
+
+    @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+    def test_priority_distance_uses_only_the_same_reflective_slot(self):
+        import bpy
+        import numpy as np
+        from vrc.surface_ink import accessory_edges
+
+        mesh = bpy.data.meshes.new("Accessory seam")
+        try:
+            # The third triangle coincides with the trim but belongs to another slot.
+            mesh.from_pydata([(0, 0, 0), (.01, 0, 0), (0, .01, 0),
+                              (0, 0, .002), (.01, 0, .002), (0, .01, .002)],
+                             [], [(0, 1, 2), (3, 4, 5), (5, 4, 3)])
+            mesh.polygons[2].material_index = 1
+            weights = np.ones((9, 2), np.float32)
+            weights[3:6, 1] = 0
+            uv = np.full_like(weights, .25)
+            slots = [({"accessoryMatCap": "Copper.tga"}, "original"), None]
+            accessory_edges(mesh, slots, weights, uv)
+            np.testing.assert_allclose(uv[:3], 0)
+            np.testing.assert_allclose(uv[3:6], [[2, 1]] * 3, atol=1e-5)
+            np.testing.assert_allclose(uv[6:], .25)
+            weights[:] = 0
+            accessory_edges(mesh, slots, weights, uv)
+            np.testing.assert_allclose(uv[:6], 0)
+        finally:
+            bpy.data.meshes.remove(mesh)
+
+    def test_reflection_requires_a_fresh_scene_even_with_npc_ink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [
+                {"accessoryInk": True, "accessoryMatCap": "metal.tga"}, {"npcCostumeInk": True}]})
+            studio.pack_scene(stage, target, "Test", "abc")
+            with tarfile.open(target) as archive:
+                self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                    "-surface27/SurfaceInk.json") for n in archive.getnames() if n.endswith("/pathname")))
 
     def test_npc_ink_invalidates_old_accessory_scene(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -376,14 +593,13 @@ class StudioExportTests(unittest.TestCase):
                         if n.endswith("/pathname")))
 
     @unittest.skipUnless(shutil.which("cpp"), "shader variant checks need cpp")
-    def test_opaque_accessories_use_ink_uv_for_emission_in_both_shaders(self):
-        for name, uv in (("BPToon.shader", "i.lineUV.xy"), ("BPDaylight.lilcontainer", "uv23.xy")):
-            source = (studio.HERE / name).read_text(encoding="utf-8")
-            source = re.sub(r"^ *#include.*$", "", source, flags=re.M)
-            code = subprocess.check_output(["cpp", "-P", "-DBP_SURFACE_INK"], input=source, text=True)
-            self.assertIn("bpAccessoryEmission(" + uv + ")", code)
-            self.assertIn("bpSurfaceInk(", code)
-            self.assertNotIn("bpAccessoryEmission(i.nativeUV.xy)", code)
+    def test_opaque_accessories_use_ink_uv_for_emission(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text(encoding="utf-8")
+        source = re.sub(r"^ *#include.*$", "", source, flags=re.M)
+        code = subprocess.check_output(["cpp", "-P", "-DBP_SURFACE_INK"], input=source, text=True)
+        self.assertIn("bpAccessoryEmission(uv23.xy)", code)
+        self.assertIn("bpSurfaceInk(", code)
+        self.assertNotIn("bpAccessoryEmission(uv01.zw)", code)
 
     def test_skin_map_rebuilds_old_tryon_scenes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -419,37 +635,36 @@ class StudioExportTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("cpp"), "shader variant checks need cpp")
     def test_native_iris_coverage_is_independent_of_atlas_in_both_passes(self):
-        shader = (studio.HERE / "BPToon.shader").read_text(encoding="utf-8")
+        shader = (studio.HERE / "BPDaylight.lilcontainer").read_text(encoding="utf-8")
         source = re.sub(r"^ *#include.*$", "", shader, flags=re.M)
         for variant in ("BP_NATIVE_IRIS", "BP_NATIVE_LASH", "BP_NATIVE_HAIR", "BP_SURFACE_INK", "DEFAULT"):
             with self.subTest(variant=variant):
                 code = subprocess.check_output(["cpp", "-P", "-D" + variant], input=source, text=True)
-                forward = code.split("half4 frag(")[1].split("ENDCG")[0]
+                forward = code.split("float4 bpSample(")[1].split("ENDHLSL")[0]
                 shadow = code.split("float4 shadowFrag(")[1].split("ENDCG")[0]
                 contour = code.split("half4 contourFrag(")[1].split("ENDCG")[0]
                 if variant in {"BP_NATIVE_HAIR", "BP_SURFACE_INK"}:
-                    self.assertIn("if (_AtlasOpaque > .5) texel.a = 1", forward)
+                    self.assertIn("if (_AtlasOpaque > .5) col.a = 1", forward)
                     self.assertIn("if (_AtlasOpaque < .5) clip(pigment.a", contour)
                     self.assertIn("if (_AtlasOpaque < .5 && i.paletteTag", shadow)
                 else:
                     self.assertNotIn("_AtlasOpaque", forward)
                 if variant == "DEFAULT":
                     self.assertIn("tex2Dbias(_BrowDI", forward)
-                    self.assertIn("alpha > .5 ? color.rgb : pigment", forward)
+                    self.assertIn("alpha <= .5", forward)
                     self.assertNotIn("_BrowDI", shadow)
                 else:
                     self.assertNotIn("tex2Dbias(_BrowDI", forward)
                 if variant == "BP_NATIVE_IRIS":
-                    self.assertIn("tex2D(_IrisDiffuse", forward)
+                    self.assertIn("float4(tex2D(_IrisDiffuse,uv01.zw).rgb,1)", forward)
                     self.assertIn("tex2D(_IrisSpec", forward)
-                    for body in (forward, shadow):
-                        self.assertNotIn("clip(", body)
-                        self.assertNotIn("tex2D(_MainTex", body)
+                    self.assertNotIn("clip(", shadow)
+                    self.assertNotIn("tex2D(_MainTex", shadow)
                 else:
-                    for body in (forward, shadow):
-                        self.assertIn("clip(", body)
-                        if variant == "BP_NATIVE_LASH":
-                            self.assertIn("tex2D(_LashCoverage", body)
+                    self.assertIn("clip(", shadow)
+                    if variant == "BP_NATIVE_LASH":
+                        self.assertIn("col.a = tex2D(_LashCoverage", forward)
+                        self.assertIn("tex2D(_LashCoverage", shadow)
 
     def test_opaque_material_forces_fresh_unity_scene(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -641,6 +856,27 @@ class StudioExportTests(unittest.TestCase):
         used = {t["name"] for t in result["clips"]}
         self.assertFalse(any("Dance01" in n or n.startswith("AS_F000_QST_EMO_Applause") for n in used))
         self.assertTrue(all("AS_C000_QST_EMO_Applause" + suffix in used for suffix in ("Start", "", "End")))
+
+    def test_non_emissive_veil_keeps_native_alpha_map_in_tryon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            stage.mkdir()
+            name = "BP_Accessory_0_SP.tga"
+            mask = bytes(range(256))
+            (stage / name).write_bytes(mask)
+            veil = dict(slot="BP_Accessory_0", blend=True, punchThrough=True, opacity=.7,
+                        glow=[0]*3, glow2=[0]*3, accessoryMask=name)
+            studio.write(stage / "AccessorySurfaces.json", {"materials": [veil]})
+            target = Path(tmp) / "veil.unitypackage"
+            studio.pack_scene(stage, target, "veil", "abcd")
+            with tarfile.open(target) as archive:
+                files = {Path(archive.extractfile(n).read().decode()).name: n.split("/")[0] + "/asset"
+                         for n in archive.getnames() if n.endswith("/pathname")}
+                saved = json.load(archive.extractfile(files["AccessorySurfaces.json"]))["materials"]
+                self.assertEqual(saved, [veil])
+                self.assertEqual(archive.extractfile(files[saved[0]["accessoryMask"]]).read(), mask)
+                self.assertIn("BPDaylight.lilcontainer", files)
+                self.assertNotIn("BPToon.shader", files)
 
     def test_accessory_manifest_and_plane_survive_model_only_package(self):
         mounts = {"accessory1":{"anchor":"Head_J"}, "accessory8":{"chains":["tip"], "planes":1}}

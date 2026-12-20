@@ -104,6 +104,28 @@ class AssetSelectionTests(unittest.TestCase):
                     self.assertEqual(imported[-1], expected)
                     self.assertEqual(json.loads(asset.read_bytes()), model)
 
+    def test_wedding_skirt_uses_the_render_section_not_the_material_suffix(self):
+        from types import SimpleNamespace
+        from materials import wedding_skirt
+
+        maps = {"Packed detail": Path("F000_jun_000_01_upper_DI.tga")}
+        for variant, suffix in (("01", ".001"), ("04", "")):
+            name = f"M_CH_F000_bdu_jun_000_{variant}_outer"
+            skirt = SimpleNamespace(name=name + suffix)
+            shoulder = SimpleNamespace(name=name + ("" if suffix else ".003"))
+            mesh = SimpleNamespace(materials=[skirt, shoulder], polygons=(
+                [SimpleNamespace(material_index=1)] * 10834 +
+                [SimpleNamespace(material_index=0)] * 12585))
+            self.assertTrue(wedding_skirt(mesh, skirt, maps))
+            self.assertFalse(wedding_skirt(mesh, shoulder, maps))
+            self.assertFalse(wedding_skirt(mesh, skirt, {}))
+            self.assertFalse(wedding_skirt(mesh, skirt, {"Packed detail": Path("alternate_DI.tga")}))
+            skirt.name = "M_CH_F000_bdu_jun_000_03_outer"
+            self.assertFalse(wedding_skirt(mesh, skirt, maps))
+            skirt.name = name
+            mesh.polygons.pop()
+            self.assertFalse(wedding_skirt(mesh, skirt, maps))
+
     def test_wedding_upper_uses_the_equipped_glove_mask(self):
         import base64
         import json

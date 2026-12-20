@@ -5,7 +5,7 @@ from itertools import combinations
 import numpy as np
 
 
-def match_nose_patch_rim(values, indices):
+def match_nose_patch_rim(values, indices, *, coverage=None):
     """Match lighting at the open rim of an authored, skin-backed nose patch."""
     colors = values.get("_BP_FACE_COLOR")
     if colors is None:
@@ -42,9 +42,14 @@ def match_nose_patch_rim(values, indices):
     v = (ab[:, 0]*delta[..., 1] - ab[:, 1]*delta[..., 0]) / area
     bary = np.stack((1-u-v, u, v), axis=-1)
     gap = delta[..., 2] - u*ab[:, 2] - v*ac[:, 2]
-    gap[(bary.min(axis=-1) < -1e-5) | (gap < -1e-6)] = np.inf
-    hit = gap.argmin(axis=1)
-    if np.any(gap[np.arange(len(used)), hit] > .001):
+    # The two rim corners of M100_nos_01_001 sit 0.029 mm inside the
+    # backing skin. Permit a shallow overlap only at open edges. Keep the
+    # interior on the outside and select the closest overlapping triangle.
+    lower = np.where(rim[:, None], -5e-5, -1e-6)
+    gap[(bary.min(axis=-1) < -1e-5) | (gap < lower)] = np.inf
+    hit = np.abs(gap).argmin(axis=1)
+    depth = gap[np.arange(len(used)), hit]
+    if np.any(depth > .001) or not np.any(depth >= 0):
         return 0
     weights = bary[np.flatnonzero(rim), hit[rim]]
     matched = np.einsum("vi,vij->vj", weights, normals[skin[hit[rim]]])
@@ -52,6 +57,9 @@ def match_nose_patch_rim(values, indices):
     if (lengths < 1e-6).any() or (np.sum(matched * normals[used[rim]], axis=1) <= 0).any():
         return 0
     normals[used[rim]] = matched / lengths[:, None]
+    if coverage is not None:
+        # Preserve the full island, including UV splits and interior points.
+        coverage[used] = 1
     return int(rim.sum())
 
 

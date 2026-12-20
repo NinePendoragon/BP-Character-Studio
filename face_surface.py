@@ -73,7 +73,7 @@ def lash_index_groups(indices):
     return [indices]
 
 
-def build(save, output, parts=None, adjustments=None, neutral=None, orbital_packages=None, bind_points=None, lid_points=None, expression_nodes=None):
+def build(save, output, parts=None, adjustments=None, neutral=None, orbital_packages=None, bind_points=None, lid_points=None, expression_nodes=None, *, nose_points=None, ink_points=None):
     appearance = appearances(save)[0] if save is not None else {}
     if parts is None:
         parts, _ = resolve(appearance)
@@ -103,7 +103,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     from hair_outline import WEIGHTS
     lash_faces = 0
     skin_pieces = defaultdict(list)
-    lid_masks = {}
+    lid_masks, nose_masks, ink_masks = {}, {}, {}
     bones = {}
     transforms = []
     conflicts = {}
@@ -215,8 +215,9 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 formats.update(WEIGHTS_0=("VEC4", 5121, True), WEIGHTS_1=("VEC4", 5121, True),
                                JOINTS_1=("VEC4", 5123, False))
             if skin:
+                values["_NOSE"] = np.zeros(len(values["POSITION"]), dtype="<f4")
                 if slot == "nose":
-                    matched = match_nose_patch_rim(values, indices)
+                    matched = match_nose_patch_rim(values, indices, coverage=values["_NOSE"])
                     if matched:
                         print(f"{parts[slot]}：鼻尖肤色片边缘 {matched} 个顶点已匹配底层皮肤法线", flush=True)
                 # Extra influences do not split the shared skin into separate primitives.
@@ -244,6 +245,10 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                     lash_faces += len(np.unique(triangles[valid], axis=0))
             material_index = [m["name"] for m in doc["materials"]].index(material)
             for group in groups:
+                if material.startswith(PREFIX) and slot in ("line", "mouth"):
+                    # Jaw and mouth share one outline material but come from
+                    # distinct source parts. Keep that identity across joins.
+                    ink_masks[len(doc["meshes"][0]["primitives"])] = -1 if slot == "line" else -2
                 doc["meshes"][0]["primitives"].append({
                     "attributes": attrs,
                     "indices": append(group, "SCALAR", src["accessors"][index_accessor]["componentType"]),
@@ -258,7 +263,9 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                     values["JOINTS_1"] = np.zeros((n, 4), dtype="<u2")
                     values["WEIGHTS_1"] = np.zeros((n, 4), dtype="u1")
         values, indices, shared = join_patches(patches)
-        lid_masks[len(doc["meshes"][0]["primitives"])] = values.pop("_LID")
+        section = len(doc["meshes"][0]["primitives"])
+        lid_masks[section] = values.pop("_LID")
+        nose_masks[section] = values.pop("_NOSE")
         attrs = {}
         for key, (kind, component, normalized) in layout:
             if key not in values:
@@ -285,13 +292,17 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     for node in doc["nodes"]:
         if node.get("children") == []:
             del node["children"]
-    if bind_points is not None or lid_points is not None:
+    if bind_points is not None or lid_points is not None or nose_points is not None or ink_points is not None:
         # The glTF importer emits one vertex for each used index, in ascending
         # order within each primitive when merge_vertices is disabled.
         for i, prim in enumerate(doc["meshes"][0]["primitives"]):
             used = np.unique(array(doc, buf, prim["indices"]))
             if lid_points is not None:
                 lid_points.append(lid_masks[i][used] if i in lid_masks else np.zeros(len(used), dtype="<f4"))
+            if ink_points is not None:
+                ink_points.append(np.full(len(used), ink_masks.get(i, 0), dtype="<f4"))
+            if nose_points is not None:
+                nose_points.append(nose_masks[i][used] if i in nose_masks else np.zeros(len(used), dtype="<f4"))
             if bind_points is None:
                 continue
             positions = array(doc, buf, prim["attributes"]["POSITION"])[used]

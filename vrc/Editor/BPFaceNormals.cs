@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 // Imported FBX shape normals can flip even when the file contains zero deltas.
-// Keep imported positions and tangents. Only replace the normal channel.
+// Restore the authored shape normals without changing positions or shape tangents.
 internal static class BPFaceNormals
 {
     const string DataFile = "/FaceNormals.json";
@@ -112,7 +112,7 @@ internal static class BPFaceNormals
     [Serializable] class BrowInk { public string sha256, di; public float[] color; public Point[] points; }
 
     // UV2 holds the original face DI coordinates on these islands only.
-    // UV4.y = -8 distinguishes them from the ordinary -4..-5 face palette.
+    // UV4.y = -8 distinguishes them from the -4..-5 and -6..-7 face palettes.
     static int BindBrowInk(Mesh mesh, string dir, string digest, Material[] materials)
     {
         string path = dir + "/BrowInk.json";
@@ -154,7 +154,7 @@ internal static class BPFaceNormals
             }
         }
         if (slot < 0 || slot >= materials.Length || !materials[slot] || !materials[slot].HasProperty("_BrowDI"))
-            throw new InvalidDataException("未找到眉间描线对应的 PC Toon 材质，请一并导入着色器。");
+            throw new InvalidDataException("未找到眉间描线对应的 lilToon 捏脸日光材质，请一并导入着色器。");
         var mask = materials.Where(m => m && m.HasProperty("_EarInkDI"))
             .Select(m => m.GetTexture("_EarInkDI") as Texture2D)
             .FirstOrDefault(t => t && AssetDatabase.GetAssetPath(t) == dir + "/" + ink.di);
@@ -169,6 +169,28 @@ internal static class BPFaceNormals
         mesh.uv2 = uv;
         mesh.uv4 = tags;
         return faces;
+    }
+
+    // The hull normals control displacement and point into the face.
+    // Skin a separate forward direction using the otherwise unused hull
+    // tangents. Ordinary materials and older packages keep imported tangents.
+    static void BindFaceInk(Mesh mesh, Material[] materials)
+    {
+        Vector4[] tangents = null;
+        var uv = mesh.uv;
+        for (int slot = 0; slot < mesh.subMeshCount; ++slot)
+        {
+            var mat = materials[slot];
+            if (!mat || !mat.HasProperty("_FaceTint") || mat.GetVector("_FaceTint").w < .5f) continue;
+            if (tangents == null)
+            {
+                tangents = mesh.tangents;
+                if (tangents.Length == 0) tangents = new Vector4[mesh.vertexCount];
+            }
+            foreach (int i in mesh.GetTriangles(slot))
+                if (uv[i].x > 1.5f) tangents[i] = new Vector4(0, -1, 0, 1);
+        }
+        if (tangents != null) mesh.tangents = tangents;
     }
 
     static void SaveCopy(SkinnedMeshRenderer skin, Mesh copy, string path, Material[] materials)
@@ -198,6 +220,7 @@ internal static class BPFaceNormals
             Rebuild(source, copy, bake);
             var materials = skin.sharedMaterials;
             int count = BindBrowInk(copy, dir, bake.sha256, materials);
+            BindFaceInk(copy, materials);
             SaveCopy(skin, copy, dir + "/BP Face Mesh.asset", materials);
             Debug.Log($"BP 已校验 {copy.blendShapeCount} 个表情，眉间描线 {count} 个三角面，原始 FBX 已保留。", skin);
             return count;

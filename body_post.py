@@ -10,6 +10,7 @@ WEIGHTS = "_BP_BODY_OUTLINE_UV"
 CONTROL = "BP Body Outline"
 NORMAL = "BP Body View Normal"
 ALBEDO = "BP Body Base Color"
+FACE = "BP Face Coverage"
 SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "hat"}
 PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_"
                     r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)"
@@ -20,6 +21,11 @@ COLOR = (.04, .02, .022)
 WIDTH = 2.0
 DEPTH_THRESHOLD = .3
 NORMAL_SCALE = 2.0
+
+# EEVEE silhouette reconstruction, tuned against daylight photo mode.
+BACKGROUND_RATIO = 1.7
+PROFILE_RADIUS = 1.15
+PROFILE_COLOR = (.075, .0375, .04125)
 
 
 def body_weights(blender_uv):
@@ -216,8 +222,82 @@ def bind_material(mat, detail):
         rgb = node("ShaderNodeRGB", 0, -920)
         rgb.outputs[0].default_value = base.default_value
         color = rgb.outputs[0]
+    # Gold trim otherwise lends almost its full brightness to the ink.
+    # Change only the AOV donor, preserving both texture and outline width.
+    from toon_lighting import DETAIL
+    if DETAIL in nodes and bpy.context.scene.get("bp_creation_daylight", True):
+        donor = node("ShaderNodeMixRGB", 230, -920)
+        donor.label = "Fabric ink tint"
+        donor.inputs[0].default_value = .9
+        if mat.get("bp_lace_skirt"):
+            # Pale lace uses its own pigment for folds. Keep the regular ink
+            # on saturated or dark dyes, including the gold dress variant.
+            channels = node("ShaderNodeSeparateColor", -660, -1280)
+            link(color, channels.inputs[0])
+            floor = channels.outputs[0]
+            for i in (1, 2):
+                minimum = node("ShaderNodeMath", -660 + i * 185, -1280)
+                minimum.operation = "MINIMUM"
+                link(floor, minimum.inputs[0])
+                link(channels.outputs[i], minimum.inputs[1])
+                floor = minimum.outputs[0]
+            tint = node("ShaderNodeMapRange", -95, -1280)
+            tint.interpolation_type = "SMOOTHSTEP"
+            tint.label = "Lace ink · neutral fabric"
+            tint.clamp = True
+            tint.inputs["From Min"].default_value = .4
+            tint.inputs["From Max"].default_value = .8
+            tint.inputs["To Min"].default_value = .9
+            tint.inputs["To Max"].default_value = 0.
+            link(floor, tint.inputs[0])
+            link(tint.outputs[0], donor.inputs[0])
+        link(color, donor.inputs[1])
+        # Reflective ornaments use a warmer ink than matte fabric.
+        reflective = mat.get("bp_accessory_family") and any(
+            n.label == "Game armor MatCap · SP red" for n in nodes)
+        donor.inputs[2].default_value = (.39, .26, .33, 1.) if reflective else (.16, .16, .215, 1.)
+        color = donor.outputs[0]
     aov(ALBEDO, color, 480, -920)
     return True
+
+
+def bind_face_coverage(body, layer):
+    """Tag the actual face skin, excluding lashes, nose detail, ears and shells."""
+    mesh = body.data
+    source = mesh.attributes.get("bp_face_vertex_id")
+    weights = mesh.attributes.get(WEIGHTS)
+    if source is None or weights is None:
+        return
+    ids = np.empty(len(mesh.vertices), np.int32)
+    source.data.foreach_get("value", ids)
+    slots = {i for i, mat in enumerate(mesh.materials)
+             if mat and mat.use_nodes and "_skin_" in mat.name.lower()}
+    active = {p.material_index for p in mesh.polygons
+              if p.material_index in slots and ids[p.vertices[0]] > 0}
+    if not active:
+        return
+    # Z is unused by body UVs. Sharing this attribute keeps the existing
+    # outline switch authoritative and avoids another EEVEE vertex input.
+    values = np.empty((len(mesh.loops), 3), np.float32)
+    weights.data.foreach_get("vector", values.ravel())
+    indices = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", indices)
+    values[:, 2] = ids[indices] > 0
+    weights.data.foreach_set("vector", values.ravel())
+    aov = layer.aovs.add()
+    aov.name, aov.type = FACE, "COLOR"
+    for mat in {mesh.materials[i] for i in active}:
+        tree = mat.node_tree
+        attr = tree.nodes.new("ShaderNodeAttribute")
+        attr.attribute_name = WEIGHTS
+        attr.location = (-900, -1250)
+        channel = tree.nodes.new("ShaderNodeSeparateXYZ")
+        channel.location = (-705, -1250)
+        tree.links.new(attr.outputs["Vector"], channel.inputs[0])
+        out = tree.nodes.new("ShaderNodeOutputAOV")
+        out.aov_name = FACE
+        out.location = (-505, -1250)
+        tree.links.new(channel.outputs["Z"], out.inputs["Color"])
 
 
 def composite_body(scene, layer):
@@ -236,6 +316,8 @@ def composite_body(scene, layer):
     sources = [("Image", base), ("Depth", passes.outputs["Depth"]),
                (CONTROL, passes.outputs[CONTROL]), (NORMAL, passes.outputs[NORMAL]),
                (ALBEDO, passes.outputs[ALBEDO]), ("Shadow", passes.outputs["Shadow"])]
+    if layer.aovs.get(FACE):
+        sources.append((FACE, passes.outputs[FACE]))
     for name, _ in sources:
         kind = "NodeSocketFloat" if name == "Depth" else "NodeSocketColor"
         tree.interface.new_socket(name=name, in_out="INPUT", socket_type=kind)
@@ -258,11 +340,21 @@ def composite_body(scene, layer):
         link(image, n.inputs[0])
         return n.outputs
 
-    def pack(r, g, b):
+    def pack(r, g=0, b=0, alpha=1):
         n = tree.nodes.new("CompositorNodeCombineColor")
-        for i, value in enumerate((r, g, b, 1)):
+        for i, value in enumerate((r, g, b, alpha)):
             connect(value, n.inputs[i])
         return n.outputs[0]
+
+    def stage(image):
+        # An identity spatial operation splits fused GPU shaders in Blender
+        # 4.4. Otherwise the viewport exceeds its texture sampler limit.
+        return shift(image, (0., 0., 0.), 0., 0.)
+
+    def stage_values(*values):
+        # Keep related scalar results in one texture for the next pass.
+        channels = pack(*values)
+        return list(split(stage(channels)))[:len(values)]
 
     def straight(image):
         # EEVEE averages color AOVs with uncovered samples at a silhouette.
@@ -278,16 +370,22 @@ def composite_body(scene, layer):
     width, priority, keep = list(split(straight(entry.outputs[CONTROL])))[:3]
     valid = math("GREATER_THAN", width, 0)
     depth = math("DIVIDE", 1, entry.outputs["Depth"])
-    fields = pack(width, priority, math("MULTIPLY", valid, depth))
+    coverage = math("MULTIPLY", valid, split(entry.outputs[CONTROL])[3])
+    neighbors = pack(width, priority, depth)
+    fields = pack(width, priority, math("MULTIPLY", valid, depth), coverage)
 
     # A pixel outside the mesh borrows the width of eligible neighbours.
     # Reversed depth increases towards the camera, so a nearer object occludes
     # clothing behind it even if that object has no body-outline material.
     radii, count, nearest, direction = 0, 0, depth, (0., 0., 0., 1.)
     exterior_priority, exterior_depth = 0, 0
+    front = back = depth
     for x, y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-        sample = split(shift(fields, (1., 1., 0.), x * WIDTH, y * WIDTH))
+        sample = split(shift(neighbors, (1., 1., 0.), x * WIDTH, y * WIDTH))
         w, p, z = list(sample)[:3]
+        front = math("MAXIMUM", front, z)
+        back = math("MINIMUM", back, z)
+        z = math("MULTIPLY", math("GREATER_THAN", w, 0), z)
         eligible = math("GREATER_THAN", z, depth)
         count = math("ADD", count, eligible)
         radii = math("ADD", radii, math("MULTIPLY", eligible, w))
@@ -307,8 +405,12 @@ def composite_body(scene, layer):
     ref_prio = borrow(priority, exterior_priority)
     ref_depth = borrow(depth, exterior_depth)
 
+    ref_prio, ref_depth, depth, coverage = stage_values(ref_prio, ref_depth, depth, coverage)
+    front, back, valid, keep = stage_values(front, back, valid, keep)
+
     # Keep only priority increases and foreground depth discontinuities.
     # Diagonals of the game's eight-tap Sobel filter lie on the same circle.
+    spread = coverage
     priority_taps, depth_taps = {}, {}
     for y in (-1, 0, 1):
         for x in (-1, 0, 1):
@@ -318,6 +420,7 @@ def composite_body(scene, layer):
             sample = split(shift(fields, (abs(x)*step, abs(y)*step, 0.),
                                  neg if x < 0 else radius, neg if y < 0 else radius))
             w, p, z = list(sample)[:3]
+            spread = math("MAXIMUM", spread, sample[3])
             p = math("MULTIPLY", math("GREATER_THAN", w, 0), p)
             priority_taps[x, y] = math("MAXIMUM", ref_prio, p)
             depth_taps[x, y] = math("MAXIMUM", depth, z)
@@ -338,6 +441,8 @@ def composite_body(scene, layer):
                      math("ADD", ref_prio, DEPTH_THRESHOLD))
     depth_edge = math("GREATER_THAN", sobel(depth_taps), threshold)
 
+    depth_edge, spread, color_keep = stage_values(depth_edge, spread, color_keep)
+
     normal = straight(entry.outputs[NORMAL])
     center = split(normal)
     def normal_response(scale):
@@ -352,8 +457,28 @@ def composite_body(scene, layer):
 
     continuity = math("POWER", math("MULTIPLY", normal_response(radius), normal_response(neg)),
                       NORMAL_SCALE)
+    continuity, = stage_values(continuity)
     inside_ink = math("SUBTRACT", 1, math("MULTIPLY", keep, math("MULTIPLY", continuity, color_keep)))
-    amount = math("MAXIMUM", math("MULTIPLY", valid, inside_ink), depth_edge)
+    # Z is a single sample. At silhouettes it can jump by a whole pixel
+    # while EEVEE's color and AOV coverage move by a fraction of a pixel.
+    # Use Z only to distinguish distant background from nearby surfaces.
+    silhouette = math("GREATER_THAN", front, math("MULTIPLY", BACKGROUND_RATIO, back))
+    background = math("GREATER_THAN", front, math("MULTIPLY", BACKGROUND_RATIO, depth))
+
+    def rim(center, expanded, compensation):
+        # The base image already contains part of the background. Compensate
+        # for it when overlaying the uncovered part of the expanded mask.
+        alpha = math("DIVIDE", math("SUBTRACT", expanded, center),
+                     math("SUBTRACT", 1, math("MULTIPLY", compensation, center)))
+        # A neighboring background sample does not authorize drawing onto
+        # a closer occluder (hair, native hull, or another object).
+        partial = math("MULTIPLY", silhouette, math("GREATER_THAN", center, 0))
+        return math("MULTIPLY", math("MAXIMUM", background, partial), alpha)
+
+    outer = rim(coverage, spread, .98)
+    interior = math("MULTIPLY", math("SUBTRACT", 1, silhouette), depth_edge)
+    paint = math("SUBTRACT", valid, math("MULTIPLY", silhouette, math("SUBTRACT", valid, coverage)))
+    amount = math("MAXIMUM", math("MULTIPLY", paint, inside_ink), math("MAXIMUM", outer, interior))
     amount.node.use_clamp = True
 
     # Sample the foreground material's ink outside its silhouette.
@@ -374,14 +499,33 @@ def composite_body(scene, layer):
     tint = mix(math("MULTIPLY", shadow, .5), tint, (0., 0., 0., 1.))
     ink = mix(.5, mix(1, (*COLOR, 1.), pack(strength, strength, strength), "MULTIPLY"), tint)
     edge_color = mix(valid, shift(ink, (1., 1., 0.), *offsets), ink)
+    # Unlit albedo can be brighter than the shaded garment. Keep the
+    # original interior ink but give the outer stroke a darker pigment.
+    edge_color = mix(silhouette, edge_color, (.24, .24, .24, 1.), "MULTIPLY")
+    amount, silhouette, background = stage_values(amount, silhouette, background)
+    edge_color = stage(edge_color)
+    face = entry.outputs.get(FACE)
+    if face is not None:
+        # The painted jaw shell ends below the nose. Only complete the
+        # exposed profile, never trace the boundaries of eyes or bangs.
+        center_face = face_spread = split(face)[0]
+        for x, y in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            neighbor = split(shift(face, (1., 1., 0.), PROFILE_RADIUS * x, PROFILE_RADIUS * y))[0]
+            face_spread = math("MAXIMUM", face_spread, neighbor)
+        profile, = stage_values(rim(center_face, face_spread, .9))
+        edge_color = mix(math("GREATER_THAN", profile, amount), edge_color, (*PROFILE_COLOR, 1.))
+        amount = math("MAXIMUM", amount, profile)
     foreground = replace_alpha(tree, edge_color, amount)
     over = tree.nodes.new("CompositorNodeAlphaOver")
     if "Straight Alpha" in over.inputs:
         over.inputs["Straight Alpha"].default_value = True
+    else:
+        over.use_premultiply = True
+    # Blender 4.5 has the new alpha switch but two legacy Image sockets.
+    if "Background" in over.inputs:
         link(entry.outputs["Image"], over.inputs["Background"])
         link(foreground, over.inputs["Foreground"])
     else:
-        over.use_premultiply = True
         link(entry.outputs["Image"], over.inputs[1])
         link(foreground, over.inputs[2])
     end = tree.nodes.new("NodeGroupOutput")

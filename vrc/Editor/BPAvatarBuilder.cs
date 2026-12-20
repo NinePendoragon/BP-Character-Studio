@@ -9,32 +9,25 @@ using VRC.SDK3.Avatars.Components;
 
 public static class BPAvatarBuilder
 {
-    const string PcName = "BP Character Studio/PC Toon";
     const string DaylightName = "BP Character Studio/lilToon Daylight";
 
     const string PendingAvatar = "BPCharacterStudio.PendingDaylightAvatar";
 
-    static Shader LoadPcShader()
+    static Shader DaylightShader(string avatarPath = null)
     {
-        var shaderPath = AssetDatabase.GUIDToAssetPath("305d12b189635ac5947c9f1b74e2dd9e");
-        var shader = string.IsNullOrEmpty(shaderPath) ? Shader.Find(PcName)
-            : AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
-        if (!shader)
-            throw new InvalidOperationException("Unity 找不到 BPToon.shader。请重新导入试穿包中的着色器。");
-        if (!shader.isSupported || ShaderUtil.ShaderHasError(shader))
+        // Locate the container itself, even before lilToon installs its importer.
+        var path = AssetDatabase.GUIDToAssetPath("34f466ae164a58c2b65e5a74640d6163");
+        if (string.IsNullOrEmpty(path))
         {
-            var messages = ShaderUtil.GetShaderMessages(shader).Select(m => $"{m.file}:{m.line} {m.message}");
-            throw new InvalidOperationException($"PC Toon 加载失败（{SystemInfo.graphicsDeviceType}）。\n" +
-                AssetDatabase.GetAssetPath(shader) + "\n" + string.Join("\n", messages));
+            // Direct folder imports can have Unity-generated GUIDs.
+            var scripts = AssetDatabase.FindAssets("BPAvatarBuilder t:MonoScript", new[] { "Assets" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Where(p => p.EndsWith("/Editor/BPAvatarBuilder.cs", StringComparison.Ordinal)).ToArray();
+            if (scripts.Length != 1)
+                throw new InvalidOperationException("无法定位捏脸日光，请检查试穿包是否完整或重复导入。");
+            path = Path.GetDirectoryName(Path.GetDirectoryName(scripts[0])).Replace('\\', '/') + "/BPDaylight.lilcontainer";
         }
-        return shader;
-    }
-
-    // A .lilcontainer is just data until lilToon's importer is installed in this project.
-    static Shader DaylightShader(Shader pc, string avatarPath = null)
-    {
-        string root = Path.GetDirectoryName(AssetDatabase.GetAssetPath(pc)).Replace('\\', '/');
-        string path = root + "/BPDaylight.lilcontainer";
+        string root = Path.GetDirectoryName(path).Replace('\\', '/');
         if (!File.Exists(path)) throw new FileNotFoundException("缺少 " + path + "，请完整导入试穿包。");
         if (!Shader.Find("lilToon"))
         {
@@ -72,7 +65,7 @@ public static class BPAvatarBuilder
         }
         if (shader && shader.name == DaylightName && shader.isSupported && !ShaderUtil.ShaderHasError(shader))
             return shader;
-        throw new InvalidOperationException("无法加载 lilToon 捏脸日光，请检查 " + path + " 和 Unity Console。未创建 PC Toon 替代材质。");
+        throw new InvalidOperationException("无法加载 lilToon 捏脸日光，请检查 " + path + " 和 Unity Console。");
     }
 
     [InitializeOnLoadMethod]
@@ -103,12 +96,7 @@ public static class BPAvatarBuilder
     }
 
     [MenuItem("Tools/BP Character Studio/着色/lilToon 捏脸日光")]
-    static void UseDaylight() => SwitchLighting(true);
-
-    [MenuItem("Tools/BP Character Studio/着色/PC Toon")]
-    static void UsePC() => SwitchLighting(false);
-
-    static void SwitchLighting(bool daylight)
+    static void UseDaylight()
     {
         var avatar = Selection.activeGameObject ? Selection.activeGameObject.GetComponentInParent<VRCAvatarDescriptor>() : null;
         var animator = avatar ? avatar.GetComponent<Animator>() : null;
@@ -120,14 +108,14 @@ public static class BPAvatarBuilder
         Shader shader;
         try
         {
-            var pc = LoadPcShader();
-            shader = daylight ? DaylightShader(pc) : pc;
+            shader = DaylightShader();
         }
         catch (Exception e) { ShowError(e); return; }
         if (!shader) return;
+        // Identify existing legacy materials by name only. Never load their shader.
         var materials = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .SelectMany(s => s.sharedMaterials).Where(m => m && m.shader &&
-                m.shader.name == (daylight ? PcName : DaylightName)).Distinct().ToArray();
+                m.shader.name == "BP Character Studio/PC Toon").Distinct().ToArray();
         if (materials.Length == 0)
         {
             Debug.Log("所选角色没有需要转换的 BP 材质。");
@@ -146,7 +134,7 @@ public static class BPAvatarBuilder
                 material.shader = shader;
                 material.shaderKeywords = keywords;
                 material.renderQueue = queue;
-                if (daylight) material.SetFloat("_BPHeight", height);
+                material.SetFloat("_BPHeight", height);
                 EditorUtility.SetDirty(material);
                 AssetDatabase.SaveAssetIfDirty(material);
             }
@@ -312,12 +300,13 @@ public static class BPAvatarBuilder
     {
         public string slot, label, di, hi, lash, iris, spec, bodyDI, earDI, lensMask;
         public float[] lensTint;
-        public string accessoryMask;
+        public string accessoryMask, accessoryMatCap;
+        public float matCapIntensity;
         public float[] glow, glow2;
         public float opacity;
         public bool blend;
         public float lensOffset;
-        public bool shadowDetail, atlasOpaque, bodySkin, skinSRGB, accessoryInk;
+        public bool laceSkirt, punchThrough, shadowDetail, atlasOpaque, bodySkin, skinSRGB, accessoryInk;
         public string skinSP;
         public float skinThreshold, skinGain;
         public float[] emission, earDistances, earWidths, earColor;
@@ -327,6 +316,12 @@ public static class BPAvatarBuilder
     }
 
     internal static Texture2D ImportNativeMap(string dir, string file, bool srgb, bool alphaOnly = false)
+    {
+        ConfigureNativeMap(dir, file, srgb, alphaOnly);
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "/" + file);
+    }
+
+    static void ConfigureNativeMap(string dir, string file, bool srgb, bool alphaOnly)
     {
         var path = dir + "/" + file;
         var importer = AssetImporter.GetAtPath(path) as TextureImporter;
@@ -360,7 +355,6 @@ public static class BPAvatarBuilder
             importer.SetPlatformTextureSettings(pc);
         }
         importer.SaveAndReimport();
-        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
     // The FBX still binds against the original slot. Prefix only the final asset.
@@ -397,7 +391,9 @@ public static class BPAvatarBuilder
             .Where(File.Exists)
             .SelectMany(file => JsonUtility.FromJson<NativeManifest>(File.ReadAllText(file)).materials).ToArray();
         var materials = new System.Collections.Generic.Dictionary<string, Material>();
-        var skinMaps = new Dictionary<(string, bool), Texture2D>();
+        var textures = new List<(Material mat, string property, string file, bool srgb, bool alphaOnly)>();
+        void Map(Material mat, string property, string file, bool srgb, bool alphaOnly = false) =>
+            textures.Add((mat, property, file, srgb, alphaOnly));
         foreach (var source in sources)
         {
             var owners = skins.Where(s => s.sharedMaterials.Any(m => m && m.name == source.slot)).ToArray();
@@ -415,33 +411,37 @@ public static class BPAvatarBuilder
                 material.SetFloat("_AtlasOpaque", 1);
             // Both the accessory and surface ink passes can carry SP emission.
             if (!string.IsNullOrEmpty(source.accessoryMask))
+                Map(material, "_AccessoryMask", source.accessoryMask, false);
+            if (!string.IsNullOrEmpty(source.accessoryMatCap))
             {
-                material.SetTexture("_AccessoryMask", ImportNativeMap(dir, source.accessoryMask, false));
+                Map(material, "_AccessoryMatCap", source.accessoryMatCap, true);
+                material.SetFloat("_AccessoryMatCapIntensity", source.matCapIntensity);
+            }
+            if (source.glow?.Length >= 3 && source.glow2?.Length >= 3)
+            {
                 material.SetVector("_AccessoryGlow", new Vector4(source.glow[0], source.glow[1], source.glow[2], 0));
                 material.SetVector("_AccessoryGlow2", new Vector4(source.glow2[0], source.glow2[1], source.glow2[2], 0));
             }
             if (!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI))
             {
                 material.EnableKeyword("BP_SURFACE_INK");
+                if (source.laceSkirt) material.SetFloat("_BPLaceSkirt", 1);
                 material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
                 if (!string.IsNullOrEmpty(source.bodyDI))
-                    material.SetTexture("_BodyInkDI", ImportNativeMap(dir, source.bodyDI, false, true));
+                    Map(material, "_BodyInkDI", source.bodyDI, false, true);
                 if (source.bodySkin && !source.shadowDetail && !string.IsNullOrEmpty(source.bodyDI))
                 {
                     material.SetFloat("_BPBodySkin", 1);
                     if (!string.IsNullOrEmpty(source.skinSP))
                     {
-                        var key = (source.skinSP, source.skinSRGB);
-                        if (!skinMaps.TryGetValue(key, out var sp))
-                            skinMaps[key] = sp = ImportNativeMap(dir, source.skinSP, source.skinSRGB);
-                        material.SetTexture("_BPSkinSP", sp);
+                        Map(material, "_BPSkinSP", source.skinSP, source.skinSRGB);
                         material.SetVector("_BPSkinGate", new Vector4(source.skinThreshold,
                             source.skinGain, source.skinSRGB ? 1 : 0, 0));
                     }
                 }
                 if (!string.IsNullOrEmpty(source.earDI))
                 {
-                    material.SetTexture("_EarInkDI", ImportNativeMap(dir, source.earDI, false, true));
+                    Map(material, "_EarInkDI", source.earDI, false, true);
                     var d = source.earDistances;
                     var w = source.earWidths;
                     material.SetVector("_EarDistances", new Vector4(d[0],d[1],d[2],0));
@@ -453,6 +453,10 @@ public static class BPAvatarBuilder
             else if (source.glow != null && source.glow.Length == 3)
             {
                 material.EnableKeyword("BP_NATIVE_ACCESSORY");
+                if (source.punchThrough && (!source.blend || string.IsNullOrEmpty(source.accessoryMask)))
+                    throw new InvalidOperationException("镂空面料缺少半透明设置或 SP 贴图。");
+                material.SetFloat("_AccessoryPunchThrough", source.punchThrough ? 1 : 0);
+                material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
                 material.SetFloat("_AccessoryOpacity", source.opacity);
                 if (source.blend)
                 {
@@ -475,20 +479,20 @@ public static class BPAvatarBuilder
                 material.SetVector("_LensTint", new Vector4(tint[0], tint[1], tint[2], tint[3]));
                 material.SetVector("_LensSettings", new Vector4(source.scale, source.lensOffset, source.intensity, source.power));
                 if (!string.IsNullOrEmpty(source.lensMask))
-                    material.SetTexture("_LensTexture", ImportNativeMap(dir, source.lensMask, false));
+                    Map(material, "_LensTexture", source.lensMask, false);
             }
             else if (!string.IsNullOrEmpty(source.lash))
             {
                 material.EnableKeyword("BP_NATIVE_LASH");
-                material.SetTexture("_LashCoverage", ImportNativeMap(dir, source.lash, false));
+                Map(material, "_LashCoverage", source.lash, false);
             }
             else if (!string.IsNullOrEmpty(source.iris))
             {
                 material.EnableKeyword("BP_NATIVE_IRIS");
-                material.SetTexture("_IrisDiffuse", ImportNativeMap(dir, source.iris, true));
+                Map(material, "_IrisDiffuse", source.iris, true);
                 if (!string.IsNullOrEmpty(source.spec))
                 {
-                    material.SetTexture("_IrisSpec", ImportNativeMap(dir, source.spec, false));
+                    Map(material, "_IrisSpec", source.spec, false);
                     var e = source.emission;
                     material.SetVector("_IrisEmission", new Vector4(e[0], e[1], e[2], source.strength));
                 }
@@ -496,20 +500,37 @@ public static class BPAvatarBuilder
             else material.EnableKeyword("BP_NATIVE_HAIR");
             if (!string.IsNullOrEmpty(source.di))
             {
-                material.SetTexture("_HairDI", ImportNativeMap(dir, source.di, source.diSRGB));
+                Map(material, "_HairDI", source.di, source.diSRGB);
                 material.SetFloat("_HairUseDI", 1);
                 material.SetFloat("_HairDISRGB", source.diSRGB ? 1 : 0);
             }
             if (!string.IsNullOrEmpty(source.hi))
             {
-                material.SetTexture("_HairHI", ImportNativeMap(dir, source.hi, false));
+                Map(material, "_HairHI", source.hi, false);
                 material.SetFloat("_HairUseHI", 1);
                 material.SetVector("_HairFresnel", new Vector4(source.exponent, source.fraction, source.power, source.scale));
                 material.SetFloat("_HairIntensity", source.intensity);
             }
-            SaveMaterial(material, dir, source.slot, MaterialLabel(source));
             materials[source.slot] = material;
         }
+
+        // Each refresh can recompile the lilToon container. Import unique maps
+        // together, then fetch the finished assets before serializing materials.
+        AssetDatabase.StartAssetEditing();
+        try
+        {
+            foreach (var map in textures.Select(t => (t.file, t.srgb, t.alphaOnly)).Distinct())
+                ConfigureNativeMap(dir, map.file, map.srgb, map.alphaOnly);
+        }
+        finally { AssetDatabase.StopAssetEditing(); }
+        foreach (var binding in textures)
+        {
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "/" + binding.file);
+            if (!texture) throw new IOException("无法加载角色原图 " + binding.file);
+            binding.mat.SetTexture(binding.property, texture);
+        }
+        foreach (var source in sources)
+            SaveMaterial(materials[source.slot], dir, source.slot, MaterialLabel(source));
         foreach (var skin in skins)
             skin.sharedMaterials = skin.sharedMaterials.Select(m => m && materials.TryGetValue(m.name, out var mapped)
                 ? mapped : m && m.shader && m.shader.name == "BP Character Studio/Native Outline" ? m : body).ToArray();
@@ -524,7 +545,7 @@ public static class BPAvatarBuilder
     [Serializable] class OutlineMaterial
     {
         public string slot, label;
-        public float[] color, distances, widthSteps;
+        public float[] color, distances, widthSteps, faceTint;
         public float normalScale, depthShift;
         public int triangleCount, collapsedCount;
     }
@@ -606,6 +627,8 @@ public static class BPAvatarBuilder
             var item = slot.Value;
             var material = new Material(shader);
             material.SetVector("_Ink", new Vector4(item.color[0], item.color[1], item.color[2], 1));
+            if (item.faceTint != null && item.faceTint.Length == 3)
+                material.SetVector("_FaceTint", new Vector4(item.faceTint[0], item.faceTint[1], item.faceTint[2], 1));
             if (item.distances != null && item.distances.Length == 3)
             {
                 var d = item.distances;
@@ -891,7 +914,7 @@ public static class BPAvatarBuilder
         if (!importer || !texture || Path.GetFileName(path) != "Avatar.fbx")
             throw new InvalidOperationException("请选中 Avatar.fbx，并将 Avatar.png 放在同一目录。");
 
-        var daylight = DaylightShader(LoadPcShader(), path);
+        var daylight = DaylightShader(path);
         if (!daylight) return;
         ConfigureSdkImports(dir);
         importer = (ModelImporter)AssetImporter.GetAtPath(path);
@@ -988,6 +1011,13 @@ public static class BPAvatarBuilder
             SaveMaterial(mat, dir, "Avatar", "全身_基础图集");
             var surfaces = obj.GetComponentsInChildren<SkinnedMeshRenderer>().Where(s => s == skin || BPGarmentPhysics.IsGarment(s)).ToArray();
             AssignMaterials(surfaces, mat, dir);
+            // Enable only on the base atlas after cloning hair, skin and accessory materials.
+            if (File.Exists(dir + "/Outline.json"))
+            {
+                mat.EnableKeyword("BP_FACE_CONTOUR");
+                EditorUtility.SetDirty(mat);
+                AssetDatabase.SaveAssetIfDirty(mat);
+            }
             RestoreStandingSkeleton(skin, obj.transform, false);
             bool denseCoat = BPGarmentPhysics.Install(obj, dir);
             BPGarmentChains.Install(obj, dir);

@@ -200,10 +200,23 @@ def upper_matcap(tree, shader, base, maps, material):
     tree.links.new(mix.outputs[0], shader.inputs["Base Color"])
 
 
+def wedding_skirt(mesh, mat, maps):
+    """Distinguish the long skirt from the shoulder frills sharing its material name."""
+    if not re.fullmatch(r"M_CH_F000_bdu_jun_000_0[14]_outer(?:\.\d+)?", mat.name, re.I):
+        return False
+    detail = maps.get("Packed detail")
+    if not detail or detail.stem.lower() != "f000_jun_000_01_upper_di":
+        return False
+    # Both LOD0 dresses have 12,585 skirt triangles and 10,834 shoulder
+    # triangles. Slot order and Blender's material suffix are not stable.
+    indices = {i for i, m in enumerate(mesh.materials) if m == mat}
+    return sum(p.material_index in indices for p in mesh.polygons) == 12585
+
+
 def upper_shadow_detail(tree, maps, material, vertex_color):
-    """Use AO and diffuse visibility as inputs to the character shadow table."""
+    """Build the material's light mask for both EEVEE and the VRChat atlas."""
     import bpy
-    from toon_lighting import DETAIL
+    from toon_lighting import DETAIL, avatar_family
     tex = tree.nodes.new("ShaderNodeTexImage")
     tex.image = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
     tex.image.colorspace_settings.name = "Non-Color"
@@ -227,6 +240,14 @@ def upper_shadow_detail(tree, maps, material, vertex_color):
     gate.inputs["From Min"].default_value = threshold - 0.5 / 255
     gate.inputs["From Max"].default_value = threshold + 0.5 / 255
     tree.links.new(ao, gate.inputs["Value"])
+    # These SM5 material families write the occlusion test to o3.w and
+    # the distance-scaled green channel separately to o5.y. Feeding green
+    # into the palette weight darkens even fully sunlit cloth.
+    if avatar_family(material) in {"Armor", "ArmorOuter", "Costume", "Outer", "Stockings"}:
+        gate.name = DETAIL
+        gate.label = "Fabric occlusion · DI red × vertex blue"
+        return
+    # Preserve the existing path for other shaders, including blended accessories.
     visibility = tree.nodes.new("ShaderNodeMath")
     visibility.operation = "MULTIPLY"
     tree.links.new(gate.outputs[0], visibility.inputs[0])
@@ -414,7 +435,7 @@ def accessory_effects(name, family):
                 glow=glow("Emissive"), glow2=glow("Emissive2"))
 
 
-def apply_accessory_effects(mat, shader, family):
+def apply_accessory_effects(mat, shader, family, *, fabric=False):
     import json
     effects = accessory_effects(mat.name, family)
     if effects["blend"]:
@@ -426,6 +447,18 @@ def apply_accessory_effects(mat, shader, family):
         alpha.default_value = effects["opacity"]
     tree = mat.node_tree
     mask = next((n for n in tree.nodes if n.label == "BP Specular mask"), None)
+    # A veil shares its SP map with the opaque tiara. Only the blended fabric
+    # uses SP alpha as lace coverage, sampled with the original repeating UV.
+    if fabric and family == "CostumeBlend" and mask and mask.image and material_switch(mat.name, "PunchThrough"):
+        coverage = tree.nodes.new("ShaderNodeMath")
+        coverage.label = "Fabric coverage · SP alpha × opacity"
+        coverage.operation = "MULTIPLY"
+        coverage.use_clamp = True
+        tree.links.new(mask.outputs["Alpha"], coverage.inputs[0])
+        coverage.inputs[1].default_value = effects["opacity"]
+        tree.links.new(coverage.outputs[0], shader.inputs["Alpha"])
+        mat.use_backface_culling = True
+        effects["punchThrough"] = True
     if mask and (any(effects["glow"]) or any(effects["glow2"])):
         # SP red/green drive MatCap/specular. Keep the two emissive masks independent.
         separate = tree.nodes.new("ShaderNodeSeparateColor")
@@ -477,8 +510,17 @@ def apply_face_detail(mat, maps, *, ear=None):
     mix.label = "Face DI blue - tint coverage"
     tree.links.new(channels.outputs["Blue"], mix.inputs[0])
     base = sample(maps["Base Color"]).outputs["Color"]
+    # A face with a painted base still needs the nose island. Only the
+    # eyelid and eyebrow ink fallback depends on the white placeholder.
+    white = maps["Base Color"].stem.casefold() == "default_white_d"
+    if ear is None or white:
+        regions = tree.nodes.new("ShaderNodeAttribute")
+        regions.attribute_name = "bp_face_regions"
+        masks = tree.nodes.new("ShaderNodeSeparateXYZ")
+        masks.name = "BP facial patches"
+        tree.links.new(regions.outputs["Vector"], masks.inputs[0])
     ink = None
-    if maps["Base Color"].stem.casefold() == "default_white_d":
+    if white:
         from face_outline import outline_material
         ink = outline_material("M_CH_Outline_nose_C000", material_chain("M_CH_Outline_nose_C000"))
         if ink is not None:
@@ -489,11 +531,9 @@ def apply_face_detail(mat, maps, *, ear=None):
             fold.inputs[1].default_value = ink["pbrMetallicRoughness"]["baseColorFactor"]
             tree.links.new(channels.outputs["Green"], fold.inputs[0])
             tree.links.new(dyed, fold.inputs[2])
-            lid = tree.nodes.new("ShaderNodeAttribute")
-            lid.attribute_name = "bp_upper_lid"
             local = tree.nodes.new("ShaderNodeMixRGB")
             local.label = "Upper lid · original eye island"
-            tree.links.new(lid.outputs["Fac"], local.inputs[0])
+            tree.links.new(masks.outputs["X"], local.inputs[0])
             tree.links.new(base, local.inputs[1])
             tree.links.new(fold.outputs[0], local.inputs[2])
             base = local.outputs[0]
@@ -503,8 +543,6 @@ def apply_face_detail(mat, maps, *, ear=None):
     if ink is not None:
         # AvatarFace writes DI.a > .5 to the post-outline keep channel.
         # Composite the crease locally in Blender without altering coverage.
-        brow = tree.nodes.new("ShaderNodeAttribute")
-        brow.attribute_name = "bp_inner_brow"
         keep = tree.nodes.new("ShaderNodeMath")
         keep.operation = "GREATER_THAN"
         tree.links.new(packed.outputs["Alpha"], keep.inputs[0])
@@ -515,7 +553,7 @@ def apply_face_detail(mat, maps, *, ear=None):
         tree.links.new(keep.outputs[0], line.inputs[0])
         tree.links.new(result, line.inputs[2])
         local = tree.nodes.new("ShaderNodeMixRGB")
-        tree.links.new(brow.outputs["Fac"], local.inputs[0])
+        tree.links.new(masks.outputs["Z"], local.inputs[0])
         tree.links.new(result, local.inputs[1])
         tree.links.new(line.outputs[0], local.inputs[2])
         result = local.outputs[0]
@@ -590,12 +628,13 @@ def apply(export_texture=None, *, skin_mask_space=None):
                 node.location = (-600, -300 if role == "Dye mask" else -600)
         if visible_texture is not None:
             mat.node_tree.nodes.active = visible_texture
-        if mat in accessories:
+        if mat in accessories or mat in costumes:
             from toon_lighting import avatar_family
             family = avatar_family(name)
-            if family in {"Costume", "Armor", "Outer", "CostumeP", "CostumeBlend", "WeaponBlend"}:
+            if family == "CostumeBlend" or (mat in accessories and family in {
+                    "Costume", "Armor", "Outer", "CostumeP", "WeaponBlend"}):
                 mat["bp_accessory_family"] = family
-                apply_accessory_effects(mat, shader, family)
+                apply_accessory_effects(mat, shader, family, fabric=mat not in accessories)
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

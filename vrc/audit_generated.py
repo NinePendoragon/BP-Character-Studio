@@ -91,7 +91,7 @@ def assigned_shaders(folder, assignments):
     assets = next((p for p in folder.parents if p.name == "Assets"), None)
     if assets:
         for root in (assets, assets / "BPCharacterStudio/Character1Preview"):
-            for name in ("BPDaylight.lilcontainer", "BPToon.shader", "BPNativeOutline.shader", "BPGlasses.shader"):
+            for name in ("BPDaylight.lilcontainer", "BPNativeOutline.shader", "BPGlasses.shader"):
                 if (root / (name + ".meta")).is_file():
                     sources[guid(root / name)] = name
     result = {}
@@ -241,7 +241,7 @@ def audit(folder, cache=None):
                 entry["paletteEnabled"] = bool(re.search(r"- _UseShadowPalette: 1$", text, re.M))
             for field, prop in {"di": "_HairDI", "hi": "_HairHI", "iris": "_IrisDiffuse",
                                 "lash": "_LashCoverage", "spec": "_IrisSpec", "lensMask": "_LensTexture",
-                                "accessoryMask": "_AccessoryMask",
+                                "accessoryMask": "_AccessoryMask", "accessoryMatCap": "_AccessoryMatCap",
                                 "main": "_MainTex", "shadow": "_ShadowTex", "browDI": "_BrowDI",
                                 "earDI": "_EarInkDI", "bodyDI": "_BodyInkDI"}.items():
                 if not source.get(field):

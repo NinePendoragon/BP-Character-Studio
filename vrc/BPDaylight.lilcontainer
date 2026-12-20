@@ -28,8 +28,11 @@ Shader "BP Character Studio/lilToon Daylight" {
         _IrisSpec ("Eye glint (A)", 2D) = "black" {}
         _IrisEmission ("Eye glint color and strength", Vector) = (0,0,0,0)
         _AccessoryMask ("Accessory SP", 2D) = "black" {}
+        _AccessoryMatCap ("Accessory MatCap", 2D) = "gray" {}
+        _AccessoryMatCapIntensity ("Accessory MatCap intensity", Float) = 0
         _AccessoryGlow ("Accessory emission", Vector) = (0,0,0,0)
         _AccessoryGlow2 ("Accessory emission 2", Vector) = (0,0,0,0)
+        _AccessoryPunchThrough ("Fabric coverage from SP alpha", Float) = 0
         _AccessoryOpacity ("Accessory opacity", Range(0,1)) = 1
         [HideInInspector] _SrcBlend ("Source", Float) = 1
         [HideInInspector] _DstBlend ("Destination", Float) = 0
@@ -39,6 +42,7 @@ Shader "BP Character Studio/lilToon Daylight" {
         [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
         _BodyOutlineScale ("Body silhouette scale", Range(0,2)) = 1
         _SkinSheen ("Body skin sheen", Range(0,2)) = 1
+        [HideInInspector] _BPLaceSkirt ("Lace skirt ink", Float) = 0
         [HideInInspector] _BPBodySkin ("Body skin", Float) = 0
         [HideInInspector] _BPSkinSP ("Skin specular mask", 2D) = "black" {}
         [HideInInspector] _BPSkinGate ("Threshold, gain, sRGB", Vector) = (0.6,0,0,0)
@@ -75,9 +79,8 @@ Shader "BP Character Studio/lilToon Daylight" {
             #define LIL_V2F_FORCE_TANGENT
             #include "Includes/lil_pipeline_brp.hlsl"
             #include "Includes/lil_common.hlsl"
-            #include "BPSurface.cginc"
-
             float _Shade, _UseShadowPalette, _NativeCostumeUV, _AtlasOpaque, _UseCostumeShadowDetail, _BPHeight;
+            #include "BPSurface.cginc"
             float4 _MainTex_TexelSize;
             sampler2D _ShadowTex;
             #if defined(BP_NATIVE_IRIS)
@@ -86,26 +89,13 @@ Shader "BP Character Studio/lilToon Daylight" {
             #elif defined(BP_NATIVE_LASH)
                 sampler2D _LashCoverage;
             #elif defined(BP_NATIVE_ACCESSORY)
-                float _AccessoryOpacity;
+                float _AccessoryOpacity, _AccessoryPunchThrough;
             #elif !defined(BP_NATIVE_HAIR) && !defined(BP_SURFACE_INK)
                 #define BP_FACE_ATLAS
                 sampler2D _BrowDI;
                 float4 _BrowInk;
             #endif
 
-            // Linear-light piecewise interpolation of toon_lighting.DAYLIGHT_CURVES.
-            float3 bpRamp(float3 x, float2 a, float2 b) {
-                return saturate((x-a.x)/(b.x-a.x))*(b.y-a.y);
-            }
-            float3 bpHair(float3 x) {
-                return bpRamp(x, float2(0.0, 0.0), float2(0.1, 0.05))
-                    + bpRamp(x, float2(0.1, 0.05), float2(0.27, 0.182))
-                    + bpRamp(x, float2(0.27, 0.182), float2(0.34, 0.297))
-                    + bpRamp(x, float2(0.34, 0.297), float2(0.5, 0.555))
-                    + bpRamp(x, float2(0.5, 0.555), float2(0.58, 0.617))
-                    + bpRamp(x, float2(0.58, 0.617), float2(0.8, 0.742))
-                    + bpRamp(x, float2(0.8, 0.742), float2(1.0, 0.86));
-            }
             float3 bpSkin(float3 x) {
                 return bpRamp(x, float2(0.0, 0.0), float2(0.12, 0.1))
                     + bpRamp(x, float2(0.12, 0.1), float2(0.42, 0.39))
@@ -114,6 +104,18 @@ Shader "BP Character Studio/lilToon Daylight" {
                     + bpRamp(x, float2(0.68, 0.639), float2(0.87, 0.72))
                     + bpRamp(x, float2(0.87, 0.72), float2(1.0, 0.81));
             }
+            float3 bpIris(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.016))
+                    + bpRamp(x, float2(0.06, 0.016), float2(0.2, 0.118))
+                    + bpRamp(x, float2(0.2, 0.118), float2(0.58, 0.438))
+                    + bpRamp(x, float2(0.58, 0.438), float2(1.0, 0.81));
+            }
+            float3 bpLash(float3 x) {
+                return bpRamp(x, float2(0.0, 0.0), float2(0.1, 0.046))
+                    + bpRamp(x, float2(0.1, 0.046), float2(0.3, 0.19))
+                    + bpRamp(x, float2(0.3, 0.19), float2(0.6, 0.49))
+                    + bpRamp(x, float2(0.6, 0.49), float2(1.0, 0.81));
+            }
             float3 bpCostume(float3 x) {
                 return bpRamp(x, float2(0.0, 0.0), float2(0.06, 0.002))
                     + bpRamp(x, float2(0.06, 0.002), float2(0.11, 0.01))
@@ -121,10 +123,10 @@ Shader "BP Character Studio/lilToon Daylight" {
                     + bpRamp(x, float2(0.14, 0.024), float2(0.2, 0.063))
                     + bpRamp(x, float2(0.2, 0.063), float2(0.26, 0.115))
                     + bpRamp(x, float2(0.26, 0.115), float2(0.36, 0.22))
-                    + bpRamp(x, float2(0.36, 0.22), float2(0.53, 0.486))
-                    + bpRamp(x, float2(0.53, 0.486), float2(0.68, 0.61))
-                    + bpRamp(x, float2(0.68, 0.61), float2(0.84, 0.745))
-                    + bpRamp(x, float2(0.84, 0.745), float2(1.0, 0.83));
+                    + bpRamp(x, float2(0.36, 0.22), float2(0.53, 0.365))
+                    + bpRamp(x, float2(0.53, 0.365), float2(0.68, 0.506))
+                    + bpRamp(x, float2(0.68, 0.506), float2(0.84, 0.68))
+                    + bpRamp(x, float2(0.84, 0.68), float2(1.0, 0.83));
             }
 
             float4 bpSample(float2 uv, float4 uv01, float4 uv23, out float4 shade) {
@@ -146,7 +148,14 @@ Shader "BP Character Studio/lilToon Daylight" {
                         float2 px = uv * _MainTex_TexelSize.zw;
                         float fade = smoothstep(2,8,max(length(ddx(px)),length(ddy(px))));
                         float3 lit = float3(uv01.zw,uv23.x);
-                        float3 dark = float3(uv23.yz,-4-uv23.w);
+                        // The -6 band marks skin clear of the jaw. Mip filtering
+                        // across atlas gutters must not darken that skin.
+                        bool clearSkin = uv23.w < -5.5;
+                        if (clearSkin) shade.a = 1;
+                        // Counter atlas filtering on the close-up jaw only.
+                        // Preserve the mip-filtered transition at distance.
+                        else shade.a = lerp(smoothstep(.045,.955,shade.a),shade.a,fade);
+                        float3 dark = float3(uv23.yz,(clearSkin ? -6.0 : -4.0)-uv23.w);
                         #if defined(UNITY_COLORSPACE_GAMMA)
                             lit = LinearToGammaSpace(lit);
                             dark = LinearToGammaSpace(dark);
@@ -168,33 +177,62 @@ Shader "BP Character Studio/lilToon Daylight" {
                     shade.rgb = GammaToLinearSpace(shade.rgb);
                 #endif
                 float border = _ShadowBorder;
+                float blur = max(.001,_ShadowBlur);
+                // lilToon adds the fallback vector to the real light. Keep
+                // the fallback for probe-only worlds and follow a live sun directly.
+                if (_WorldSpaceLightPos0.w == 0 && lilLuminance(_LightColor0.rgb) > .001)
+                    key = _WorldSpaceLightPos0.xyz;
                 #if defined(BP_NATIVE_HAIR)
-                    border -= .1075;
+                    // Half-Lambert counterpart of the EEVEE hair band. A
+                    // linear ramp needs less width than a smootherstep.
+                    float edge = 1 - smoothstep(.30,.94,abs(dot(n,view)));
+                    border -= .5 * (.328 + .083 * edge);
+                    // Narrow the hair band only. lilTooningScale still adds
+                    // the screen derivative for distant and oblique views.
+                    blur *= lerp(.14, .54, bpWarmKey());
+                #elif defined(BP_FACE_ATLAS)
+                    border -= .0325;
+                    // Only the native facial palette has negative UV4 tags.
+                    if (uv23.w < -3) {
+                        float fill = .14 * saturate(1-3*n.y);
+                        fill += .51 * smoothstep(.57,1.0,-n.y);
+                        border -= .5 * fill * smoothstep(.25,.75,key.y);
+                    }
+                #elif defined(BP_SURFACE_INK) || defined(BP_NATIVE_ACCESSORY)
+                    // Half-Lambert equivalent of the fabric band in EEVEE.
+                    if (_UseCostumeShadowDetail > .5) {
+                        float slope = clamp(-n.y,0,.4);
+                        float sky = max(0,key.y);
+                        float fill = lerp(.275,.105,smoothstep(.81,.96,sky));
+                        border -= .21 + fill*slope*sky;
+                        blur *= .56;
+                    }
+                    #if defined(BP_SURFACE_INK)
+                        else border -= .0325;
+                    #endif
                 #endif
-                float sun = lilTooningScale(_AAStrength, .5+.5*dot(n,key), border, max(.001,_ShadowBlur));
+                float sun = lilTooningScale(_AAStrength, .5+.5*dot(n,key), border, blur);
                 float weight = lerp(1,sun,_ShadowStrength);
                 #if defined(BP_SURFACE_INK) || defined(BP_NATIVE_ACCESSORY) || defined(BP_FACE_ATLAS)
-                    if (_UseCostumeShadowDetail > .5) weight *= shade.a;
+                    if (_UseCostumeShadowDetail > .5 || _UseShadowPalette > .5) weight *= shade.a;
+                #endif
+                #if defined(BP_SURFACE_INK)
+                    if (_AccessoryMatCapIntensity > 0) {
+                        float3 reflected = bpAccessoryReflection(lit,uv23.xy,n);
+                        // Keep the baked shadow palette's attenuation on each channel.
+                        shade.rgb *= reflected / max(lit, .001);
+                        lit = reflected;
+                    }
                 #endif
                 float3 baseColor = lerp(shade.rgb,lit,weight);
                 float3 col;
                 #if defined(BP_NATIVE_HAIR)
-                    float strands = 1;
-                    if (_HairUseDI > .5)
-                        strands = .25*(strandTap(uv01.zw,float2(-.375,-.125)) +
-                                       strandTap(uv01.zw,float2(.125,-.375)) +
-                                       strandTap(uv01.zw,float2(.375,.125)) +
-                                       strandTap(uv01.zw,float2(-.125,.375)));
-                    col = bpHair(lerp(shade.rgb,baseColor,strands));
-                    // Cool skylight in pale hair. Keep saturated dye and deep tones intact.
-                    float sky = smoothstep(.10,.55,min(col.r,min(col.g,col.b)));
-                    col *= 1 + float3(-.012,.030,.036)*sky;
-                    if (_HairUseHI > .5)
-                        col = lerp(col,1,saturate(highlightCoverage(uv23.xy,dot(n,view))));
+                    col = bpHairSurface(lit,shade.rgb,float4(uv01.zw,uv23.xy),dot(n,view),weight);
                 #elif defined(BP_NATIVE_IRIS)
-                    col = bpSkin(lit);
+                    col = (bpIris(lit) + float3(.002,.003,.006))
+                        * lerp(float3(.76,.78,1),float3(1.06,1,1),weight);
                 #elif defined(BP_NATIVE_LASH)
-                    col = bpCostume(lit);
+                    col = bpLash(lit) * lerp(float3(.86,.72,1),float3(1.48,1,1.05),weight);
                 #else
                     float height = mul(unity_WorldToObject,float4(pos,1)).y / max(_BPHeight,.001);
                     float h = saturate((height-.025)/.795);
@@ -205,21 +243,29 @@ Shader "BP Character Studio/lilToon Daylight" {
                     if (_UseCostumeShadowDetail > .5) {
                         col = bpCostume(baseColor)*lerp(float3(.50,.555,.67),float3(.99,1.08,1.04),h);
                         col += min(col,float3(.010,.014,.019))*h*h*weight;
-                        float bounce = saturate((lilLuminance(lit)-.14)/.68)*.32*h*h;
+                        // Both fabric masks use the linear albedo, matching Blender's
+                        // color-to-value conversion. lilLuminance scales white below 1 in Linear.
+                        float reflectance = dot(lit,float3(.2126,.7152,.0722));
+                        float bounce = saturate((reflectance-.14)/.68)*.32*h*h;
                         col = lerp(lerp(col*float3(.57,.57,.695),lit,bounce),col,weight);
-                        // Retain dark blue fabric folds without lifting black ink or clipping trim.
-                        float reflectance = lilLuminance(lit);
-                        col += float3(.0025,.003,.004) * smoothstep(.0,.06,reflectance)
-                             * (1-smoothstep(.06,.20,lilLuminance(col)));
+                        float sky = smoothstep(0,.11,reflectance) * (1-smoothstep(.17,.49,reflectance));
+                        col += lerp(float3(.010,.013,.019),float3(.022,.025,.026),weight) * h * sky;
+                        // Suppress fill on a painted crease separately from
+                        // the shadow cast by the turning surface.
+                        float mid = h*sky*smoothstep(.14,.30,reflectance);
+                        float back = mid*smoothstep(.27,.91,-dot(key.xz,view.xz)/max(length(key.xz),.32));
+                        col += float3(.001,.016,.014)*mid*(1-weight);
+                        col += float3(.014,.023,.040)*back;
+                        col *= lerp(1,float3(.16,.24,.37),back*(1-shade.a));
                     } else
                     #endif
                     {
-                        col = bpSkin(baseColor)*lerp(float3(.78,.82,.90),float3(1.045,1.05,1.05),h);
-                        col *= lerp(float3(.945,.93,.95),1,weight);
+                        col = bpSkin(baseColor)*lerp(float3(.78,.82,.90),float3(1.075,1.05,1.03),h);
+                        col *= lerp(float3(.865,.805,.83),1,weight);
                     }
                 #endif
                 #if defined(BP_SURFACE_INK)
-                    col = bpSkinSheen(col,uv23,n,view,key,sun.xxx);
+                    col = bpSkinSheen(col,uv23,n,view,key,weight.xxx);
                 #endif
                 col *= lightColor * _Color.rgb;
                 #if defined(BP_NATIVE_IRIS)
@@ -239,7 +285,7 @@ Shader "BP Character Studio/lilToon Daylight" {
                         float3 ts = earNormal(uv01.zw);
                         normal = tangent.xyz*ts.x + cross(n,tangent.xyz)*tangent.w*ts.y + n*ts.z;
                     }
-                    col = bpSurfaceInk(col,lit,uv23,normal,length(UnityWorldSpaceViewDir(pos)),1-sun);
+                    col = bpSurfaceInk(col,lit,uv23,uv01.zw,normal,length(UnityWorldSpaceViewDir(pos)),1-sun);
                 #elif defined(BP_FACE_ATLAS)
                     if (uv23.w < -7.5) {
                         float alpha = tex2Dbias(_BrowDI,float4(uv01.zw,0,-1)).a;
@@ -264,12 +310,200 @@ Shader "BP Character Studio/lilToon Daylight" {
                 fd.albedo = 1; \
                 fd.addLightColor = 0;
             #if defined(BP_NATIVE_ACCESSORY)
-                #define BEFORE_FOG fd.col.a = _AccessoryOpacity;
+                // Apply coverage after lilToon's opaque alpha test, before blending.
+                #define BEFORE_FOG fd.col.a = _AccessoryOpacity * lerp(1.0, tex2D(_AccessoryMask, input.uv01.zw).a, _AccessoryPunchThrough);
             #endif
             #include "Includes/lil_pass_forward.hlsl"
             ENDHLSL
         }
-        UsePass "BP Character Studio/PC Toon/BODY_CONTOUR"
-        UsePass "BP Character Studio/PC Toon/SHADOWCASTER"
+        // The original compositor can colour background pixels beside the body.
+        // Draw back faces displaced in projected pixels to reach that area on an avatar.
+        Pass {
+            Name "BODY_CONTOUR"
+            Tags { "LightMode"="ForwardBase" }
+            Cull Front
+            ZWrite Off
+            ZTest LEqual
+            CGPROGRAM
+            #pragma target 3.0
+            #pragma vertex contourVert
+            #pragma fragment contourFrag
+            #pragma shader_feature_local _ BP_SURFACE_INK BP_FACE_CONTOUR
+            #pragma multi_compile_fwdbase
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #include "UnityCG.cginc"
+            float _NativeCostumeUV, _UseCostumeShadowDetail, _AtlasOpaque;
+            #include "Lighting.cginc"
+            void incidentLight(half3 n, float3 worldPos, half atten, out half band, out half3 sky, out half3 key) {
+                float3 lightDir = UnityWorldSpaceLightDir(worldPos);
+                float ndl = dot(n,lightDir) * rsqrt(max(dot(lightDir,lightDir), 0.000001));
+                band = smoothstep(-0.05, 0.12, ndl);
+                sky = max(0, ShadeSH9(half4(n, 1)));
+                key = max(0, _LightColor0.rgb) * saturate(atten);
+                // Preserve the key's hue when an HDR light exceeds the diffuse white point.
+                key /= max(1.0h, max(key.r, max(key.g, key.b)));
+            }
+            void surfaceLighting(half3 n, half band, half3 sky, half3 key, out half3 paletteWeight, out half3 brightness) {
+                // SH's first-order coefficients encode the average incident direction.
+                // A uniform probe has no preferred direction and blends the two palettes.
+                float3 probeDir = unity_SHAr.xyz * .2126 + unity_SHAg.xyz * .7152 + unity_SHAb.xyz * .0722;
+                float probeBand = smoothstep(-.05, .05, dot(n, probeDir) / max(length(probeDir), .05));
+                half3 ambient = saturate(sky);
+                paletteWeight = key * band + (1 - key) * ambient * probeBand;
+                brightness = lerp(0.28h, 1.0h, saturate(ambient + (1 - ambient) * key * band));
+            }
+            #include "BPSurface.cginc"
+            #include "AutoLight.cginc"
+            sampler2D _MainTex, _ShadowTex;
+            half _Shade, _UseShadowPalette;
+            float4 _MainTex_ST;
+            float _Cutoff;
+            float _ClothContourDepth, _BPHeight;
+            struct ContourData {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                float2 widthDistance : TEXCOORD1;
+                float3 worldPos : TEXCOORD2;
+                half3 normal : TEXCOORD3;
+                UNITY_LIGHTING_COORDS(4,5)
+                UNITY_FOG_COORDS(6)
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+            ContourData contourVert(appdata_full v) {
+                ContourData o;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_OUTPUT(ContourData, o);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                #if defined(BP_SURFACE_INK) || defined(BP_FACE_CONTOUR)
+                float3 world = mul(unity_ObjectToWorld, v.vertex).xyz;
+                float distanceToEye = length(UnityWorldSpaceViewDir(world));
+                #if defined(BP_FACE_CONTOUR)
+                // Opaque face palettes use -4..-5 and -6..-7 in UV4.y.
+                // Leave the brow stencil (-8), eyes and accessories untouched.
+                bool face = v.texcoord3.y < -3 && v.texcoord3.y >= -7.5;
+                float width = face ? lineWidth(distanceToEye, float3(.005,3,60), float3(1.35,.86,.25)) : 0;
+                // Put the hull behind the recessed eye meshes and mouth.
+                float depth = .024;
+                #else
+                float width = v.texcoord3.y < 0 ? 0 : bpContourWidth(v.texcoord3.x, distanceToEye);
+                float depth = _ClothContourDepth;
+                #endif
+                o.pos = UnityWorldToClipPos(world);
+                o.worldPos = world;
+                o.normal = UnityObjectToWorldNormal(v.normal);
+                // Use the donor surface for shadow lookup, before the pixel displacement.
+                UNITY_TRANSFER_LIGHTING(o, v.texcoord1.xy);
+                float4 normalClip = mul(UNITY_MATRIX_VP, float4(o.normal, 0));
+                float2 pixels = _ScreenParams.xy;
+                #if defined(UNITY_SINGLE_PASS_STEREO)
+                pixels *= unity_StereoScaleOffset[unity_StereoEyeIndex].xy;
+                #endif
+                float2 projected = (normalClip.xy * o.pos.w - o.pos.xy * normalClip.w) * pixels;
+                float2 direction = projected * rsqrt(max(dot(projected, projected), 1e-12));
+                o.pos.xy += direction * (2 * width * o.pos.w) / pixels;
+                #if defined(BP_SURFACE_INK)
+                // Keep the inflated back face behind narrow ruffles. The
+                // clearance follows projected stroke width, capped by avatar size.
+                if (_UseCostumeShadowDetail > .5 && _BPLaceSkirt < .5 &&
+                    _AccessoryMatCapIntensity <= 0 && depth == 0) {
+                    float pixelSize = 2*abs(o.pos.w)/max(abs(UNITY_MATRIX_P._m11)*pixels.y,1e-5);
+                    depth = min(.00425*_BPHeight, 4.5*width*pixelSize);
+                }
+                #endif
+                // A folded lining can overtake the outer panel. Bias only the
+                // back-face outline in view space, leaving its pixel width intact.
+                if (depth > 0 && o.pos.w > 0) {
+                    float4 behind = UnityWorldToClipPos(world - UNITY_MATRIX_V[2].xyz * depth);
+                    o.pos.z = behind.z * (o.pos.w / behind.w);
+                }
+                o.widthDistance = float2(width, distanceToEye);
+                o.uv = _NativeCostumeUV > .5 ? v.texcoord2.xy : TRANSFORM_TEX(v.texcoord, _MainTex);
+                UNITY_TRANSFER_FOG(o, o.pos);
+                #else
+                o.pos = float4(0,0,0,1);
+                #endif
+                return o;
+            }
+            half4 contourFrag(ContourData i) : SV_Target {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                clip(i.widthDistance.x - .0001);
+                #if defined(BP_FACE_CONTOUR)
+                float3 ink = float3(.075,.0375,.04125);
+                #else
+                half4 pigment = tex2D(_MainTex, i.uv);
+                if (_AtlasOpaque < .5) clip(pigment.a - _Cutoff);
+                UNITY_LIGHT_ATTENUATION(atten, i, i.worldPos);
+                half3 n = normalize(i.normal), sky, key, paletteWeight, brightness;
+                half band;
+                incidentLight(n, i.worldPos, atten, band, sky, key);
+                surfaceLighting(n, band, sky, key, paletteWeight, brightness);
+                half4 shadowTexel = tex2D(_ShadowTex, i.uv);
+                if (_UseCostumeShadowDetail > .5 || _UseShadowPalette > .5) paletteWeight *= shadowTexel.a;
+                half3 shade = lerp(pigment.rgb * _Shade, shadowTexel.rgb, _UseShadowPalette);
+                float3 surface = lerp(shade, pigment.rgb, paletteWeight) * brightness;
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                surface = GammaToLinearSpace(surface);
+                #endif
+                float3 ink = bodyInk(pigment.rgb, i.widthDistance.y, atten < .3);
+                // Limit exterior contrast relative to the illuminated donor, in linear light.
+                // Keep the white skirt reference, with deeper warm ink on bare limbs.
+                const float3 luma = float3(.2126, .7152, .0722);
+                ink *= saturate(lerp(.33,.145,_BPBodySkin) * dot(surface, luma) / max(dot(ink, luma), 1e-6));
+                #endif
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                ink = LinearToGammaSpace(ink);
+                #endif
+                half4 color = half4(ink, 1);
+                UNITY_APPLY_FOG(i.fogCoord, color);
+                return color;
+            }
+            ENDCG
+        }
+        Pass {
+            Name "SHADOWCASTER"
+            Tags { "LightMode"="ShadowCaster" }
+            CGPROGRAM
+            #pragma target 3.0
+            #pragma vertex shadowVert
+            #pragma fragment shadowFrag
+            #pragma multi_compile_shadowcaster
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _ BP_NATIVE_IRIS BP_NATIVE_LASH
+            #include "UnityCG.cginc"
+            float _NativeCostumeUV, _AtlasOpaque;
+            struct ShadowVaryings {
+                V2F_SHADOW_CASTER;
+                float2 uv : TEXCOORD1;
+                float paletteTag : TEXCOORD2;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+            sampler2D _MainTex, _LashCoverage;
+            float4 _MainTex_ST;
+            half _Cutoff;
+            ShadowVaryings shadowVert(appdata_full v) {
+                ShadowVaryings o;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_OUTPUT(ShadowVaryings, o);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                #if defined(BP_NATIVE_LASH)
+                o.uv = v.texcoord1.xy;
+                #else
+                o.uv = _NativeCostumeUV > .5 ? v.texcoord2.xy : TRANSFORM_TEX(v.texcoord, _MainTex);
+                #endif
+                o.paletteTag = v.texcoord3.y;
+                TRANSFER_SHADOW_CASTER_NORMALOFFSET(o)
+                return o;
+            }
+            float4 shadowFrag(ShadowVaryings i) : SV_Target {
+                #if defined(BP_NATIVE_LASH)
+                clip(tex2D(_LashCoverage,i.uv).r - _Cutoff);
+                #elif !defined(BP_NATIVE_IRIS)
+                if (_AtlasOpaque < .5 && i.paletteTag >= -3) clip(tex2D(_MainTex,i.uv).a - _Cutoff);
+                #endif
+                SHADOW_CASTER_FRAGMENT(i)
+            }
+            ENDCG
+        }
     }
 }

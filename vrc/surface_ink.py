@@ -64,6 +64,31 @@ def upstream(socket):
             pending.extend(link.from_node for s in node.inputs for link in s.links)
 
 
+def accessory_matcap(tree, color, surface, dest, write_map):
+    """Move the generated camera-space overlay out of both temporary atlas bakes."""
+    mix = next((n for n in upstream(color) if n.type == "MIX_RGB"
+                and n.label == "Game armor MatCap · SP red" and not n.mute), None)
+    if not mix or not mix.inputs[1].is_linked:
+        return
+    sp = next((n.image for n in upstream(mix.inputs[0]) if n.type == "TEX_IMAGE"), None)
+    gain = next((n for n in upstream(mix.inputs[2]) if n.bl_idname == "ShaderNodeVectorMath"
+                 and n.operation == "SCALE" and not n.inputs["Scale"].is_linked), None)
+    if not sp or not gain or not gain.inputs[0].is_linked:
+        return
+    cap = gain.inputs[0].links[0].from_node
+    power = gain.inputs["Scale"].default_value
+    if cap.type != "TEX_IMAGE" or not cap.image or power <= 0:
+        return
+    slot = surface["slot"]
+    if not surface.get("accessoryMask"):
+        surface["accessoryMask"] = write_map(sp, dest, slot + "_SP")
+    surface["accessoryMatCap"] = write_map(cap.image, dest, slot + "_MatCap")
+    surface["matCapIntensity"] = power
+    base = mix.inputs[1].links[0].from_socket
+    for link in list(mix.outputs[0].links):
+        tree.links.new(base, link.to_socket)
+
+
 def skin_specular(mat, dest, write_map, cache):
     """Keep AvatarSkin's view-dependent SP input out of the diffuse atlas."""
     name = mat.name.lower()
@@ -106,6 +131,14 @@ def ink_material(tree, mesh, dest, slot, write_map, cache):
         kind = {"BP Ear Outline": "ear", "BP Body Outline": "body"}.get(aov.aov_name)
         if not kind or mesh.attributes.get("_BP_EAR_REGION" if kind == "ear" else "_BP_BODY_OUTLINE_UV") is None:
             continue
+        if kind == "ear":
+            # Legacy blends remove the attribute entirely. Newer ones retain
+            # Y for the albedo bake even when the outline channel is zero.
+            region = mesh.attributes["_BP_EAR_REGION"]
+            data = np.empty((len(region.data), 3), np.float32)
+            region.data.foreach_get("vector", data.ravel())
+            if not np.any(data[:, 0] > .5):
+                continue
         nodes = list(upstream(aov.inputs["Color"]))
         for node in nodes:
             if node.type == "MATH" and node.operation == "GREATER_THAN" and node.inputs[0].is_linked:
@@ -140,6 +173,41 @@ def oct_encode(v):
     p = v[:, :2] / scale
     folded = (1 - np.abs(p[:, ::-1])) * np.where(p < 0, -1, 1)
     return np.where(v[:, 2:3] < 0, folded, p)
+
+
+def accessory_edges(mesh, slots, weights, uv2):
+    """Store distances across a priority seam in the spare UV2 of reflective surfaces.
+
+    Derivatives cannot see the adjacent triangle across a hard split. The
+    original map UV stays in UV3. Only consider neighbours in the same slot.
+    """
+    from mathutils.bvhtree import BVHTree
+
+    for index, entry in enumerate(slots):
+        if not entry or not entry[0].get("accessoryMatCap"):
+            continue
+        faces = [p for p in mesh.polygons if p.material_index == index]
+        raised, trim = [], []
+        for face in faces:
+            corners = list(face.loop_indices)
+            uv2[corners] = 0
+            priority = weights[corners, 1]
+            if np.all(priority >= .5):
+                raised.append(tuple(face.vertices))
+            elif np.all(priority == 0):
+                trim.extend(corners)
+        if not raised or not trim:
+            continue
+        xyz = [v.co[:] for v in mesh.vertices]
+        surface = BVHTree.FromPolygons(xyz, raised)
+        distances = {}
+        for corner in trim:
+            vertex = mesh.loops[corner].vertex_index
+            if vertex not in distances:
+                distances[vertex] = surface.find_nearest(xyz[vertex])[-1]
+            if distances[vertex] is not None:
+                # Millimetres retain precision in half-float UV streams.
+                uv2[corner] = (distances[vertex] * 1000, 1)
 
 
 def streams(mesh, slots, atlas, source_width):

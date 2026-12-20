@@ -278,9 +278,8 @@ def mod_material_candidate(name):
         re.fullmatch(r"M_CH_(?:[FM]\d{3}_)?(?:bdu|bdl|cloak)_[\w-]+", name, re.I))
 
 
-def skeletal_materials(asset, model):
-    """Verify glTF placeholders and NPC variant slots against FSkeletalMaterial imports."""
-    from garment_asset import override_reference, package_exports
+def _skeletal_table(asset):
+    from garment_asset import package_exports
     from part_presets import names_from_header
     from player_parts import properties
     header = asset.read_bytes()
@@ -294,6 +293,62 @@ def skeletal_materials(asset, model):
     pos += 38
     if guid or flags != 1 or not 0 < count <= 256:
         raise ValueError("不支持的骨骼网格材质表布局")
+    return header, names, data, pos, count
+
+
+def disabled_sections(asset, model):
+    """Skip only disabled, unassigned UE4.27 costume sections exported as placeholders."""
+    _, _, data, table, count = _skeletal_table(asset)
+    mesh, = model["meshes"]
+    sections = mesh["primitives"]
+    if not 1 < len(sections) <= 256:
+        return set()
+    first = model["accessors"][sections[0]["indices"]]["count"]
+    # Match the whole LOD0 section table. A dummy slot by itself may be a
+    # missing MOD material, and physical mesh data need not be present.
+    pos = data.find(struct.pack("<IH", len(sections), 1), table + count * 40)
+    while pos >= 0 and struct.unpack_from("<II", data, pos + 8) != (0, first // 3):
+        pos = data.find(struct.pack("<IH", len(sections), 1), pos + 1)
+    if pos < 0:
+        return set()
+    pos += 4
+    hidden = set()
+    base = vertex = 0
+    for i, prim in enumerate(sections):
+        flags, slot, offset, triangles, _, _, _, start, mappings = struct.unpack_from(
+            "<HHIIIBIII", data, pos)
+        vertices = model["accessors"][prim["attributes"]["POSITION"]]["count"]
+        if (flags != 1 or slot >= count or offset != base or start != vertex
+                or not triangles or prim.get("mode", 4) != 4
+                or triangles * 3 != model["accessors"][prim["indices"]]["count"]
+                or mappings not in (0, vertices, 5 * vertices)):
+            return set()
+        # FMeshToMeshVertData, BoneMap, vertex metadata, FClothingSectionData,
+        # then the two arrays of FDuplicatedVerticesBuffer before bDisabled.
+        pos += 29 + mappings * 64
+        bones, = struct.unpack_from("<I", data, pos)
+        pos += 4 + 2 * bones
+        size, duplicates = struct.unpack_from("<I26xI", data, pos)
+        pos += 34 + 4 * duplicates
+        pairs, = struct.unpack_from("<I", data, pos)
+        pos += 4 + 8 * pairs
+        disabled, = struct.unpack_from("<I", data, pos)
+        pos += 4
+        if size != vertices or pairs != vertices or disabled not in (0, 1):
+            return set()
+        ref, = struct.unpack_from("<i", data, table + slot * 40)
+        name = model["materials"][prim["material"]].get("name", "")
+        if disabled and ref == 0 and name.startswith("dummy_material_"):
+            hidden.add(i)
+        base += 3 * triangles
+        vertex += vertices
+    return hidden if len(hidden) < len(sections) else set()
+
+
+def skeletal_materials(asset, model):
+    """Verify glTF placeholders and NPC variant slots against FSkeletalMaterial imports."""
+    from garment_asset import override_reference
+    header, names, data, pos, count = _skeletal_table(asset)
     slots = _section_slots(data, pos + count * 40, model, count)
     result = {}
     for index, slot in slots.items():

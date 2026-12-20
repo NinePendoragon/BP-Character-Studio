@@ -137,6 +137,9 @@ def composite_shift(tree, image, direction, sx, sy):
         _connect(tree, product.outputs[0], node.inputs["Displacement"])
         node.inputs["Interpolation"].default_value = "Anisotropic"
     else:
+        # 4.5 kept separate scale inputs but its direction is already XY.
+        if isinstance(direction, tuple):
+            direction = direction[:len(node.inputs[1].default_value)]
         for i, value in enumerate((direction, sx, sy), 1):
             _connect(tree, value, node.inputs[i])
     return node.outputs[0]

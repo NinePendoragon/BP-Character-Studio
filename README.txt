@@ -1,4 +1,10 @@
-蓝色协议角色还原工程 · Blender 4.4 / Windows
+蓝色协议角色还原工程 · Windows
+
+v0.1.11 稳定版 · 角色阴影、描边与服装透光
+- 调整刘海、耳后、下颚和后颈的阴影范围与边缘，改善侧光下的头颈衔接和描边。减少 Unity 拉远镜头时鼻梁和嘴周的暗纹。
+- 改善服装在侧光、逆光和高角度日光下的明暗。修复部分婚纱裙摆的黑点，恢复头纱的透光网纹。去掉部分袖口误显示的绿色条带，保留布料和骨骼数据。
+- Unity 和 VRChat PC 试穿包的 lilToon 日光着色器已内置描边与投影，无需 PC Toon。
+- 请从存档重新导出。Unity 用户请完整导入新试穿包并用新角色创建场景。单独使用日光扩展的用户也请更新扩展。已有模型和默认导出姿势保持原样，BP Pose Studio 无需重装。
 
 v0.1.10 稳定版 · 头发渐变图案
 - 修复散星、连续四角星和菱格等渐变图案被横向拉长的问题。主发、双马尾和接发会分别读取游戏材质里的重复次数和偏移量。
@@ -110,7 +116,7 @@ VRChat PC 试穿（测试功能）
 生成试穿包只需下方的 Blender、UModel、游戏资源和角色存档或已有的 Studio 角色 .blend。导入试穿时再准备 VRChat Creator Companion（VCC）、Windows PC Avatars 项目、Unity 2022.3.22f1 和 VRChat PC 客户端。参考工程使用 VRChat SDK - Avatars 3.10.6。可使用桌面模式。Unity 版本参见 https://creators.vrchat.com/sdk/upgrade/current-unity-version/
 导入 .unitypackage 时请保留所有着色器及编辑器脚本。导入多个包时，可在“打开导出的 VRChat 角色”中按名字、编号或包名里的六位短码搜索。核对时间、动作、视线和描边后，点击“创建角色”或“打开场景”。旧包可继续打开，需从存档重新导出才能显示角色名。
 新建角色使用 BP Character Studio/lilToon Daylight。项目缺少 lilToon 时，可在首次打开角色时选择离线安装包内的 2.4.1，也可以先用 VCC 安装。若有旧场景，请选择带 -lil- 的新目录。着色器加载失败时会停止创建并提示原因。
-已有场景请在 Hierarchy 选中角色根对象，点击 Tools → BP Character Studio → 着色 → lilToon 捏脸日光。同一菜单可切回 PC Toon。共享材质的实例会一起变化。
+捏脸日光自带身体描边和投影，无需 PC Toon。旧场景转换前请保留旧着色器，在 Hierarchy 选中角色根对象，点击 Tools → BP Character Studio → 着色 → lilToon 捏脸日光，将旧材质转为 lilToon。共享材质的实例会一起变化。
 勾选“同时生成 VRChat PC 试穿包”后，输出目录会同时保存 .blend 和 .unitypackage。需要动作菜单时再勾选“包含游戏动作包”。将试穿包导入 VCC 创建的 Windows PC Avatars 项目，在 Unity 中选择 Tools → BP Character Studio → 打开导出的 VRChat 角色，然后在 VRChat SDK 中执行 Build & Test。
 
 新版站姿按主题分组。「伸懒腰」在「站姿 → 日常」里。角色缺少专用片段时，导出器会查找完整的男女共用动作，走路和跑步也会查找共用片段。更新后请重新导出带动作的试穿包，在 Unity 里打开目录名含 -cmd2- 的新角色。已生成的旧场景保留原菜单。若旧 .blend 缺少游戏动作，请从存档重新导出。
@@ -123,7 +129,7 @@ VRChat PC 试穿（测试功能）
 
 首次使用（Windows x64）
 完整解压到可写目录，保留启动器旁的脚本和子目录。启动器使用 Windows PowerShell 和 WPF。游戏资源、存档及第三方程序需自行准备。
-1. 安装 Blender 4.4，已验证的版本为 4.4.1。官方版本目录 https://download.blender.org/release/Blender4.4/
+1. 推荐安装 Blender 4.4.1，其他已测版本见文首。官方版本目录 https://download.blender.org/release/Blender4.4/
 2. 将支持本机蓝色协议游戏包的 UModel Windows 压缩包完整解压，保留同目录 DLL。UE Viewer 项目页 https://www.gildor.org/en/projects/umodel
 3. 解压本工具，双击 BP-Character-Studio.exe 打开图形界面，或使用命令行入口 export-character.cmd。工具先查找 Blender 和 UModel；也可以把 umodel_win32 整个文件夹放在本工具目录下。未找到时，窗口会请你选择 blender.exe、umodel_64.exe 或 umodel.exe。可在 Windows 开始菜单右键 Blender，打开文件所在位置；若看到快捷方式，右键查看属性中的目标。
 4. 游戏包默认从工具旁边的游戏安装目录查找。如果工具放在别处，按提示进入游戏的 BLUEPROTOCOL\Content\Paks，任选一个 .pak。接下来选择本地角色存档 JSON。Blender 自带导出所需的 Python 环境。
@@ -134,7 +140,7 @@ VRChat PC 试穿（测试功能）
 选中 Character，在右侧扳手图标下展开“角色控制”，左右拖动“旋转 °”即可在 −180° 到 180° 之间旋转整个角色。输入 0 恢复原朝向。灯光保持固定，VRChat 转换会忽略此角度。旧模型需从存档重新导出。
 
 图形界面首次使用时默认勾选描边，以后记住上次导出的选择。头发染色烘焙采用原始 DI 和 ID 的最大有效尺寸。新生成的文件名以 -outline-on.blend 或 -outline-off.blend 结尾。打开模型，右侧修改器面板的“角色控制”里可切换“启用描边”，对材质预览和渲染同时生效。描边开关只控制所选游戏网格自带、且能解析原材质参数的独立描边面。每个部件使用自身描边材质的颜色、顶点权重和近景线宽。没有对应描边面的部件保留原表面和贴图。普通玩家发型使用 M_CH_Outline_har_C000 时，在 EEVEE 材质预览和渲染中按原材质的近、中、远距离线宽、顶点红通道和绿通道深度偏移绘制。镜头距离使用 Blender 世界坐标中的米数，特殊视场角和宽高比下线宽可能与游戏不同。其他材质仍使用近景线宽。鼻尖标记、睫毛和存档选定的痣作为五官细节保留。
-需要 Blender 4.4 和支持读取本机游戏包的 UModel。可用 BP_BLENDER、BP_UMODEL、BP_PAK_DIR、BP_ASSET_CACHE 指定位置。密钥从 BP_CHARACTER_KEY 或指向该游戏包目录的 FModel 配置读取。
+需要 Blender 和支持读取本机游戏包的 UModel。可用 BP_BLENDER、BP_UMODEL、BP_PAK_DIR、BP_ASSET_CACHE 指定位置。密钥从 BP_CHARACTER_KEY 或指向该游戏包目录的 FModel 配置读取。
 在线读取游戏包时，工具在 .c 下按包清单、大小、修改时间和包尾标识区分缓存。已有的 character-cache/pak-versions 缓存会继续复用。BP_ASSET_CACHE 可指定缓存根目录，新缓存写入其中的 .v 子目录。路径较长时先在短临时目录提取资源，再写回缓存。
 新文件默认在当前工作区显示材质预览。显卡加载较慢时可在运行导出器前设置 BP_PREVIEW=solid，打开后按 Z 切换。材质预览可查看睫毛透明边缘和头发着色。实体视图使用烘焙贴图，便于低负载编辑。角色物体为 Character，整套角色可以通过 Character root 移动。
 发型使用存档的部件、镜像及本体发色表。直线渐变按绑定姿势下的高度和原始曲线在表面计算。发束高度换算和高光强度为重建近似。下身组装优先检查本体部件的槽位占用，使用源网格的绑定姿势和顶点位置。皮肤使用 SpecularMap，衣服按材质类型合成底色，粗糙度依次读取服装实例和父材质，缺省为 0.5。服装 SP 贴图以非颜色数据读入，绿通道和游戏 SpecularIntensity 共同控制 Blender 反射强度。这是对游戏高光的近似。服装颜色、体型滑杆、妆容和游戏光照仍有还原差异。

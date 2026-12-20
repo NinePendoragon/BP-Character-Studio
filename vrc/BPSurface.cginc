@@ -1,4 +1,4 @@
-// Native UV maps and screen-space ink shared by PC Toon and the lilToon extension.
+// Native UV maps and screen-space ink for the lilToon extension.
 float lineWidth(float distanceToEye, float3 distances, float3 widths) {
     float2 t = saturate((distanceToEye-distances.xy)/max(distances.yz-distances.xy,1e-5));
     return widths.x + dot(t,widths.yz-widths.xy);
@@ -6,10 +6,19 @@ float lineWidth(float distanceToEye, float3 distances, float3 widths) {
 float bodyWidth(float weight, float distanceToEye) {
     return max(0, weight) * 2 * lineWidth(distanceToEye, float3(.005,3,60), float3(1,.4,.2));
 }
+float _AccessoryMatCapIntensity, _BPLaceSkirt;
 float3 bodyInk(float3 pigment, float distanceToEye, float shadow) {
     #if defined(UNITY_COLORSPACE_GAMMA)
     pigment = GammaToLinearSpace(pigment);
     #endif
+    if (_AccessoryMatCapIntensity > 0)
+        pigment = lerp(pigment,float3(.39,.26,.33),.9);
+    else if (_UseCostumeShadowDetail > .5) {
+        // Match the Blender ink donor on the original lace skirt.
+        float white = min(pigment.r,min(pigment.g,pigment.b));
+        float tint = .9 * (1 - _BPLaceSkirt * smoothstep(.4,.8,white));
+        pigment = lerp(pigment,float3(.16,.16,.215),tint);
+    }
     float farFactor = saturate(distanceToEye / 30);
     float strength = lerp(lerp(1.2, 1, farFactor), lerp(.6, 1, farFactor), shadow);
     return .5 * (float3(.04,.02,.022) * strength + saturate((pigment-.21)/.79) * (1-.5*shadow));
@@ -25,7 +34,39 @@ float3 bpAccessoryEmission(float2 uv) {
 }
 #endif
 
+#if defined(BP_SURFACE_INK)
+sampler2D _AccessoryMatCap;
+float3 bpAccessoryReflection(float3 pigment, float2 uv, float3 normal) {
+    // Match materials.upper_matcap. Use the view normal of the current eye.
+    float2 coord = mul((float3x3)UNITY_MATRIX_V,normal).xy*.5+.5;
+    float3 cap = tex2D(_AccessoryMatCap,clamp(coord,.001,.999)).rgb;
+    #if defined(UNITY_COLORSPACE_GAMMA)
+        cap = GammaToLinearSpace(cap);
+    #endif
+    float3 a = pow(saturate(pigment),1/2.2);
+    float3 b = pow(max(0,cap*_AccessoryMatCapIntensity),1/2.2);
+    float3 overlay = lerp(2*a*b,1-2*(1-a)*(1-b),step(.5,a));
+    return lerp(pigment,pow(max(overlay,0),2.2),tex2D(_AccessoryMask,uv).r);
+}
+#endif
+
+// Linear-light piecewise interpolation of toon_lighting.DAYLIGHT_CURVES.
+float3 bpRamp(float3 x, float2 a, float2 b) {
+    return saturate((x-a.x)/(b.x-a.x))*(b.y-a.y);
+}
+
 #if defined(BP_NATIVE_HAIR)
+float3 bpHair(float3 x) {
+    return bpRamp(x, float2(0.0, 0.0), float2(0.1, 0.05))
+        + bpRamp(x, float2(0.1, 0.05), float2(0.27, 0.182))
+        + bpRamp(x, float2(0.27, 0.182), float2(0.34, 0.297))
+        + bpRamp(x, float2(0.34, 0.297), float2(0.5, 0.528))
+        + bpRamp(x, float2(0.5, 0.528), float2(0.58, 0.603))
+        + bpRamp(x, float2(0.58, 0.603), float2(0.67, 0.692))
+        + bpRamp(x, float2(0.67, 0.692), float2(0.8, 0.745))
+        + bpRamp(x, float2(0.8, 0.745), float2(1.0, 0.86));
+}
+
 sampler2D _HairDI, _HairHI;
 float4 _HairDI_TexelSize, _HairHI_TexelSize, _HairFresnel;
 half _HairUseDI, _HairDISRGB, _HairUseHI, _HairIntensity;
@@ -43,10 +84,45 @@ float highlightCoverage(float2 uv, float facing) {
     float grazing = max(1.0 - saturate(facing), 0.0001);
     float fresnel = lerp(_HairFresnel.y, 1.0, pow(grazing, _HairFresnel.x));
     float shift = (1.0 - saturate(fresnel * _HairFresnel.z)) * _HairFresnel.w;
-    float2 offset = (start.gb - 0.5) * float2(256,-256) * _HairHI_TexelSize.xy;
+    float2 offset = (start.gb - 0.5) * float2(256,-256) * .45 * _HairHI_TexelSize.xy;
     // Keep the source footprint as the offset jumps between encoded islands.
     float4 end = tex2Dgrad(_HairHI, uv + offset * shift, ddx(uv), ddy(uv));
     return (start.a == end.a || end.a < 1e-7) ? end.r * _HairIntensity : 0.0;
+}
+float bpWarmKey() {
+    if (_WorldSpaceLightPos0.w != 0) return 0;
+    float3 key = _LightColor0.rgb;
+    #if defined(UNITY_COLORSPACE_GAMMA)
+        key = GammaToLinearSpace(key);
+    #endif
+    float peak = max(key.r,key.g);
+    float amber = min(key.r,1.8*key.g)-key.b;
+    return smoothstep(.26,.72,amber/max(.05,peak))*saturate(peak);
+}
+
+// DI mixes palettes in direct light. Retain the same painted strokes when
+// both endpoints collapse to the shade palette. All colors here are linear.
+float3 bpHairSurface(float3 lit, float3 shade, float4 uv, float facing, float weight) {
+    float strands = 1;
+    if (_HairUseDI > .5)
+        strands = .25*(strandTap(uv.xy,float2(-.375,-.125)) +
+                       strandTap(uv.xy,float2(.125,-.375)) +
+                       strandTap(uv.xy,float2(.375,.125)) +
+                       strandTap(uv.xy,float2(-.125,.375)));
+    float3 col = bpHair(lerp(shade,lit,weight*strands));
+    col = lerp(col,dot(col,float3(.2126,.7152,.0722)),.32*(1-weight));
+    col *= 1 - .31*(1-weight)*(1-strands);
+    col *= lerp(float3(.79,.86,1.02),float3(.987,1,1.045),weight);
+    float warmth = bpWarmKey();
+    float covered = 1-weight + weight*(1-strands)*.68;
+    col += (1-col)*col*float3(1.34,.91,.14)*warmth*covered;
+    col *= lerp(1,float3(1.02,.97,.94),warmth*weight);
+    if (_HairUseHI > .5) {
+        float mask = highlightCoverage(uv.zw,facing);
+        col = lerp(col,1,saturate(mask*lerp(1.22,.86,weight)));
+    }
+    float rim = (1-smoothstep(.14,.32,abs(facing))) * weight;
+    return lerp(col,float3(.96,.985,1),.64*rim);
 }
 #endif
 
@@ -93,7 +169,7 @@ float3 earNormal(float2 oct) {
     return normalize(n);
 }
 
-float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float3 lineNormal,
+float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float2 edge, float3 lineNormal,
                     float distanceToEye, float shadow) {
     bool ear = uv.w < -0.5;
 
@@ -122,6 +198,14 @@ float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float3 lineNormal,
     float depthEdge = depthGradient > inverseDepth * (priority+.3);
     float insideInk = 1-keep*continuity*continuity*(1-priorityEdge);
     float amount = ear ? 1-keep*continuity : (radius>0 ? max(insideInk,depthEdge) : 0);
+    if (!ear && _AccessoryMatCapIntensity > 0 && edge.y > .5 && radius > 0) {
+        // UV2.x is the distance to a raised facet in mm. At close range
+        // leave the metal visible between its inner and outer strokes.
+        float scale = length(unity_ObjectToWorld._m00_m10_m20);
+        float projection = abs(UNITY_MATRIX_P._m11)*.5*_ScreenParams.y;
+        float pixels = edge.x*.001*scale*projection / lerp(max(distanceToEye,.001),1,unity_OrthoParams.w);
+        amount = max(amount,.86*(1-smoothstep(radius,sobelStep,pixels)));
+    }
 
     float3 ink = ear ? _EarInk.rgb : bodyInk(pigment, distanceToEye, shadow);
     #if defined(UNITY_COLORSPACE_GAMMA)

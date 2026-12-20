@@ -182,6 +182,35 @@ class ModMeshTests(unittest.TestCase):
              patch("garment_asset.override_reference", side_effect=lambda h, n, r: refs[r]):
             return skeletal_materials(asset, model)
 
+    def disabled(self, *, flag=1, ref=0, first=0, named=False, broken=False, pairs=3):
+        from pak_mods import disabled_sections
+        # The placeholder is shared by two primitives. Only one is disabled.
+        def section(base, vertex, hidden, cloth, pair_count):
+            return (struct.pack("<HHIIIBIII", 1, 0, base, 1, 0, 1, 1, vertex, cloth)
+                    + bytes(cloth * 64) + struct.pack("<IH", 1, 7)
+                    + struct.pack("<IIh20xII", 3, 4, -1, 1, 0)
+                    + struct.pack("<I", pair_count) + bytes(8 * pair_count)
+                    + struct.pack("<I", hidden))
+        data = (struct.pack("<i36xI", ref, 2)
+                + section(0, first, flag, 0, pairs) + section(3, 3, 0, 3, 3))
+        model = dict(meshes=[dict(primitives=[
+            dict(material=0, indices=i, attributes={"POSITION": 2}) for i in range(2)])],
+            materials=[dict(name="M_CH_visible" if named else "dummy_material_5")],
+            accessors=[dict(count=3), dict(count=6 if broken else 3), dict(count=3)])
+        with patch("pak_mods._skeletal_table", return_value=(None, None, data, 0, 1)):
+            return disabled_sections(None, model)
+
+    def test_disabled_null_section_is_not_a_missing_material_or_a_cloth_binding(self):
+        self.assertEqual(self.disabled(), {0})
+        for options in (dict(flag=0), dict(flag=2), dict(ref=-1), dict(ref=1), dict(named=True)):
+            with self.subTest(**options):
+                self.assertEqual(self.disabled(**options), set())
+
+    def test_disabled_section_requires_complete_matching_lod(self):
+        for options in (dict(first=1), dict(broken=True), dict(pairs=2)):
+            with self.subTest(**options):
+                self.assertEqual(self.disabled(**options), set())
+
     def test_recover_external_slot_by_render_section(self):
         with tempfile.TemporaryDirectory() as tmp:
             asset, data, model = self.fixture(tmp)

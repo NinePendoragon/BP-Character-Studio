@@ -190,11 +190,18 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         folder.mkdir(parents=True,exist_ok=True)
         package = extract([asset.stem],folder,umodel(),PAK_DIR).get(asset.stem)
         if package:
+            from pak_mods import disabled_sections
+            try:
+                hidden_helpers = disabled_sections(package, model)
+                if hidden_helpers:
+                    print(f"{asset.stem}：排除原版禁用的空材质分区 {sorted(hidden_helpers)}", flush=True)
+            except (KeyError, ValueError, IndexError, OSError, struct.error) as exc:
+                warn(f"{asset.stem}：无法核对禁用分区：{exc}")
             try:
                 garments = read_clothing(package)
                 if garments:
                     raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
-                    hidden_helpers = helper_sections(model,raw,garments)
+                    hidden_helpers.update(helper_sections(model,raw,garments))
             except (KeyError,ValueError,IndexError,OSError,struct.error) as exc:
                 warn(f"{asset.stem}：无法确认布料辅助网格：{exc}")
     recovered = {}
@@ -670,6 +677,9 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
         mask_covered_cloth(body)
     outlines_enabled = os.environ.get("BP_OUTLINE", "0") == "1"
+    if body_ink_materials:
+        from body_post import bind_face_coverage
+        bind_face_coverage(body, bpy.context.view_layer)
     add_outline_switch(body, outlines_enabled, turn_root=body.parent)
     from ear_post import CONTROL, composite_ears
     ear_pass = bpy.context.view_layer.aovs.get(CONTROL) is not None

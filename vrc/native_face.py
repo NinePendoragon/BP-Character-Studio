@@ -72,12 +72,32 @@ class FaceSurface:
         transforms = self.skin_matrices(deltas)
         return np.einsum("vk,vkij,vj->vi", self.weights, transforms[self.indices, :3], self.positions)
 
+    def set_neutral_normals(self, indices, directions, axes):
+        """Pull a neutral direction back through the same binds used by expressions."""
+        transforms = self.skin_matrices({})[:, :3, :3]
+        skin = np.einsum("vk,vkij->vij", self.weights[indices], transforms[self.indices[indices]])
+        target = directions @ axes.T
+        source = np.linalg.solve(skin, target[..., None])[..., 0]
+        self.normals[indices] = source / np.maximum(np.linalg.norm(source, axis=1, keepdims=True), 1e-12)
+
     def posed_normals(self, deltas, axes):
         transforms = self.skin_matrices(deltas)[:, :3, :3]
         # Skin the authored normal with the same eight influences as the position.
         n = np.einsum("vk,vkij,vj->vi", self.weights, transforms[self.indices], self.normals)
         n = n @ np.linalg.inv(axes).T
         return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+
+
+def face_palette_tags(shadow_blue, jaw, vertices, polygons, start=0.):
+    """Keep a single visibility mode per polygon, even on triangulated n-gons."""
+    # The shadow atlas also contains transparent gutters. A minified lookup
+    # must not introduce occlusion on skin outside the actual neck seam.
+    # A positive distance field below the shader's first threshold is
+    # still fully lit. Preserve the zero threshold for older blends.
+    occluded = jaw[vertices].max(axis=1) > start
+    affected = np.unique(polygons[occluded])
+    tag = np.where(np.isin(polygons, affected), -4., -6.)
+    return tag[:, None] - shadow_blue
 
 
 def face_corner_palette(triangles, pixels, *, byte_srgb=False):
@@ -207,7 +227,31 @@ def allocate_face_charts(uv, face_mask, size):
     return result
 
 
-def set_fbx_shape_normals(tree, positions, mapping, surface, poses):
+def _set_ear_normals(mesh, count, ids, directions):
+    """Redirect just the selected FBX corners. Other faces can share a normal index."""
+    def child(node, tag):
+        return next(e for e in node.elems if e.id == tag)
+
+    layer = child(mesh, b"LayerElementNormal")
+    normals = child(layer, b"Normals")
+    indices = child(layer, b"NormalsIndex")
+    corners = np.asarray(child(mesh, b"PolygonVertexIndex").props[0])
+    corners = np.where(corners < 0, ~corners, corners)
+    old = np.asarray(normals.props[0]).reshape(-1, 3)
+    index = np.array(indices.props[0], dtype=np.int32, copy=True)
+    if index.shape != corners.shape:
+        raise ValueError("FBX 法线索引与面角数量不一致")
+    lookup = np.full(count, -1, dtype=np.int32)
+    lookup[ids] = len(old) + np.arange(len(ids))
+    mapped = lookup[corners]
+    changed = mapped >= 0
+    index[changed] = mapped[changed]
+    indices.props[0] = index
+    normals.props[0] = np.concatenate((old, directions.astype(old.dtype))).ravel()
+    print(f"VRChat ear lighting: {len(ids)} vertices, {changed.sum()} corners", flush=True)
+
+
+def set_fbx_shape_normals(tree, positions, mapping, surface, poses, ear_normals=None):
     """Replace Blender's zero-filled FBX shape normals, including normal-only motion."""
     def child(node, tag):
         return next(e for e in node.elems if e.id == tag)
@@ -232,6 +276,8 @@ def set_fbx_shape_normals(tree, positions, mapping, surface, poses):
             control = np.asarray(child(by_id[owner], b"Vertices").props[0]).reshape(-1, 3)
             if control.shape != positions.shape or not np.allclose(control, positions, atol=1e-6, rtol=0):
                 raise ValueError("FBX 面部控制点与原始形态键次序不一致")
+            if ear_normals is not None:
+                _set_ear_normals(by_id[owner], len(control), *ear_normals)
             checked.add(owner)
         normal_delta = surface.posed_normals(poses[label]["deltas"], axes) - neutral
         delta = np.zeros_like(positions, dtype=float)

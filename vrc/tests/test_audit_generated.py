@@ -75,7 +75,6 @@ class UnityAuditTest(unittest.TestCase):
         self.root = self.root / "Assets"
         self.root.mkdir()
         self.put("BPDaylight.lilcontainer", "", "d")
-        self.put("BPToon.shader", "", "e")
         self.root = self.root / "Avatar"
         self.put("TryOn.unity", "m_SourcePrefab: {fileID: 100100000, guid: " + "a"*32 + ", type: 3}")
         self.put("Avatar.fbx.meta", "")

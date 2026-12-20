@@ -78,6 +78,24 @@ def reconnect_mod_controls(bones, sources, mapping, mesh, driver):
         print(f"VRChat {part.name}：按原始骨骼约束恢复 MOD 骨架连接", flush=True)
 
 
+def _ear_lighting(mesh, surface, mapping):
+    """Carry the Blender lighting correction into both FBX normals and pose deltas."""
+    region = mesh.attributes.get("bp_ear_light")
+    if region is None:
+        return
+    selected, source, axes = mapping
+    mask = np.empty(len(mesh.vertices), dtype=bool)
+    region.data.foreach_get("value", mask)
+    take = mask[selected]
+    if not take.any():
+        return
+    directions = np.empty((len(mask), 3), dtype=np.float32)
+    mesh.attributes["bp_face_normal"].data.foreach_get("vector", directions.ravel())
+    ids = selected[take]
+    surface.set_neutral_normals(source[take], directions[ids], axes)
+    return ids, directions[ids]
+
+
 def convert_rig(body, live_cloth=False, garment_recipe=None):
     """Reuse the Studio pose skeleton including saved proportions and finger pivots."""
     from mathutils import Matrix
@@ -416,13 +434,14 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
                 corners = slice(face.loop_start, face.loop_start + face.loop_total)
                 highlight_uv[corners] = native_layers[uv][corners]
     if ink:
-        from surface_ink import streams
+        from surface_ink import accessory_edges, streams
         widths = np.ones(len(mesh.loops), np.float32)
         if len(mesh.uv_layers) > 2:
             source_uv = np.empty((len(mesh.loops),2), np.float32)
             mesh.uv_layers[1].uv.foreach_get("vector", source_uv.ravel())
             widths = source_uv[:,0]
         weights, ear_normals, ears = streams(mesh, slots, atlas_name, widths)
+        accessory_edges(mesh, slots, weights, native_layers[original])
         native_layers[original][ears] = ear_normals[ears]
     for name in list(mesh.uv_layers.keys()):
         if name != atlas_name:
@@ -489,6 +508,8 @@ def separate_outline(obj, dest):
     flags.data.foreach_get("value", selected)
     if not selected.any():
         return None
+    tint = next((list(mat.diffuse_color[:3]) for mat in mesh.materials
+                 if mat and "_skin_" in mat.name.lower() and "_fac_" in mat.name.lower()), None)
     # The near displacement and winding are already present on the game's hull.
     # Keep the hull out of the colour bake. Rejoin it before native facial shapes are built.
     previous = set(bpy.context.scene.objects)
@@ -535,6 +556,21 @@ def separate_outline(obj, dest):
             mesh.loops.foreach_get("vertex_index", vertices)
             rgb = rgb[vertices]
         weights[:] = rgb[:, :2]
+        patches = mesh.attributes.get("bp_face_regions")
+        if tint is not None and patches and patches.domain == "POINT" and bpy.context.scene.get("bp_native_face_skin"):
+            regions = np.empty((len(mesh.vertices), 3), np.float32)
+            patches.data.foreach_get("vector", regions.ravel())
+            corners = np.empty(len(mesh.loops), np.int32)
+            mesh.loops.foreach_get("vertex_index", corners)
+            # R is a 0..1 width. Tag whole jaw and mouth triangles in
+            # separate UV ranges without changing their displacement.
+            region = -regions[corners, 2]
+            marked = (region == 1) | (region == 2)
+            weights[marked, 0] += 2 * region[marked]
+            starts = np.empty(len(mesh.polygons), np.int32)
+            mesh.polygons.foreach_get("loop_start", starts)
+            for slot in np.unique(remapped.ravel()[marked[starts]]):
+                entries[int(slot)]["faceTint"] = tint
     for name in list(mesh.uv_layers.keys()):
         mesh.uv_layers.remove(mesh.uv_layers[name])
     mesh.uv_layers.new(name="BP_Ink_RG", do_init=False).uv.foreach_set("vector", weights.ravel())
@@ -589,12 +625,21 @@ def pack_atlas(mesh, original, atlas, size):
         quad.select_set(True)
         for loop in quad.loops:
             loop[dst].uv = loop.vert.co.xy
-            loop[dst].select = loop[dst].select_edge = True
+        # Newer Blender versions keep UV selection on the BMesh elements.
+        if hasattr(quad, "uv_select_set"):
+            quad.uv_select_set(True)
+        else:
+            for loop in quad.loops:
+                loop[dst].select = loop[dst].select_edge = True
         for face in faces:
             face.select = False
         charts[index] = quad, loops, (points - lo) / (hi - lo)
         remaining_faces -= len(faces)
     if charts:
+        if hasattr(bm, "uv_select_flush_mode"):
+            if bpy.context.scene.tool_settings.use_uv_select_sync:
+                bm.uv_select_sync_from_mesh()
+            bm.uv_select_flush_mode()
         bmesh.update_edit_mesh(mesh)
     # Blender 4.4 can stall packing a rectangle with a lone triangle in CONVEX mode.
     shape = "AABB" if charts and remaining_faces <= 1 else "CONVEX"
@@ -609,6 +654,23 @@ def pack_atlas(mesh, original, atlas, size):
         bmesh.update_edit_mesh(mesh)
         bpy.ops.mesh.select_all(action="SELECT")
     return [mesh.materials[i].name for i in charts]
+
+
+def wire_atlas_masks(tree, color, alpha, opacity, visibility):
+    """Connect coverage (R) and shadow visibility (G) to the mask emission."""
+    channels = tree.nodes.new("ShaderNodeCombineColor")
+    channels.mode = "RGB"
+    for i, source in enumerate((alpha, visibility)):
+        if source is None:
+            channels.inputs[i].default_value = opacity if i == 0 else 1.
+            continue
+        if source.type in {"RGBA", "VECTOR"}:
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            split.mode = "RGB"
+            tree.links.new(source, split.inputs[0])
+            source = split.outputs[0]
+        tree.links.new(source, channels.inputs[i])
+    tree.links.new(channels.outputs[0], color)
 
 
 def bake(obj, dest):
@@ -659,12 +721,13 @@ def bake(obj, dest):
     outputs = []
     shadow_sockets = []
     garment_visibility = {}
+    jaw_start = {}
     used = {obj.material_slots[p.material_index].material for p in mesh.polygons}
     hair_materials = {}
     accessories = {}
     eyes = {}
     opaque_face = set()
-    from surface_ink import atlas_opaque, ink_material, skin_specular
+    from surface_ink import accessory_matcap, atlas_opaque, ink_material, skin_specular
     ink, ink_maps, skin_maps = {}, {}, {}
     face_skin = set()
     if face_points is not None:
@@ -733,6 +796,15 @@ def bake(obj, dest):
                         brow_image = split.inputs[0].links[0].from_node.image
                         brow_color = list(fold.inputs[1].default_value[:3])
         if mat in used:
+            # Both sides of the neck seam need the same atlas visibility.
+            # The ear and jaw have their own materials, separate from body DI.
+            jaw = tree.nodes.get("BP jaw visibility")
+            if jaw is not None:
+                garment_visibility[tree] = jaw.outputs[0]
+                if jaw.inputs[1].is_linked:
+                    band = jaw.inputs[1].links[0].from_node
+                    if band.type == "MAP_RANGE" and band.label == "Nape shadow":
+                        jaw_start[mat] = band.inputs["From Min"].default_value
             surface = ink_material(tree, mesh, dest, f"BP_Post_{len(ink)}", write_native_map, ink_maps)
             if surface and mat.get("bp_enpc_ink"):
                 surface["npcCostumeInk"] = True
@@ -742,7 +814,11 @@ def bake(obj, dest):
                 effects = json.loads(mat["bp_accessory_effects"])
                 effects["slot"] = surface["slot"] if surface else f"BP_Accessory_{len(accessories)}"
                 mask = next((n.image for n in tree.nodes if n.label == "BP Specular mask"), None)
-                if mask and (any(effects["glow"]) or any(effects["glow2"])):
+                if effects.get("punchThrough"):
+                    if not mask:
+                        raise ValueError(f"{mat.name} 缺少镂空面料的 SP 贴图")
+                    effects["shadowDetail"] = tree.nodes.get("BP garment shadow visibility") is not None
+                if mask and (effects.get("punchThrough") or any(effects["glow"]) or any(effects["glow2"])):
                     effects["accessoryMask"] = write_native_map(mask, dest, effects["slot"] + "_SP")
                 if surface:
                     # An opaque luminous ornament has one FBX slot for both ink and SP emission.
@@ -752,6 +828,8 @@ def bake(obj, dest):
                     # The dedicated pass controls coverage for translucent accessories.
                     alpha, opacity = None, 1.
             if mat.get("bp_accessory_family"):
+                if surface and "bodyDI" in surface:
+                    accessory_matcap(tree, color, surface, dest, write_native_map)
                 detail = tree.nodes.get("BP garment shadow visibility")
                 if detail is not None:
                     garment_visibility[tree] = detail.outputs[0]
@@ -773,6 +851,8 @@ def bake(obj, dest):
                 if detail is not None and "bodyDI" in surface:
                     garment_visibility[tree] = detail.outputs[0]
                     surface["shadowDetail"] = True
+                    if mat.get("bp_lace_skirt"):
+                        surface["laceSkirt"] = True
                 elif "bodyDI" in surface:
                     surface.update(skin_specular(mat, dest, write_native_map, skin_maps))
                 ink[mat] = surface
@@ -827,40 +907,30 @@ def bake(obj, dest):
     for _, _, _, _, tex in outputs:
         tex.image = shadow_image
     emit()
+    # Both masks use the same UV, sampling and dilation. Bake them once into
+    # linear R/G channels. Preserve the former red-channel read for RGB inputs
+    # (including filtered lashes) instead of converting them to luminance.
+    mask = bpy.data.images.new("Coverage and shadow visibility", size, size, is_data=True)
+    for tree, color, alpha, opacity, tex in outputs:
+        tex.image = mask
+        wire_atlas_masks(tree, color, alpha, opacity, garment_visibility.get(tree))
+        tree.nodes.active = tex
+    emit()
+    masks = np.empty_like(rgba)
+    mask.pixels.foreach_get(masks)
+    rgba[3::4] = masks[::4]
     if garment_visibility:
         shadow_rgba = np.empty_like(rgba)
         shadow_image.pixels.foreach_get(shadow_rgba)
-        visibility = bpy.data.images.new("Garment shadow visibility", size, size, is_data=True)
-        for tree, color, _, _, tex in outputs:
-            tex.image = visibility
-            for link in list(color.links):
-                tree.links.remove(link)
-            color.default_value = (1, 1, 1, 1)
-            if tree in garment_visibility:
-                tree.links.new(garment_visibility[tree], color)
-        emit()
-        values = np.empty_like(rgba)
-        visibility.pixels.foreach_get(values)
-        shadow_rgba[3::4] = values[::4]
+        shadow_rgba[3::4] = masks[1::4]
         shadow_image.pixels.foreach_set(shadow_rgba)
         shadow_image.update()
-        del shadow_rgba, values
-        bpy.data.images.remove(visibility)
+        del shadow_rgba
+    del masks
+    bpy.data.images.remove(mask)
     shadow_image.filepath_raw = str(dest / "AvatarShadow.png")
     shadow_image.file_format = "PNG"
     shadow_image.save()
-    mask = bpy.data.images.new("Coverage", size, size, is_data=True)
-    for tree, color, alpha, opacity, tex in outputs:
-        tex.image = mask
-        for link in list(color.links):
-            tree.links.remove(link)
-        color.default_value = (opacity, opacity, opacity, 1)
-        if alpha:
-            tree.links.new(alpha, color)
-    emit()
-    coverage = np.empty_like(rgba)
-    mask.pixels.foreach_get(coverage)
-    rgba[3::4] = coverage[::4]
     image.pixels.foreach_set(rgba)
     image.update()
     image.filepath_raw = str(dest / "Avatar.png")
@@ -879,7 +949,7 @@ def bake(obj, dest):
         mesh.uv_layers[original].uv.foreach_get("vector", native)
         corners = indices.reshape(-1,3)
         fixed = recover_opaque_uvs(triangles, native.reshape(-1,2)[corners],
-                                   coverage[::4].reshape(size, size), groups)
+                                   rgba[3::4].reshape(size, size), groups)
         changed = np.any(fixed != triangles, axis=(1,2))
         if changed.any():
             coords.reshape(-1,2)[corners[changed]] = fixed[changed]
@@ -890,17 +960,28 @@ def bake(obj, dest):
                      if slot.material in opaque_face and slot.material not in (ink.keys() | eyes.keys() | hair_materials.keys())]
         ids = np.concatenate(protected) if protected else []
         if len(ids):
-            from native_face import face_corner_palette
+            from native_face import face_corner_palette, face_palette_tags
             shadows = np.empty_like(rgba)
             shadow_image.pixels.foreach_get(shadows)
-            face_palette = (corners[ids].ravel(),
-                            face_corner_palette(fixed[ids], rgba.reshape(size,size,4), byte_srgb=not image.is_float).reshape(-1,3),
-                            face_corner_palette(fixed[ids], shadows.reshape(size,size,4), byte_srgb=not shadow_image.is_float).reshape(-1,3))
+            lit = face_corner_palette(fixed[ids], rgba.reshape(size, size, 4), byte_srgb=not image.is_float)
+            shade = face_corner_palette(fixed[ids], shadows.reshape(size, size, 4), byte_srgb=not shadow_image.is_float)
+            jaw = mesh.attributes.get("bp_jaw_shadow")
+            if jaw is not None:
+                occlusion = np.empty(len(mesh.vertices), dtype=np.float32)
+                jaw.data.foreach_get("value", occlusion)
+                polygons = np.empty(len(mesh.loop_triangles), dtype=np.int32)
+                mesh.loop_triangles.foreach_get("polygon_index", polygons)
+                starts = np.array([jaw_start.get(slot.material, 0.) for slot in obj.material_slots], dtype=np.float32)
+                shade[:, :, 2] = face_palette_tags(shade[:, :, 2], occlusion, verts.reshape(-1, 3)[ids],
+                                                   polygons[ids], starts[material_ids[ids]])
+            else:
+                # Older blends have no vertex mask. Preserve their baked visibility.
+                shade[:, :, 2] = -4 - shade[:, :, 2]
+            face_palette = corners[ids].ravel(), lit.reshape(-1, 3), shade.reshape(-1, 3)
     finish_atlas_mesh(obj, atlas_name, original, hair_materials, dest, eyes, ink, accessories)
     if face_palette is not None:
         loops, lit, shade = face_palette
         values = np.column_stack((lit, shade))
-        values[:,5] = -4 - values[:,5]
         for channel in range(3):
             if len(mesh.uv_layers) <= channel + 1:
                 mesh.uv_layers.new(name=f"BP_Palette_{channel}", do_init=False)
@@ -1117,13 +1198,14 @@ def main(destination=None, command_pack=False):
                 positions = np.empty((len(ids), 3), dtype=np.float32)
                 obj.data.vertices.foreach_get("co", positions.ravel())
                 mapping = face_mapping(ids, positions, surface.neutral, surface.outlines)
+                ear_normals = _ear_lighting(obj.data, surface, mapping)
                 original_uv = brow_ink_uvs(glb)
                 brow_uv = {int(i): original_uv[j] for i, j in zip(*mapping[:2]) if j in original_uv}
                 recipe_file = Path(__file__).with_name("NativeFacePoses.json")
                 recipe = matching_face_recipe(recipe_file) if recipe_file.is_file() else prepare(scene)
                 poses = recipe["poses"]
                 bake_face_shapes(obj, rig, poses, stage, (surface, *mapping))
-                normal_bake = positions, mapping, surface, poses
+                normal_bake = positions, mapping, surface, poses, ear_normals
             else:
                 bake_face_shapes(obj, rig, face_pose_channels(body, rig), stage)
             if command_pack:
@@ -1181,7 +1263,6 @@ def main(destination=None, command_pack=False):
             copy2(scripts / "Editor" / "BPFaceMenu.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPCommandLibrary.cs", stage / "Editor")
             copy2(scripts / "Editor" / "BPMouthPlayback.cs", stage / "Editor")
-            copy2(scripts / "BPToon.shader", stage)
             copy2(scripts / "BPSurface.cginc", stage)
             copy2(scripts / "BPDaylight.lilcontainer", stage)
             copy2(scripts / "jp.lilxyzw.liltoon-2.4.1.zip", stage / "Editor" / "lilToon-2.4.1.bytes")

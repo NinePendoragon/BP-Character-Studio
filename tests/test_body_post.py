@@ -154,14 +154,12 @@ class BodyOutlineTests(unittest.TestCase):
         np.testing.assert_allclose(data, [[1., .5, 0.]] * 3)
         self.assertFalse(self.accessory("accessory1", [mat], hull=[1,1,1])[0])
 
-    def test_partial_body_coverage_does_not_add_ink_at_the_jaw(self):
+    def _coverage_scene(self):
         try:
             import bpy
         except ImportError:
             self.skipTest("Requires Blender")
-        import tempfile
-        from pathlib import Path
-        from body_post import ALBEDO, CONTROL, NORMAL, composite_body
+        from body_post import ALBEDO, CONTROL, NORMAL
 
         scene = bpy.data.scenes.new("Outline coverage test")
         self.addCleanup(bpy.data.scenes.remove, scene)
@@ -183,6 +181,80 @@ class BodyOutlineTests(unittest.TestCase):
         self.addCleanup(bpy.data.objects.remove, obj, do_unlink=True)
         scene.collection.objects.link(obj)
         scene.camera = obj
+        return scene, layer
+
+    def test_face_profile_and_body_silhouette_follow_outline_switch(self):
+        scene, layer = self._coverage_scene()
+        import bpy
+        import tempfile
+        from pathlib import Path
+        from blender_nodes import scene_compositor, set_modifier_input
+        from body_post import bind_face_coverage, bind_material, composite_body
+        from character_outline import add_outline_switch
+
+        scene.eevee.taa_render_samples = 16
+        scene.camera.data.type = "ORTHO"
+        scene.camera.data.ortho_scale = 2
+        mesh = bpy.data.meshes.new("Silhouette")
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        # Two half-planes with the same subpixel edge, face above clothing.
+        mesh.from_pydata([(x, y + dy, -2) for dy in (0, -1)
+                          for x, y in ((-1, 0), (.02, 0), (.02, 1), (-1, 1))],
+                         [], [(0, 1, 2, 3), (4, 5, 6, 7)])
+        body = bpy.data.objects.new("Silhouette", mesh)
+        scene.collection.objects.link(body)
+        self.addCleanup(bpy.data.objects.remove, body, do_unlink=True)
+        for name in ("M_CH_skin_test_fac", "Coat"):
+            mat = bpy.data.materials.new(name)
+            self.addCleanup(bpy.data.materials.remove, mat, do_unlink=True)
+            mat.use_nodes = True
+            mesh.materials.append(mat)
+        mesh.polygons[1].material_index = 1
+        ids = mesh.attributes.new("bp_face_vertex_id", "INT", "POINT")
+        ids.data.foreach_set("value", [1, 2, 3, 4, 0, 0, 0, 0])
+        weights = mesh.attributes.new(WEIGHTS, "FLOAT_VECTOR", "CORNER")
+        weights.data.foreach_set("vector", [0., 0., 0.] * 4 + [.75, .5, 0.] * 4)
+        self.assertTrue(bind_material(mat, None))
+        bind_face_coverage(body, layer)
+        add_outline_switch(body, True)
+        mod = body.modifiers["角色控制"]
+        self.addCleanup(bpy.data.node_groups.remove, mod.node_group, do_unlink=True)
+        key = mod.node_group.interface.items_tree["启用描边"].identifier
+        composite_body(scene, layer)
+        tree = scene_compositor(scene)
+        group = next(n for n in tree.nodes if n.type == "GROUP")
+        self.addCleanup(bpy.data.node_groups.remove, group.node_tree, do_unlink=True)
+        # White underlay isolates the actual coverage and depth passes.
+        tree.links.remove(group.inputs["Image"].links[0])
+        group.inputs["Image"].default_value = (1, 1, 1, 1)
+        with tempfile.TemporaryDirectory() as folder:
+            for enabled in (True, False):
+                set_modifier_input(mod, key, enabled)
+                body.update_tag()
+                bpy.context.view_layer.update()
+                scene.render.filepath = str(Path(folder) / f"rim-{enabled}.exr")
+                bpy.ops.render.render(scene=scene.name, write_still=True)
+                image = bpy.data.images.load(scene.render.filepath)
+                try:
+                    red = np.array(image.pixels[:]).reshape(32, 32, 4)[:, :, 0]
+                    for y in (8, 24):
+                        row = red[y]
+                        self.assertAlmostEqual(row[20], 1, places=3)
+                        self.assertAlmostEqual(row[10], 1, places=3)
+                        if enabled:
+                            self.assertLess(row[16], .8)
+                            self.assertTrue(.1 < row[17] < .99)
+                        else:
+                            np.testing.assert_allclose(row[12:20], 1, atol=.001)
+                finally:
+                    bpy.data.images.remove(image)
+
+    def test_partial_body_coverage_does_not_add_ink_at_the_jaw(self):
+        scene, layer = self._coverage_scene()
+        import bpy
+        import tempfile
+        from pathlib import Path
+        from body_post import ALBEDO, CONTROL, NORMAL, composite_body
         composite_body(scene, layer)
         from blender_nodes import scene_compositor
         tree = scene_compositor(scene)

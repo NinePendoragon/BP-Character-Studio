@@ -140,7 +140,7 @@ def preview_filter(data, width, height):
 def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
          height_setting=170.0, range_setting=15.0, shadows=None, outfit=False, hair_mesh=None, highlight_uv="",
          switches=(0,0,0,0), iris=False, game_upper=False, vertex_color="", hair_transform=None, pixels_only=False,
-         fabric_tint=False, preview=False):
+         fabric_tint=False, preview=False, skirt=False):
     import bpy
     name = mat.name
     source = bpy.data.images.load(str(maps["Base Color"]),check_existing=True)
@@ -278,6 +278,8 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         if "MatCap" in maps and "Specular mask" in maps:
             upper_matcap(tree, shader, node, maps, name)
         if detail is not None:
+            if skirt:
+                mat["bp_lace_skirt"] = True
             upper_shadow_detail(tree, maps, name, vertex_color)
         tree.nodes.active = node
     if shadows is not None and shader:

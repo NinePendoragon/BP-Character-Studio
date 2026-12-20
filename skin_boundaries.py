@@ -114,6 +114,52 @@ def protected_inner_edges(scene):
 
 
 _ANCHOR = "bp_skin_face_anchor"
+_NECK_ANCHOR = "bp_skin_neck_anchor"
+
+
+def _neck_pair(weights):
+    """Accept only the same two joints with at most one byte of weight rounding."""
+    if not weights or set(weights[0]) not in ({"Neck_J", "Head_J"}, {"Neck_J__offset", "Head_J__offset"}):
+        return False
+    return all(row.keys() == weights[0].keys() for row in weights) and all(
+        np.ptp([row[name] for row in weights]) <= 1/255 + 1e-6 for name in weights[0])
+
+
+def _mark_neck(ends, key):
+    if {obj["bp_slot"] for obj, _ in ends} != {"upper", "head_back"}:
+        return
+    weights = [{obj.vertex_groups[g.group].name: g.weight for g in obj.data.vertices[i].groups
+                if g.weight > 0} for obj, i in ends]
+    if not _neck_pair(weights):
+        return
+    donor = min((i, obj.name) for obj, i in ends if obj["bp_slot"] == "upper")
+    for obj, i in ends:
+        attrs = obj.data.attributes
+        attr = attrs.get(_NECK_ANCHOR) or attrs.new(_NECK_ANCHOR, "INT", "POINT")
+        attr.data[i].value = key if (i, obj.name) == donor else -key
+
+
+def _align_neck(body):
+    # After joining, identically named joints on different rigs have separate
+    # proxy bones. Share the donor's proxies as well as its exact bind position.
+    mesh = body.data
+    attr = mesh.attributes.get(_NECK_ANCHOR)
+    if attr is None:
+        return
+    ids = np.empty(len(mesh.vertices), np.int32)
+    attr.data.foreach_get("value", ids)
+    mesh.attributes.remove(attr)
+    donors = {ids[i]: int(i) for i in np.flatnonzero(ids > 0)}
+    for i in np.flatnonzero(ids < 0):
+        source = mesh.vertices[donors[-ids[i]]]
+        target = mesh.vertices[int(i)]
+        target.co = source.co
+        for group in [g.group for g in target.groups if g.weight > 0]:
+            body.vertex_groups[group].remove([int(i)])
+        for group, weight in [(g.group, g.weight) for g in source.groups if g.weight > 0]:
+            body.vertex_groups[group].add([int(i)], weight, "REPLACE")
+    mesh.update()
+    print(f"Aligned {np.count_nonzero(ids < 0)} split neck vertices at {len(donors)} seam points", flush=True)
 
 
 def _mark_face_anchors(records, clusters):
@@ -124,7 +170,7 @@ def _mark_face_anchors(records, clusters):
             return obj.vertex_groups[groups[0].group].name
         return None
 
-    for cluster in clusters:
+    for key, cluster in enumerate(clusters, 1):
         ends = []
         for part, corners in cluster:
             obj, loops = records[part][:2]
@@ -132,8 +178,11 @@ def _mark_face_anchors(records, clusters):
                 indices = {obj.data.loops[int(loops[i])].vertex_index for i in corners}
                 ends.extend((obj, i) for i in indices)
         face = [(obj, i) for obj, i in ends if obj["bp_slot"] == "face_surface"]
+        if not face:
+            _mark_neck(ends, key)
+            continue
         bones = {rigid_head(obj, i) for obj, i in ends}
-        if not face or len(bones) != 1 or bones.pop() not in {"Head_J", "Head_J__offset"}:
+        if len(bones) != 1 or bones.pop() not in {"Head_J", "Head_J__offset"}:
             continue
         obj, index = face[0]
         ids = obj.data.attributes.get("bp_face_vertex_id")
@@ -149,6 +198,7 @@ def _mark_face_anchors(records, clusters):
 
 def align_face_seams(body):
     """Share the exact bind position and proxy bone without welding UVs or face IDs."""
+    _align_neck(body)
     mesh = body.data
     anchors = mesh.attributes.get(_ANCHOR)
     if anchors is None:

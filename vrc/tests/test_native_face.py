@@ -1,10 +1,28 @@
+import importlib.util
 import unittest
 from types import SimpleNamespace
 
 import numpy as np
 
 from vrc.native_face import face_mapping, recover_opaque_uvs
-from vrc.surface_ink import atlas_opaque, continuous_leg_uv, outline_topology, skin_specular
+from vrc.surface_ink import atlas_opaque, continuous_leg_uv, ink_material, outline_topology, skin_specular
+
+
+class EarInkTest(unittest.TestCase):
+    def test_shading_without_ink_does_not_export_ear_outline_maps(self):
+        class RegionData:
+            def __len__(self):
+                return 2
+
+            def foreach_get(self, key, out):
+                assert key == "vector"
+                out[:] = [0, 1, 1, 0, 0, 0]
+
+        tree = SimpleNamespace(nodes=[SimpleNamespace(bl_idname="ShaderNodeOutputAOV",
+                                                     aov_name="BP Ear Outline")])
+        for attrs in ({}, {"_BP_EAR_REGION": SimpleNamespace(data=RegionData())}):
+            mesh = SimpleNamespace(attributes=attrs)
+            self.assertIsNone(ink_material(tree, mesh, None, 0, None, {}))
 
 
 class SkinSpecularTest(unittest.TestCase):
@@ -65,6 +83,51 @@ class SkinSpecularTest(unittest.TestCase):
 
 
 class AtlasCoverageTest(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+    def test_pack_leg_rectangle_with_and_without_sync(self):
+        import bpy
+        from vrc.export import pack_atlas, select
+
+        settings = bpy.context.scene.tool_settings
+        original_sync = settings.use_uv_select_sync
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                mesh = bpy.data.meshes.new("Leg packing")
+                obj = bpy.data.objects.new(mesh.name, mesh)
+                bpy.context.collection.objects.link(obj)
+                materials = [bpy.data.materials.new(name) for name in ("M_CH_skin_M000_bdl_000", "Top")]
+                try:
+                    settings.use_uv_select_sync = sync
+                    mesh.from_pydata([(x, y, 0) for x in (0, 1, 3, 4) for y in (0, 1)], [],
+                                     [(0, 1, 2), (1, 3, 2), (4, 5, 6), (5, 7, 6)])
+                    for mat in materials:
+                        mesh.materials.append(mat)
+                    mesh.polygons[2].material_index = mesh.polygons[3].material_index = 1
+                    uv = mesh.uv_layers.new(name="Original")
+                    panel = np.array([(.02, .02), (.42, .02), (.02, .42),
+                                      (.42, .02), (.42, .42), (.02, .42)], np.float32)
+                    uv.uv.foreach_set("vector", np.vstack((panel, panel + .5)).ravel())
+                    mesh.uv_layers.active = mesh.uv_layers.new(name="Atlas")
+                    select(obj)
+                    bpy.ops.object.mode_set(mode="EDIT")
+                    bpy.ops.mesh.select_all(action="SELECT")
+                    self.assertEqual(pack_atlas(mesh, "Original", "Atlas", 4096), [materials[0].name])
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                    packed = np.empty((12, 2), np.float32)
+                    mesh.uv_layers["Atlas"].uv.foreach_get("vector", packed.ravel())
+                    leg, top = packed[:6], packed[6:]
+                    self.assertTrue(np.all((packed >= -1e-4) & (packed <= 1.0001)))
+                    self.assertTrue(np.all(np.ptp(leg, axis=0) > .2))
+                    self.assertTrue(np.any((leg.max(0) < top.min(0)) | (top.max(0) < leg.min(0))))
+                finally:
+                    if obj.mode == "EDIT":
+                        bpy.ops.object.mode_set(mode="OBJECT")
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                    bpy.data.meshes.remove(mesh)
+                    for mat in materials:
+                        bpy.data.materials.remove(mat)
+                    settings.use_uv_select_sync = original_sync
+
     def test_leg_uv_joins_the_projected_seam_with_the_same_area(self):
         native = np.array([[[0., 0.], [1., 0.], [0., 1.]],
                            [[0., 1.], [1., 0.], [1., 1.]]])
@@ -196,6 +259,32 @@ class NativeFaceTest(unittest.TestCase):
         self.assertAlmostEqual(abs(np.linalg.det(edges)), 256.)
         self.assertTrue(np.all((0 <= result) & (result <= 1)))
 
+    def test_face_palette_preserves_jaw_and_never_interpolates_between_tags(self):
+        from vrc.native_face import face_palette_tags
+
+        # A quad and a clean triangle share an edge. Only the first half
+        # of the quad touches the seam, but both halves need its tag.
+        triangles = np.array([[0, 1, 2], [1, 3, 2], [1, 4, 3]])
+        polygons = np.array([8, 8, 13])
+        blue = np.array([[0., .2, .9], [.2, 1., .9], [.2, .3, 1.]])
+        jaw = np.array([.01, 0., 0., 0., 0.])
+        encoded = face_palette_tags(blue, jaw, triangles, polygons)
+        clear = encoded < -5.5
+        np.testing.assert_array_equal(clear, [[False]*3, [False]*3, [True]*3])
+        self.assertTrue((encoded >= -7).all() and (encoded <= -4).all())
+        np.testing.assert_allclose(np.where(clear, -6., -4.) - encoded, blue)
+        np.testing.assert_allclose(face_palette_tags(blue, jaw*0, triangles, polygons), -6. - blue)
+
+    def test_nape_threshold_keeps_lit_cheeks_off_the_shadow_atlas(self):
+        from vrc.native_face import face_palette_tags
+
+        triangles = np.array([[0, 1, 2], [1, 3, 2], [1, 4, 3]])
+        jaw = np.array([.5, .486, .3, .2, .6])
+        starts = np.array([.486, .486, .8])
+        blue = np.zeros((3, 3))
+        tags = face_palette_tags(blue, jaw, triangles, np.arange(3), starts)
+        np.testing.assert_array_equal(tags, [[-4]*3, [-6]*3, [-6]*3])
+
     def test_palette_taps_stay_on_opaque_surface_near_an_island_boundary(self):
         from vrc.native_face import face_corner_palette
         pixels = np.zeros((32,32,4))
@@ -253,6 +342,39 @@ class NativeFaceTest(unittest.TestCase):
             blinking.elems[1].props[0][0] = float('nan')
             with self.assertRaisesRegex(ValueError, "E_close_01"):
                 write_face_normals(tree, fbx, target)
+
+    def test_ear_normals_only_redirect_selected_fbx_corners(self):
+        from vrc.native_face import _set_ear_normals
+
+        def node(name, value=None, children=()):
+            return SimpleNamespace(id=name, props=[value], elems=children)
+
+        corners = node(b"PolygonVertexIndex", [0, 1, ~2, 2, 3, ~0])
+        normals = node(b"Normals", [1., 0., 0., 0., 1., 0.])
+        indices = node(b"NormalsIndex", [0, 0, 0, 1, 1, 1])
+        layer = node(b"LayerElementNormal", children=(normals, indices))
+        mesh = node(b"Geometry", children=(corners, layer))
+        _set_ear_normals(mesh, 4, np.array([2]), np.array([[0., 0., 1.]]))
+        np.testing.assert_array_equal(indices.props[0], [0, 0, 2, 2, 1, 1])
+        np.testing.assert_array_equal(normals.props[0].reshape(-1, 3), np.eye(3))
+
+    def test_local_lighting_roundtrips_mixed_binds_and_follows_expression(self):
+        from vrc.native_face import FaceSurface
+
+        surface = FaceSurface.__new__(FaceSurface)
+        surface.indices = np.array([[0, 1], [0, 1]])
+        surface.weights = np.array([[.3, .7], [.6, .4]])
+        surface.normals = np.array([[0., 1., 0.], [0., 1., 0.]])
+        axes = np.array([[0., -2., 0.], [2., 0., 0.], [0., 0., 2.]])
+        bind = np.array([np.eye(4), np.diag([1., 2., .8, 1.])])
+        turn = np.eye(4)
+        turn[:2, :2] = [[0., -1.], [1., 0.]]
+        surface.skin_matrices = lambda pose: turn @ bind if pose else bind
+        target = np.array([[.6, 0., -.8]])
+        surface.set_neutral_normals(np.array([0]), target, axes)
+        np.testing.assert_allclose(surface.posed_normals({}, axes)[0], target[0])
+        np.testing.assert_allclose(surface.posed_normals({"turn": True}, axes)[0], [0., .6, -.8])
+        np.testing.assert_equal(surface.normals[1], [0., 1., 0.])
 
     def test_rotation_updates_normals_even_at_a_stationary_control_point(self):
         from vrc.native_face import FaceSurface

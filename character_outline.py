@@ -124,11 +124,26 @@ def add_outline_switch(body, enabled, *, turn_root=None):
     link(source.outputs[option.name], switch.inputs["Switch"])
     off_geometry = clean.outputs["Geometry"]
     from body_post import WEIGHTS as BODY_WEIGHTS
-    for name in (EAR_REGION, BODY_WEIGHTS):
-        if body.data.attributes.get(name) is None:
-            continue
+    if body.data.attributes.get(EAR_REGION) is not None:
+        # Preserve the ear's skin mask in Y. A second shader attribute can
+        # displace the face normal on meshes near EEVEE's attribute limit.
+        region = nodes.new("GeometryNodeInputNamedAttribute")
+        region.data_type = "FLOAT_VECTOR"
+        region.inputs["Name"].default_value = EAR_REGION
+        gate = nodes.new("ShaderNodeVectorMath")
+        gate.operation = "MULTIPLY"
+        gate.inputs[1].default_value = (0., 1., 1.)
+        link(region.outputs["Attribute"], gate.inputs[0])
+        store = nodes.new("GeometryNodeStoreNamedAttribute")
+        store.data_type = "FLOAT_VECTOR"
+        store.domain = "POINT"
+        store.inputs["Name"].default_value = EAR_REGION
+        link(off_geometry, store.inputs["Geometry"])
+        link(gate.outputs[0], store.inputs["Value"])
+        off_geometry = store.outputs["Geometry"]
+    if body.data.attributes.get(BODY_WEIGHTS) is not None:
         remove = nodes.new("GeometryNodeRemoveAttribute")
-        remove.inputs["Name"].default_value = name
+        remove.inputs["Name"].default_value = BODY_WEIGHTS
         link(off_geometry, remove.inputs["Geometry"])
         off_geometry = remove.outputs["Geometry"]
     link(off_geometry, switch.inputs["False"])

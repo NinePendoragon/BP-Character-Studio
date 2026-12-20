@@ -276,12 +276,13 @@ def package_path(folder, identity):
 
 
 def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_gaze=False, identity=None):
-    from vrc.package_tryon import ROOT, write_assets
+    from vrc.package_tryon import ROOT, DAYLIGHT_ASSETS, write_assets
     # Use the same script GUIDs as the earlier trial, with independent model data.
     assets = {ROOT + "/Editor/" + p.name: p for p in (HERE / "Editor").glob("*.cs")
               if p.name not in {"BPCharacterOneTryOn.cs", "BPRefreshLegacyAssets.cs"}}
-    for pattern in ("*.shader", "*.cginc", "*.lilcontainer", "*.lilblock"):
-        assets.update({ROOT + "/" + p.name: p for p in HERE.glob(pattern)})
+    # An in-place upgrade may leave obsolete shaders in the installation directory.
+    for name in DAYLIGHT_ASSETS:
+        assets[ROOT + "/" + name] = HERE / name
     label = identity["label"] if identity else "".join(c if c.isalnum() or c in "-_" else "_" for c in model_name[:22])
     mode = "actions" if (stage / "Editor/Commands.json").exists() else "model"
     # Unity reopens an existing TryOn scene without rebuilding its mesh or Cloth.
@@ -289,7 +290,10 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
     ink = read(stage / "SurfaceInk.json")["materials"] if (stage / "SurfaceInk.json").is_file() else []
-    if any(row.get("npcCostumeInk") for row in ink):
+    if any(row.get("accessoryMatCap") for row in ink):
+        # Older materials baked a static reflection into both atlas palettes.
+        surface = "surface27"
+    elif any(row.get("npcCostumeInk") for row in ink):
         # Older TryOn scenes have no separate NPC costume slots or outline UVs.
         surface = "surface26"
     elif any(row.get("accessoryInk") for row in ink):
@@ -351,6 +355,10 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     # A previously generated PC Toon scene skips material creation on reopen.
     # Keep pre-label TryOn scenes intact when reconverting the same .blend.
     revision = "-mat" if identity else ""
+    # Existing TryOn materials lack the face contour keyword. Give the same
+    # source blend a fresh scene and preserve any edits to the original.
+    if (stage / "Outline.json").is_file():
+        revision += "-face"
     if mode == "actions" and read(stage / "Editor/Commands.json").get("commandRevision") == 2:
         # Avoid reopening a scene with old command menus and locomotion.
         revision += "-cmd2"

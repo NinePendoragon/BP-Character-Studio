@@ -12,6 +12,8 @@ from tempfile import NamedTemporaryFile
 
 ROOT = "Assets/BPCharacterStudio/Character1Preview"
 HERE = Path(__file__).resolve().parent
+DAYLIGHT_ASSETS = ("BPNativeOutline.shader", "BPGlasses.shader", "BPSurface.cginc",
+                   "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
 VERSION = "0.1.1-preview.27"
 
 
@@ -42,12 +44,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
         "Editor/BPExportPicker.cs": HERE / "Editor/BPExportPicker.cs",
         "Editor/BPStableGaze.cs": HERE / "Editor/BPStableGaze.cs",
-        "BPNativeOutline.shader": HERE / "BPNativeOutline.shader",
-        "BPGlasses.shader": HERE / "BPGlasses.shader",
-        "BPToon.shader": HERE / "BPToon.shader",
-        "BPSurface.cginc": HERE / "BPSurface.cginc",
-        "BPDaylight.lilcontainer": HERE / "BPDaylight.lilcontainer",
-        "lilCustomShaderDatas.lilblock": HERE / "lilCustomShaderDatas.lilblock",
+        **{name: HERE / name for name in DAYLIGHT_ASSETS},
     }
     with model.open("rb") as stream:
         if stream.read(7) != b"BLENDER":

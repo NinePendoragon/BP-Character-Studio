@@ -15,12 +15,18 @@ class NosePatchShadingTest(unittest.TestCase):
         normals = np.float32([[0, 0, 1]] * 3 + [[0, .6, .8]] * 4)
         colors = np.ones((7, 4), np.float32)
         colors[3:, 2] = 0
-        for gap, expected in ((0, 3), (.01, 0)):
+        for rim, center, expected in ((.0005, .0006, 3), (-.000029, .0006, 3),
+                                      (-.0001, .0006, 0), (.0005, -.000029, 0),
+                                      (.0005, .0106, 0)):
             verts = points.copy()
-            verts[6, 2] += gap
+            verts[3, 2] = rim
+            verts[6, 2] = center
             work = normals.copy()
+            coverage = np.zeros(len(work), np.float32)
             self.assertEqual(match_nose_patch_rim(
-                {"POSITION": verts, "NORMAL": work, "_BP_FACE_COLOR": colors}, faces), expected)
+                {"POSITION": verts, "NORMAL": work, "_BP_FACE_COLOR": colors}, faces, coverage=coverage), expected)
+            np.testing.assert_array_equal(coverage[:3], 0)
+            np.testing.assert_array_equal(coverage[3:], 1 if expected else 0)
             np.testing.assert_array_equal(work[:3], normals[:3])
             np.testing.assert_array_equal(work[6], normals[6])
             np.testing.assert_array_equal(work[3:6], normals[:3] if expected else normals[3:6])

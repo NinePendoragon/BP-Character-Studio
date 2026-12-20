@@ -12,15 +12,18 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.10](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.10/BP-Character-Studio-v0.1.10.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.10)
+[Windows x64 stable v0.1.11](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.11/BP-Character-Studio-v0.1.11.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.11)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Fixed horizontal stretching in scattered stars, repeating four-point stars and diamonds. Hair sections, twin tails and extensions now use the repeat counts and offsets from their own game materials.
-- Studio reads gradient height and range from your save. To fine-tune them in Blender, adjust `BP Hair Height` and `BP Hair Range` in the hair material’s Shader Editor. Both use centimeters. Check the result in Material Preview or Rendered mode. The baked texture in Solid mode stays unchanged.
-- **Re-export from your save** to apply the fix. Existing `.blend` files remain unchanged. You can keep your installed BP Pose Studio add-on and Unity daylight extension.
+- Refined shadows and outlines around the bangs, ears, jaw and neck. Reduced dark marks near the nose and mouth when zooming out in Unity.
+- Adjusted side, back and overhead lighting on clothing. Fixed dark specks on affected wedding skirts, restored translucent lace on veils and removed stray green sleeve bands while preserving cloth and skinning data.
+- The lilToon Daylight shader in Unity and VRChat PC packages now includes its own outline and shadow passes. PC Toon is no longer required.
+- **Re-export from your save.** In Unity, import the complete new package and create a scene from the new avatar. If you use the standalone Daylight extension, update it too. Existing files and the default export pose stay unchanged. You can keep BP Pose Studio installed.
+
+We verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 
 ## Requirements
 
@@ -43,9 +46,9 @@ The download excludes game assets, saves, keys and third-party software. **Blend
 - Create an **Avatars** project with [VRChat Creator Companion (VCC)](https://vcc.docs.vrchat.com/). Target Windows PC and install VRChat SDK – Avatars.
 - The reference project uses **Unity 2022.3.22f1** with the Avatars and Base SDKs at **3.10.6**. These versions may help diagnose compatibility issues. Check [VRChat’s supported Unity version](https://creators.vrchat.com/sdk/upgrade/current-unity-version/) before setting up your project.
 - Install the VRChat PC client for local testing. Desktop mode works without a headset. Quest and Android have not been tested.
-- Import the entire package. Daylight uses the contour and shadow passes from PC Toon.
+- Import the entire package. Daylight includes its own contour and shadow passes. Keep the dedicated lens and native outline shaders.
 - New avatars use **BP Character Studio/lilToon Daylight**. If [lilToon](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) is missing, you can install the bundled 2.4.1 offline in `Packages/jp.lilxyzw.liltoon` when opening the avatar, or install it through VCC first. Creation stops if Daylight fails to load. Choose the new export folder containing `-lil-` to avoid reopening an older scene.
-- Existing scenes keep their materials. After importing the new package, select the avatar root in the Hierarchy and choose **Tools → BP Character Studio → 着色 → lilToon 捏脸日光**. Use the same menu to switch back to PC Toon. This affects all instances sharing those materials. Lenses and native outlines retain their dedicated shaders. World lighting, fog and post-processing affect the final colors.
+- Existing scenes keep their materials. After importing the new package, select the avatar root in the Hierarchy and choose **Tools → BP Character Studio → 着色 → lilToon 捏脸日光**. Keep the old shader installed until you have converted any legacy PC Toon materials. This affects all instances sharing those materials. Lenses and native outlines retain their dedicated shaders. World lighting, fog and post-processing affect the final colors.
 
 ## First export
 
@@ -210,7 +213,7 @@ Packages with accessories include `Accessories.json`. After scene creation, chec
 | Slow export | First exports and animation baking take longer. Disable the animation pack to check appearance first. Later runs reuse cached assets. Outfit changes can reuse animations or body curves when rigs match. |
 | Timeline advances but the character stays still | Check that the animation pack was included. Select `Character Pose` and choose a continuous body action. `Face ·` entries are single-frame poses. |
 | No avatar after Unity import | Use the Tools command above to create the scene. If it is missing, check the first red compiler error in the Console. |
-| PC Toon unavailable or Build & Test fails | Check the PC target, Avatars SDK, Unity version and imported shaders. Read the first specific error in the SDK Builder and Console. |
+| lilToon Daylight unavailable or Build & Test fails | Check the PC target, Avatars SDK, Unity version and imported shaders. Read the first specific error in the SDK Builder and Console. |
 
 Choose **Log and feedback → Save report** to create a feedback archive. Including the save is optional. Check local paths before posting logs. Keep keys and private saves out of public reports.
 

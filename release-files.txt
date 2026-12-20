@@ -96,7 +96,6 @@ vrc/native_face.py
 vrc/package_tryon.py
 vrc/surface_ink.py
 vrc/cloth_export.py
-vrc/BPToon.shader
 vrc/BPSurface.cginc
 vrc/BPDaylight.lilcontainer
 vrc/jp.lilxyzw.liltoon-2.4.1.zip

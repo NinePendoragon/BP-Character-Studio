@@ -104,11 +104,18 @@ def displacement_tree(reference, simulated, influences, namespace, particle_coun
     radius = attr("bp_max_distance","FLOAT")
     displaced = within(sample(geometry(simulated),pos,index),pos,radius)
     if backstop:
-        endpoint = node("FunctionNodeIntegerMath")
-        endpoint.operation = "ADD"
-        link(index,endpoint.inputs[0])
-        endpoint.inputs[1].default_value = particle_count
-        normal = vec("NORMALIZE",vec("SUBTRACT",sample(ref,pos,endpoint.outputs[0]),pos))
+        if hasattr(bpy.types, "FunctionNodeIntegerMath"):
+            add = node("FunctionNodeIntegerMath")
+            add.operation = "ADD"
+            link(index,add.inputs[0])
+            add.inputs[1].default_value = particle_count
+            endpoint = add.outputs[0]
+        else:
+            # Blender 4.2. Indices of both particle layers must fit exactly in float32.
+            if 2 * particle_count > 2**24:
+                raise ValueError("Cloth particle indices exceed Blender 4.2 precision")
+            endpoint = math_node("ADD",index,particle_count)
+        normal = vec("NORMALIZE",vec("SUBTRACT",sample(ref,pos,endpoint),pos))
         center = vec("SUBTRACT",pos,vec("SCALE",normal,attr("bp_backstop_distance","FLOAT")))
         outward = vec("SUBTRACT",displaced,center)
         distance = vec("LENGTH",outward)
