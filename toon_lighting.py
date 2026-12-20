@@ -670,6 +670,27 @@ def _daylight_group(role, *, fabric=False):
         else:
             low, high = (.50, .555, .67, 1), (.99, 1.08, 1.04, 1)
             shade = (.57, .57, .695, 1)
+        if fabric:
+            # Only near-white albedo has *all* three channels high. Keep the
+            # authored dye, the cooler hem and the original gain on dark cloth.
+            channels = new("ShaderNodeSeparateColor")
+            channels.location = (-1680, -390)
+            link(entry.outputs["Albedo"], channels.inputs[0])
+            floor = channels.outputs[0]
+            for i in (1, 2):
+                minimum = new("ShaderNodeMath")
+                minimum.operation, minimum.location = "MINIMUM", (-1670 + i*190, -400)
+                link(floor, minimum.inputs[0])
+                link(channels.outputs[i], minimum.inputs[1])
+                floor = minimum.outputs[0]
+            pale = new("ShaderNodeMapRange")
+            pale.label, pale.location = "Pale cloth", (-1090, -390)
+            pale.interpolation_type = "SMOOTHSTEP"
+            pale.inputs["From Min"].default_value = .49
+            pale.inputs["From Max"].default_value = .82
+            link(floor, pale.inputs[0])
+            high = mix("Neutral upper cloth", (-840, -370), high, (1.058,)*3 + (1.,),
+                       pale.outputs[0], "MIX")
         fill = mix("Height tint", (-580, -20), low, high, level, "MIX")
         color = mix("Vertical falloff", (-350, 350), color, fill)
         light = entry.outputs["Light"]
@@ -820,6 +841,25 @@ def _daylight_group(role, *, fabric=False):
     rgb.location = (-210, -430)
     link(white.outputs[0], rgb.inputs[0])
     light = _curve(group, rgb.outputs[0], IRRADIANCE, "Scene illumination", (80, -410))
+    if fabric:
+        # The blue sky and the per-channel response can turn white fabric
+        # cyan on undersides. Preserve luminance and strongly colored lights.
+        hsv = new("ShaderNodeSeparateColor")
+        hsv.mode, hsv.location = "HSV", (450, -1000)
+        link(light, hsv.inputs[0])
+        neutral = new("ShaderNodeMapRange")
+        neutral.label, neutral.location = "Neutral sky", (660, -1040)
+        neutral.interpolation_type = "SMOOTHSTEP"
+        neutral.inputs["From Min"].default_value = .20
+        neutral.inputs["From Max"].default_value = .40
+        neutral.inputs["To Min"].default_value = 1.
+        neutral.inputs["To Max"].default_value = 0.
+        link(hsv.outputs[1], neutral.inputs[0])
+        balance = product(pale.outputs[0], neutral.outputs[0], 870, -1000)
+        luma = new("ShaderNodeRGBToBW")
+        luma.location = (900, -1230)
+        link(light, luma.inputs[0])
+        light = mix("White cloth illumination", (1100, -990), light, luma.outputs[0], balance, "MIX")
     if role in ("Lash", "Iris"):
         # Read the diffuse probe before its display compression. A soft
         # transition keeps the eye cards stable as the head turns.

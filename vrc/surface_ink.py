@@ -159,6 +159,11 @@ def ink_material(tree, mesh, dest, slot, write_map, cache):
     if not found:
         return None
     result = {"slot":slot}
+    if "body" in found:
+        scale = next((n for n in tree.nodes if n.type == "MATH"
+                      and n.get("bp_outline_part") in {"skin", "cloth"}), None)
+        if scale is not None:
+            result.update(outlineGroup=scale["bp_outline_part"], outlineScale=scale.inputs[1].default_value)
     for kind, image in found.items():
         if image not in cache:
             cache[image] = write_map(image, dest, "BP_Post_DI_" + str(len(cache)))

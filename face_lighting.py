@@ -393,20 +393,8 @@ def _face_incidence(tree, dot):
     wrap.inputs["To Min"].default_value = .14
     wrap.inputs["To Max"].default_value = 0.
     link(up.outputs["Z"], wrap.inputs[0])
-    # At steep elevations the natural terminator can cross the neck mask
-    # twice under the chin. Wrap only the downward-facing end of the band.
-    chin = new("ShaderNodeMapRange")
-    chin.label = "Chin sky fill"
-    chin.interpolation_type = "SMOOTHSTEP"
-    chin.inputs["From Min"].default_value = -1.
-    chin.inputs["From Max"].default_value = -.57
-    chin.inputs["To Min"].default_value = .51
-    chin.inputs["To Max"].default_value = 0.
-    link(up.outputs["Z"], chin.inputs[0])
-    fill = new("ShaderNodeMath")
-    fill.operation = "ADD"
-    link(wrap.outputs[0], fill.inputs[0])
-    link(chin.outputs[0], fill.inputs[1])
+    # Keep the wrap flat below the horizon. A second ramp on downward
+    # normals can overpower the key and reopen a lit island under the chin.
     elevation = new("ShaderNodeSeparateXYZ")
     link(key, elevation.inputs[0])
     gain = new("ShaderNodeMapRange")
@@ -417,7 +405,7 @@ def _face_incidence(tree, dot):
     link(elevation.outputs["Z"], gain.inputs[0])
     result = new("ShaderNodeMath")
     result.operation = "MULTIPLY_ADD"
-    link(fill.outputs[0], result.inputs[0])
+    link(wrap.outputs[0], result.inputs[0])
     link(gain.outputs[0], result.inputs[1])
     link(dot.outputs["Value"], result.inputs[2])
     return result.outputs[0]

@@ -338,7 +338,7 @@ class StudioExportTests(unittest.TestCase):
     def test_daylight_extension_is_complete_in_both_package_modes(self):
         from vrc.package_tryon import ROOT
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
-        files = ("BPNativeOutline.shader", "BPGlasses.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+        files = ("Editor/BPOutlineWindow.cs", "BPNativeOutline.shader", "BPGlasses.shader", "BPSurface.cginc", "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
         self.assertNotIn("vrc/BPToon.shader", release)
         self.assertIn("vrc/jp.lilxyzw.liltoon-2.4.1.zip", release)
         for name in files:
@@ -426,8 +426,21 @@ class StudioExportTests(unittest.TestCase):
         self.assertIn("if (clearSkin) shade.a = 1;", skin)
         self.assertIn("else shade.a = lerp(smoothstep(.045,.955,shade.a),shade.a,fade)", skin)
         face = light.split("#elif defined(BP_FACE_ATLAS)", 1)[1].split("#elif", 1)[0]
-        self.assertIn(".51 * smoothstep(.57,1.0,-n.y)", face)
+        self.assertIn("float fill = .14 * saturate(1-3*n.y);", face)
+        self.assertNotIn("fill +=", face)
         self.assertIn(".5 * fill * smoothstep(.25,.75,key.y)", face)
+
+    def test_pale_fabric_keeps_dye_and_saturated_stage_lighting(self):
+        source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        light = source.split("float3 bpLight(", 1)[1].split("col *= lightColor * _Color.rgb;", 1)[0]
+        fabric = light.rsplit("if (_UseCostumeShadowDetail > .5) {", 1)[1].split("} else", 1)[0]
+        self.assertIn("smoothstep(.49,.82,min(lit.r,min(lit.g,lit.b)))", fabric)
+        self.assertIn("float3(1.058,1.058,1.058),pale)", fabric)
+        self.assertIn("bpCostume(baseColor)*lerp(float3(.50,.555,.67),upper,h)", fabric)
+        self.assertIn("pale*(1-smoothstep(.20,.40,saturation))", fabric)
+        self.assertIn("dot(lightColor,float3(.2126,.7152,.0722))", fabric)
+        self.assertIn("lightColor = lerp(lightColor,luminance.xxx,neutral)", fabric)
+        self.assertEqual(light.count("lightColor ="), 1)
 
     def test_cloth_bounce_and_sky_use_the_same_linear_albedo(self):
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()

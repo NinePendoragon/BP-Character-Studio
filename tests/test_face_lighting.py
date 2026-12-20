@@ -6,6 +6,28 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class FaceLightingTests(unittest.TestCase):
+    def test_high_sun_does_not_relight_downward_chin_normals(self):
+        import bpy
+        from face_lighting import _face_incidence
+
+        tree = bpy.data.node_groups.new("Under chin", "ShaderNodeTree")
+        try:
+            dot = tree.nodes.new("ShaderNodeVectorMath")
+            dot.operation = "DOT_PRODUCT"
+            for target in dot.inputs[:2]:
+                tree.links.new(tree.nodes.new("ShaderNodeCombineXYZ").outputs[0], target)
+            result = _face_incidence(tree, dot).node
+            self.assertEqual(result.operation, "MULTIPLY_ADD")
+            self.assertEqual(result.inputs[2].links[0].from_socket, dot.outputs["Value"])
+            wrap = result.inputs[0].links[0].from_node
+            self.assertEqual(wrap.type, "MAP_RANGE")
+            self.assertTrue(wrap.clamp)
+            self.assertAlmostEqual(wrap.inputs["From Min"].default_value, 0.)
+            self.assertAlmostEqual(wrap.inputs["To Min"].default_value, .14)
+            self.assertEqual(wrap.inputs[0].links[0].from_socket.name, "Z")
+        finally:
+            bpy.data.node_groups.remove(tree)
+
     def test_shared_skin_normals_follow_rotation_but_not_translation(self):
         import bpy
         from face_lighting import INDEX, NORMAL, MODIFIER, install

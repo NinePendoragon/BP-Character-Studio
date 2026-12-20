@@ -299,6 +299,8 @@ public static class BPAvatarBuilder
     [Serializable] class NativeMaterial
     {
         public string slot, label, di, hi, lash, iris, spec, bodyDI, earDI, lensMask;
+        public string outlineGroup;
+        public float outlineScale;
         public float[] lensTint;
         public string accessoryMask, accessoryMatCap;
         public float matCapIntensity;
@@ -425,6 +427,12 @@ public static class BPAvatarBuilder
             if (!string.IsNullOrEmpty(source.bodyDI) || !string.IsNullOrEmpty(source.earDI))
             {
                 material.EnableKeyword("BP_SURFACE_INK");
+                if (!string.IsNullOrEmpty(source.bodyDI) &&
+                    (source.outlineGroup == "skin" || source.outlineGroup == "cloth"))
+                {
+                    material.SetOverrideTag("BPOutlineGroup", source.outlineGroup);
+                    material.SetFloat("_BodyOutlineScale", Mathf.Clamp(source.outlineScale, 0f, 2f));
+                }
                 if (source.laceSkirt) material.SetFloat("_BPLaceSkirt", 1);
                 if (source.shadowDetail && !source.bodySkin && !source.accessoryInk &&
                     !source.laceSkirt && !source.punchThrough && !string.IsNullOrEmpty(source.bodyDI))

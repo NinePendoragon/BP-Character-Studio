@@ -38,6 +38,16 @@ $ui.Outlines.IsChecked = if ($env:BP_OUTLINE -in '0','1') {
 } elseif ($saved.outlines -is [bool]) {
     $saved.outlines
 } else { $true }
+foreach ($key in 'SkinOutlineScale','ClothOutlineScale') {
+    $value = $saved.$key
+    if ($null -ne $value -and $value -is [ValueType] -and $value -ge 0 -and $value -le 2) {
+        $ui[$key].Value = [double]$value
+    }
+}
+$ui.ResetOutlineScale.Add_Click({
+    $ui.SkinOutlineScale.Value = 1
+    $ui.ClothOutlineScale.Value = 1
+})
 $ui.OpenFolder.IsEnabled = [IO.Directory]::Exists($outputFolder)
 $jobState = @{ process=$null; streams=@(); cancelled=$false; blender=''; character='' }
 $feedback = @{ log=(New-Object Text.StringBuilder); save=''; outlines=$false }
@@ -763,7 +773,8 @@ function New-StudioProcessInfo($save, $scriptFile, $actions) {
     if (!$paks) { throw (Tr 'PaksError') }
     $key = $ui.Key.Password.Trim()
     if ($key -and $key -notmatch '^(?:0x)?[0-9a-f]{64}$') { throw (Tr 'KeyError') }
-    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked) ([bool]$ui.Daylight.IsChecked)
+    Save-ToolPaths $blender $umodel $paks ([bool]$ui.Outlines.IsChecked) ([bool]$ui.Accessories.IsChecked) ([bool]$ui.Daylight.IsChecked) `
+        -skinOutlineScale $ui.SkinOutlineScale.Value -clothOutlineScale $ui.ClothOutlineScale.Value
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $blender
     $info.Arguments = '--background --factory-startup --disable-autoexec --python-exit-code 1 --python "' + $scriptFile + '" -- "' + $save + '"'
@@ -786,6 +797,8 @@ function New-StudioProcessInfo($save, $scriptFile, $actions) {
     $info.EnvironmentVariables['BP_ACCESSORIES'] = if ($ui.Accessories.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_CREATION_DAYLIGHT'] = if ($ui.Daylight.IsChecked) { '1' } else { '0' }
     $info.EnvironmentVariables['BP_OUTLINE'] = if ($ui.Outlines.IsChecked) { '1' } else { '0' }
+    $info.EnvironmentVariables['BP_SKIN_OUTLINE_SCALE'] = $ui.SkinOutlineScale.Value.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+    $info.EnvironmentVariables['BP_CLOTH_OUTLINE_SCALE'] = $ui.ClothOutlineScale.Value.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
     $info.EnvironmentVariables['BP_STUDIO_GUI'] = '1'
     $info.EnvironmentVariables['BP_DEPENDENCY_PROMPT'] = '0'
     $info.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'

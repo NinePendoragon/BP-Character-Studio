@@ -11,6 +11,34 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class HairPreviewTests(unittest.TestCase):
+    def test_white_cloth_balance_uses_weakest_dye_channel_and_light_saturation(self):
+        from toon_lighting import _daylight_group
+
+        cloth = _daylight_group("Costume", fabric=True)
+        nodes = {n.label: n for n in cloth.nodes}
+        pale = nodes["Pale cloth"]
+        self.assertAlmostEqual(pale.inputs["From Min"].default_value, .49)
+        self.assertAlmostEqual(pale.inputs["From Max"].default_value, .82)
+        floor = pale.inputs[0].links[0].from_node
+        pair = floor.inputs[0].links[0].from_node
+        self.assertEqual((pair.operation, floor.operation), ("MINIMUM", "MINIMUM"))
+        channels = [i.links[0].from_socket for i in (*pair.inputs[:2], floor.inputs[1])]
+        self.assertEqual([x.name for x in channels], ["Red", "Green", "Blue"])
+        self.assertTrue(all(x.node.inputs[0].links[0].from_socket.name == "Albedo" for x in channels))
+        top = nodes["Height tint"].inputs[2].links[0].from_node
+        self.assertEqual(top.inputs[0].links[0].from_node, pale)
+        self.assertEqual(len(set(top.inputs[2].default_value[:3])), 1)
+        sky = nodes["Scene light"].inputs[2].links[0].from_node
+        self.assertEqual(sky.inputs[2].links[0].from_node.type, "RGBTOBW")
+        gate = sky.inputs[0].links[0].from_node
+        self.assertEqual(gate.operation, "MULTIPLY")
+        self.assertEqual(gate.inputs[0].links[0].from_node, pale)
+        neutral = gate.inputs[1].links[0].from_node
+        saturation = neutral.inputs[0].links[0].from_socket
+        self.assertEqual(saturation.node.mode, "HSV")
+        self.assertEqual(saturation, saturation.node.outputs[1])
+        self.assertAlmostEqual(neutral.inputs["To Max"].default_value, 0.)
+
     def test_warm_key_follows_lamp_data_without_script_execution(self):
         import bpy
         from toon_lighting import _warm_key
@@ -147,7 +175,8 @@ class HairPreviewTests(unittest.TestCase):
         np.testing.assert_allclose(tint.inputs[2].default_value[:3], (.022, .025, .026))
         limits = [(n.inputs["From Min"].default_value, n.inputs["From Max"].default_value,
                    n.inputs["To Min"].default_value, n.inputs["To Max"].default_value)
-                  for n in cloth.nodes if n.type == "MAP_RANGE" and n.interpolation_type == "SMOOTHSTEP"]
+                  for n in cloth.nodes if n.type == "MAP_RANGE" and n.interpolation_type == "SMOOTHSTEP"
+                  and n.inputs[0].links[0].from_socket.name == "Albedo"]
         np.testing.assert_allclose(sorted(limits), [(0., .11, 0., 1.), (.14, .30, 0., 1.), (.17, .49, 1., 0.)])
 
     def test_painted_face_keeps_nose_mask_without_white_lid_fallback(self):

@@ -779,7 +779,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
                 area.spaces.active.context = "MODIFIER"
             except (TypeError, RuntimeError):
                 # Background export can lack the UI context for switching tabs.
-                print("Character > Modifiers > 角色控制 > 旋转 ° / 启用描边", flush=True)
+                print("Character > Modifiers > 角色控制 > 旋转 ° / 启用描边 / 身体描边粗细 / 服装描边粗细", flush=True)
         if area.type == "VIEW_3D":
             space = area.spaces.active
             space.region_3d.view_location = center

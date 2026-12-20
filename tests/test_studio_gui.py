@@ -32,6 +32,15 @@ class StudioGuiTests(unittest.TestCase):
         self.assertIn("EnvironmentVariables['BP_CREATION_DAYLIGHT'] = if ($ui.Daylight.IsChecked)", ui)
         self.assertIn("$saved.daylight -is [bool]", ui)
 
+    def test_outline_sliders_use_identical_limits_and_distinct_settings(self):
+        layout = ElementTree.parse(ROOT / "studio.xaml")
+        ui = (ROOT / "studio-ui.ps1").read_text(encoding="utf-8-sig")
+        for key in ("Skin", "Cloth"):
+            name = key + "OutlineScale"
+            slider = next(n for n in layout.iter() if n.get("{http://schemas.microsoft.com/winfx/2006/xaml}Name") == name)
+            self.assertEqual([slider.get(k) for k in ("Minimum", "Value", "Maximum")], ["0", "1", "2"])
+            self.assertIn(f"EnvironmentVariables['BP_{key.upper()}_OUTLINE_SCALE'] = $ui.{name}.Value", ui)
+
     def test_all_stages_and_controls_have_three_translations(self):
         strings = json.loads((ROOT / 'studio-text.json').read_text(encoding='utf-8'))
         layout = (ROOT / 'studio.xaml').read_text(encoding='utf-8')

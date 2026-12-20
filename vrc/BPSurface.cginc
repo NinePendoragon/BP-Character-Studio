@@ -174,7 +174,7 @@ float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float2 edge, float3
     bool ear = uv.w < -0.5;
 
     float radius = ear ? uv.z * lineWidth(distanceToEye,_EarDistances.xyz,_EarWidths.xyz) :
-        bodyWidth(uv.z, distanceToEye);
+        _BodyOutlineScale * bodyWidth(uv.z, distanceToEye);
     float alpha = ear ? tex2D(_EarInkDI,uv.xy).a : tex2D(_BodyInkDI,uv.xy).a;
     float footprint = max(fwidth(alpha), 1.0/255.0);
     float keep = saturate((alpha-.5)/footprint+.5);

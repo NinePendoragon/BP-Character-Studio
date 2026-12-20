@@ -12,17 +12,18 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.12](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.12/BP-Character-Studio-v0.1.12.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.12)
+[Windows x64 stable v0.1.13](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.13/BP-Character-Studio-v0.1.13.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.13)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- In Unity and VRChat PC packages, sleeves and cape ruffles now have clearer outlines in close-ups. Ordinary clothing gains up to 0.55 pixels of line width based on the avatar’s size on screen. The extra width fades out at a distance.
-- Veil mesh, lace skirts, skin and accessories keep their existing contours. Blender shading, cloth physics and the default export pose are unchanged.
-- **Re-export from your save and import the complete new package.** Select the newly exported avatar in Unity to create a new try-on scene. Existing scenes and materials do not automatically opt in. You do not need PC Toon or a fresh installation of BP Pose Studio.
+- **Adjust skin and clothing outlines separately.** Enable **Use game outlines** and set each width from 0 to 2×. Both default to 1×. Use 0 to turn off either group. Hair, facial features and separate accessories keep their original widths.
+- In Blender, select `Character` and use the `角色控制` modifier. Save the file to carry both settings into a VRChat PC package. In Unity, select the avatar and open `Tools → BP Character Studio → 着色 → 身体与服装描边`. Changes affect shared materials and support Undo.
+- Fixed a green highlight under the chin when viewed from below and reduced the cyan cast on light fabrics such as wedding gowns in Blender and Unity’s lilToon daylight shader.
+- Re-export older `.blend` files from the original save to get the sliders and shading fixes. The full Unity package includes the extension. No PC Toon installation is needed.
 
-We verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
+For v0.1.13 we verified the new controls in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 
 ## Requirements
 
@@ -61,6 +62,7 @@ For an offline BPO save, look in `data\state` next to `BPLocalRun.exe`. Once you
 | Export setting | Initial value | Effect |
 | --- | --- | --- |
 | Use game outlines | On | Uses available outline faces, colors and vertex weights. Toggle them in Blender with the `角色控制` modifier. |
+| Body outline / Clothing outline | 1× each | Set each width from 0 (off) to 2×. This leaves hair, facial features and separate accessories unchanged. |
 | Include accessories | Off | Adds the selected character’s headwear, earrings, back accessories, tail, rings and other equipped items. |
 | Also create a VRChat PC test package | Off | Writes a `.unitypackage` beside the `.blend` with a humanoid rig, materials and basic facial controls. |
 | Include the game animation pack | Off | Adds matching body animations and facial poses to the `.blend`. When you also export for VRChat, Studio adds an action menu. |
@@ -131,6 +133,7 @@ With mods off, Studio skips the mod index and replacements and uses the original
 
 Some modifiers, text blocks and Unity commands have Chinese names. The instructions below retain those names so you can find them in the interface.
 
+- **Adjust outlines.** Select `Character` and open the `角色控制` modifier. Adjust `身体描边粗细` (skin) and `服装描边粗细` (clothing) independently. For older Blender files, export again from the save to get the sliders. Save the file to carry both settings into a VRChat PC package. In Unity, select the avatar and open `Tools → BP Character Studio → 着色 → 身体与服装描边`. Changes affect all avatars sharing these materials and support Undo.
 - **Rotate the character.** Select `Character`, open Modifiers (wrench icon) and drag `旋转 °` under `角色控制` from −180° to 180°. Enter `0` to reset. The lights stay fixed. Blender saves this angle, and VRChat conversion ignores it. Re-export older characters from the save to get this slider.
 - **Move or pose.** Move `Character root` to move the whole character. `Character` is the combined mesh. Select `Character Pose` and enter Pose Mode. Use bone collections to show facial, hair and helper bones.
 - **Check appearance.** Use Material Preview. Studio reads proportions, facial features, hair, makeup and dyes from the save. It handles occupied clothing slots, hidden underlayers and glove seams, and reconstructs hair shading, highlights and outlines from available materials.

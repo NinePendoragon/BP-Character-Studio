@@ -285,6 +285,66 @@ class BodyOutlineTests(unittest.TestCase):
 
 
 class CharacterControlTests(unittest.TestCase):
+    def test_outline_scale_bounds(self):
+        from character_outline import _outline_scale
+        for raw, expected in (("", 1), ("nan", 1), ("inf", 1), ("-1", 0), ("0", 0), (".55", .55), ("4", 2)):
+            with patch.dict("os.environ", BP_SKIN_OUTLINE_SCALE=raw):
+                self.assertEqual(_outline_scale("BP_SKIN_OUTLINE_SCALE"), expected)
+
+    def test_outline_widths_drive_separate_materials_and_unity_export(self):
+        try:
+            import bpy
+        except ImportError:
+            self.skipTest("Requires Blender")
+        from blender_nodes import set_modifier_input
+        from body_post import bind_material
+        from character_outline import add_outline_switch
+        from vrc.surface_ink import ink_material
+
+        mesh = bpy.data.meshes.new("Outline control test")
+        self.addCleanup(bpy.data.meshes.remove, mesh)
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        mesh.attributes.new(WEIGHTS, "FLOAT_VECTOR", "CORNER")
+        obj = bpy.data.objects.new(mesh.name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        self.addCleanup(bpy.data.objects.remove, obj, do_unlink=True)
+        for name in ("M_CH_skin_F000_bdu_000", "M_CH_F000_glv_test", "M_CH_skin_F000_fac_000",
+                     "M_CH_C000_acc_test", "M_CH_skin_F000_bdl_socks"):
+            mat = bpy.data.materials.new(name)
+            self.addCleanup(bpy.data.materials.remove, mat, do_unlink=True)
+            mat.use_nodes = True
+            mesh.materials.append(mat)
+            self.assertTrue(bind_material(mat, None))
+        with patch.dict("os.environ", BP_SKIN_OUTLINE_SCALE="0", BP_CLOTH_OUTLINE_SCALE="1.75"):
+            add_outline_switch(obj, True)
+        mod = obj.modifiers["角色控制"]
+        self.addCleanup(bpy.data.node_groups.remove, mod.node_group, do_unlink=True)
+        inputs = mod.node_group.interface.items_tree
+
+        def check(skin, cloth):
+            obj.update_tag()
+            bpy.context.view_layer.update()
+            for mat, group in zip(mesh.materials, ("skin", "cloth", None, None, "cloth")):
+                record = ink_material(mat.node_tree, mesh, None, mat.name, lambda *_: "test", {})
+                self.assertEqual(record.get("outlineGroup"), group)
+                if group is None:
+                    self.assertNotIn("outlineScale", record)
+                else:
+                    expected = skin if group == "skin" else cloth
+                    if expected == 0:
+                        self.assertEqual(record["outlineScale"], 0.)
+                    else:
+                        self.assertAlmostEqual(record["outlineScale"], expected, places=6)
+
+        check(0., 1.75)
+        set_modifier_input(mod, inputs["身体描边粗细"].identifier, .5)
+        check(.5, 1.75)
+        set_modifier_input(mod, inputs["服装描边粗细"].identifier, 0.)
+        set_modifier_input(mod, inputs["启用描边"].identifier, False)
+        check(.5, 0.)
+        set_modifier_input(mod, inputs["启用描边"].identifier, True)
+        check(.5, 0.)
+
     def test_turn_slider_keeps_manual_rotation_and_outline_switch(self):
         try:
             import bpy

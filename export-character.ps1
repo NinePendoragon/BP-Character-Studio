@@ -92,12 +92,14 @@ function Get-ToolPaths {
     }
 }
 
-function Save-ToolPaths($blender, $umodel, $paks, $outlines = $saved.outlines, $accessories = $saved.accessories, $daylight = $saved.daylight) {
+function Save-ToolPaths($blender, $umodel, $paks, $outlines = $saved.outlines, $accessories = $saved.accessories, $daylight = $saved.daylight,
+                        $skinOutlineScale = $saved.skinOutlineScale, $clothOutlineScale = $saved.clothOutlineScale) {
     if (!$toolPathsFile) { return }
     try {
         $configDir = Split-Path -Parent $toolPathsFile
         [IO.Directory]::CreateDirectory($configDir) | Out-Null
-        $settings = @{blender=$blender; umodel=$umodel; paks=$paks; outlines=$outlines; accessories=$accessories; daylight=$daylight} | ConvertTo-Json
+        $settings = @{blender=$blender; umodel=$umodel; paks=$paks; outlines=$outlines; accessories=$accessories; daylight=$daylight
+                      skinOutlineScale=$skinOutlineScale; clothOutlineScale=$clothOutlineScale} | ConvertTo-Json
         $temp = Join-Path $configDir ([IO.Path]::GetRandomFileName())
         try {
             [IO.File]::WriteAllText($temp, $settings)

@@ -59,15 +59,16 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.12](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.12/BP-Character-Studio-v0.1.12.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.12)
+[下载 Windows x64 稳定版 v0.1.13](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.13/BP-Character-Studio-v0.1.13.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.13)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- Unity 与 VRChat PC 试穿包在近景下会略微加粗普通衣料的外轮廓，让衣袖和披肩褶边更清楚。增加的线宽随角色在画面中的大小变化，最多 0.55 像素，拉远后恢复原线宽。
-- 头纱网纹、蕾丝裙摆、皮肤和饰品沿用原有描边。Blender 着色、布料物理和默认导出姿势保持不变。
-- **请从存档重新导出并完整导入新试穿包**，在 Unity 中选择新导出的角色创建试穿场景。已保存的场景和材质不会自动启用新描边。无需 PC Toon，也无需重装 BP Pose Studio。
+- **身体和服装描边可以分开调了。** 在导出器里开启「使用游戏原版描边」后，两项都能在 0 到 2 倍之间调整。默认 1 倍，设为 0 可单独关闭。头发、五官和独立配饰保留原有线宽。
+- 在 Blender 中选中 `Character`，打开「角色控制」即可修改。保存后转成 VRChat PC 试穿包会沿用这两项设置。在 Unity 中选中角色，打开 `Tools → BP Character Studio → 着色 → 身体与服装描边`。调整会影响共享材质的角色，支持撤销。
+- 修复仰视时下巴出现的偏绿亮斑，减轻婚纱等浅色衣料的青绿色偏色。Blender 和 Unity 的 lilToon 日光着色已同步更新。
+- 旧版 `.blend` 请从存档重新导出以获得滑块和着色修复。完整试穿包已包含新版扩展，无需 PC Toon。
 
 ## 需要准备什么
 
@@ -76,7 +77,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 | 依赖 | 准备方法 |
 | --- | --- |
 | Windows x64 | 启动器使用 Windows PowerShell 和 WPF。解压到可以写入文件的文件夹，给模型、贴图和缓存留出空间。 |
-| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐 **4.4.1**。另已实测 4.2.23、4.3.2、4.4.3、4.5.18、5.0.1、5.1.2、5.2.6、5.3.1 的原版角色导出、同版打开、EEVEE 渲染。4.2.23 视口提示合成支持不完整，请用 F12 复核。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
+| [Blender 4.4](https://download.blender.org/release/Blender4.4/) | 推荐 **4.4.1**。本版已验证 4.2.23、4.4.1、5.3.1 的描边滑块。v0.1.12 另已实测 4.2.23、4.3.2、4.4.3、4.5.18、5.0.1、5.1.2、5.2.6、5.3.1 的原版角色导出、同版打开、EEVEE 渲染。4.2.23 视口提示合成支持不完整，请用 F12 复核。在「Blender」一栏选择 `blender.exe`。工具使用 Blender 自带的 Python 和 NumPy，无需另装 Python。 |
 | [UModel / UE Viewer](https://www.gildor.org/en/projects/umodel) | 使用能读取本机游戏包的 Windows 版本，保留配套 DLL。在「UModel」一栏选择实际的 EXE，例如 `umodel_64.exe`。不同构建对材质和游戏包的支持可能不同。 |
 | 本机游戏资源 | 在「游戏包目录」选择含 `.pak` 的 `BLUEPROTOCOL\Content\Paks` 文件夹。存档只记录外观选择，模型和贴图需要从本机游戏资源读取。 |
 | 本地角色存档 JSON | 可使用 [BPO（BPLocalRun）](https://github.com/epstomai/BPO) 离线模式保存的角色文件。支持含 `characters[].characreate` 的多角色存档、单个 `characreate` 记录，以及含 `gender` 和 `face_type` 的外观对象。 |
@@ -107,6 +108,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 | 导出选项 | 首次默认 | 勾选后的效果 |
 | --- | --- | --- |
 | 使用游戏原版描边 | 开 | 使用能解析的游戏描边面、颜色和顶点权重。可在 Blender 的「角色控制」修改器中切换。 |
+| 身体描边粗细、服装描边粗细 | 各 1 倍 | 开启描边后分别调整身体皮肤和衣物。0 关闭该类描边，2 为两倍。头发、五官和独立配饰不受影响。 |
 | 导出配饰 | 关 | 按所选角色的实际穿戴装配头饰、耳饰、背饰、尾巴、戒指等。 |
 | 同时生成 VRChat PC 试穿包 | 关 | 在 `.blend` 旁生成带人形绑定、材质和基础面部控制的 `.unitypackage`。 |
 | 包含游戏动作包 | 关 | 将匹配的身体动作和脸部姿势写入 `.blend`。同时导出 VRChat 时，还会加入角色动作菜单。 |
@@ -123,6 +125,7 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 在 Blender 使用模型
 
+- **调整描边**　选中 `Character`，在「角色控制」修改器中分别调整「身体描边粗细」和「服装描边粗细」。从存档导出时也能预设这两项。关闭再开启「启用描边」会保留数值。旧版 Blender 文件需从存档重导才能显示滑块。保存后转成试穿包会沿用文件中的设置。在 Unity 中选中角色，打开 `Tools → BP Character Studio → 着色 → 身体与服装描边`。使用相同材质的角色会一起变化，可撤销。
 - **旋转角色**　选中 `Character`，在右侧扳手图标下展开「角色控制」，左右拖动「旋转 °」。范围为 −180° 到 180°，输入 `0` 恢复原朝向。场景灯光保持固定。此角度会保存在 Blender 文件中，转为 VRChat 模型时会自动忽略。旧文件需要从存档重新导出才能使用滑条。
 - **移动和摆姿**　移动 `Character root` 可整体移动角色。`Character` 是合并后的角色网格。选中 `Character Pose` 进入姿态模式即可摆姿势，骨骼集合里可显示脸部、发型与辅助骨。
 - **查看外观**　建议使用材质预览。工具按存档选择体型、五官、发型、妆容和染色，处理服装占用、内搭遮挡、手套与手臂接缝，并按可用材质数据重建头发暗纹、高光和描边。

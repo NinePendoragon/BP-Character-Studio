@@ -92,6 +92,80 @@ def _add_turn_slider(tree):
     return angle, out
 
 
+def _outline_scale(key):
+    import os
+    import math
+    try:
+        scale = float(os.environ.get(key, "1"))
+    except ValueError:
+        return 1.
+    return min(2., max(0., scale)) if math.isfinite(scale) else 1.
+
+
+def _outline_part(mat):
+    name = mat.name.lower()
+    if ("_fac_" in name or "_acc_" in name or mat.get("bp_embedded_accessory")
+            or mat.get("bp_accessory_family") or mat.get("bp_glasses")):
+        return None
+    if "_skin_" in name and "_sock" not in name and not mat.get("bp_sock_dye"):
+        return "skin"
+    return "cloth"
+
+
+def add_width_controls(body, modifier):
+    """Drive just the width input of body AOVs. Do not edit UVs or the face mask."""
+    from body_post import CONTROL
+    tree = modifier.node_group
+    source = next(n for n in tree.nodes if n.type == "GROUP_INPUT")
+    output = next(n for n in tree.nodes if n.type == "GROUP_OUTPUT")
+    paths = {}
+    for part, name, key, hint in (
+        ("skin", "身体描边粗细", "BP_SKIN_OUTLINE_SCALE", "调整身体皮肤的描边，不影响五官和头发"),
+        ("cloth", "服装描边粗细", "BP_CLOTH_OUTLINE_SCALE", "调整衣服、手套和鞋帽的描边，不影响独立饰品"),
+    ):
+        socket = tree.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
+        socket.subtype = "FACTOR"
+        socket.min_value, socket.max_value, socket.default_value = 0., 2., 1.
+        socket.force_non_field = True
+        socket.description = hint + "。0 关闭，1 原版，2 双倍"
+        # Keep the slider editable even though the AOV consumes it via a driver.
+        out = tree.interface.new_socket(name=part + " width", in_out="OUTPUT", socket_type="NodeSocketFloat")
+        out.hide_in_modifier = True
+        tree.links.new(source.outputs[name], output.inputs[out.name])
+        set_modifier_input(modifier, socket.identifier, _outline_scale(key))
+        paths[part] = modifier_input_path(modifier, socket.identifier)
+
+    for mat in set(body.data.materials):
+        if not mat or not mat.use_nodes:
+            continue
+        part = _outline_part(mat)
+        if not part:
+            continue
+        graph = mat.node_tree
+        aov = next((n for n in graph.nodes if n.bl_idname == "ShaderNodeOutputAOV"
+                    and n.aov_name == CONTROL), None)
+        if not aov or not aov.inputs["Color"].is_linked:
+            continue
+        packed = aov.inputs["Color"].links[0].from_node
+        width = packed.inputs[0]
+        scale = graph.nodes.new("ShaderNodeMath")
+        scale.operation = "MULTIPLY"
+        scale.name = "BP outline scale"
+        scale.label = "身体描边粗细" if part == "skin" else "服装描边粗细"
+        scale["bp_outline_part"] = part
+        scale.parent = packed.parent
+        scale.location = (packed.location.x, packed.location.y + 320)
+        graph.links.new(width.links[0].from_socket, scale.inputs[0])
+        graph.links.new(scale.outputs[0], width)
+        scale.inputs[1].default_value = 1.
+        driver = scale.inputs[1].driver_add("default_value").driver
+        driver.type = "AVERAGE"
+        var = driver.variables.new()
+        var.type = "SINGLE_PROP"
+        var.targets[0].id = body
+        var.targets[0].data_path = paths[part]
+
+
 def add_outline_switch(body, enabled, *, turn_root=None):
     import bpy
 
@@ -161,5 +235,7 @@ def add_outline_switch(body, enabled, *, turn_root=None):
         var.targets[0].id = body
         var.targets[0].data_path = modifier_input_path(modifier, angle.identifier)
         driver.expression = "radians(bp_turn_degrees)"
+    if body.data.attributes.get(BODY_WEIGHTS) is not None:
+        add_width_controls(body, modifier)
     for item in body.modifiers:
         item.show_expanded = item == modifier

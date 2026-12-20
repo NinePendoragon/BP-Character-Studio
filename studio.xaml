@@ -223,6 +223,24 @@
                 <CheckBox x:Name="Outlines" Content="{DynamicResource T.Outlines}"/>
                 <CheckBox Margin="22,6,0,6" x:Name="Accessories" Content="{DynamicResource T.Accessories}" ToolTip="{DynamicResource T.AccessoryHelp}"/>
                 </WrapPanel>
+                <DockPanel Margin="0,2,0,6" IsEnabled="{Binding IsChecked, ElementName=Outlines}"
+                           ToolTip="{DynamicResource T.OutlineScaleHelp}">
+                  <Button x:Name="ResetOutlineScale" Content="{DynamicResource T.ResetOutlineScale}" DockPanel.Dock="Right" VerticalAlignment="Center" Padding="10,3" FontSize="12"/>
+                  <Grid Margin="0,0,12,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="26"/><RowDefinition Height="26"/></Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="{DynamicResource T.SkinOutlineScale}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Row="0" Grid.Column="2" Width="50" TextAlignment="Right" VerticalAlignment="Center"
+                                 Text="{Binding ElementName=SkinOutlineScale, Path=Value, StringFormat={}{0:0.00}×}"/>
+                    <Slider Grid.Row="0" Grid.Column="1" x:Name="SkinOutlineScale" Minimum="0" Maximum="2" Value="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                              TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.25" IsMoveToPointEnabled="True"/>
+                    <TextBlock Grid.Row="1" Text="{DynamicResource T.ClothOutlineScale}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Row="1" Grid.Column="2" Width="50" TextAlignment="Right" VerticalAlignment="Center"
+                                 Text="{Binding ElementName=ClothOutlineScale, Path=Value, StringFormat={}{0:0.00}×}"/>
+                    <Slider Grid.Row="1" Grid.Column="1" x:Name="ClothOutlineScale" Minimum="0" Maximum="2" Value="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                              TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.25" IsMoveToPointEnabled="True"/>
+                  </Grid>
+                </DockPanel>
               </StackPanel>
               <DockPanel Margin="0,3,0,4">
                   <CheckBox x:Name="UseMods" DockPanel.Dock="Left" Margin="0,5,16,5" Content="{DynamicResource T.UseMods}" ToolTip="{DynamicResource T.ModHelp}"/>
