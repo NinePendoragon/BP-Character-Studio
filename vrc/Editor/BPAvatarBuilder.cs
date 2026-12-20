@@ -426,6 +426,9 @@ public static class BPAvatarBuilder
             {
                 material.EnableKeyword("BP_SURFACE_INK");
                 if (source.laceSkirt) material.SetFloat("_BPLaceSkirt", 1);
+                if (source.shadowDetail && !source.bodySkin && !source.accessoryInk &&
+                    !source.laceSkirt && !source.punchThrough && !string.IsNullOrEmpty(source.bodyDI))
+                    material.SetFloat("_BPClothContour", 1);
                 material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
                 if (!string.IsNullOrEmpty(source.bodyDI))
                     Map(material, "_BodyInkDI", source.bodyDI, false, true);

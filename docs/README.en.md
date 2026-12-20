@@ -12,16 +12,15 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.11](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.11/BP-Character-Studio-v0.1.11.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.11)
+[Windows x64 stable v0.1.12](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.12/BP-Character-Studio-v0.1.12.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.12)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- Refined shadows and outlines around the bangs, ears, jaw and neck. Reduced dark marks near the nose and mouth when zooming out in Unity.
-- Adjusted side, back and overhead lighting on clothing. Fixed dark specks on affected wedding skirts, restored translucent lace on veils and removed stray green sleeve bands while preserving cloth and skinning data.
-- The lilToon Daylight shader in Unity and VRChat PC packages now includes its own outline and shadow passes. PC Toon is no longer required.
-- **Re-export from your save.** In Unity, import the complete new package and create a scene from the new avatar. If you use the standalone Daylight extension, update it too. Existing files and the default export pose stay unchanged. You can keep BP Pose Studio installed.
+- In Unity and VRChat PC packages, sleeves and cape ruffles now have clearer outlines in close-ups. Ordinary clothing gains up to 0.55 pixels of line width based on the avatar’s size on screen. The extra width fades out at a distance.
+- Veil mesh, lace skirts, skin and accessories keep their existing contours. Blender shading, cloth physics and the default export pose are unchanged.
+- **Re-export from your save and import the complete new package.** Select the newly exported avatar in Unity to create a new try-on scene. Existing scenes and materials do not automatically opt in. You do not need PC Toon or a fresh installation of BP Pose Studio.
 
 We verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 

@@ -446,7 +446,25 @@ class StudioExportTests(unittest.TestCase):
         contour = source.split("ContourData contourVert", 1)[1].split("half4 contourFrag", 1)[0]
         self.assertIn("_UseCostumeShadowDetail > .5 && _BPLaceSkirt < .5", contour)
         self.assertIn("_AccessoryMatCapIntensity <= 0 && depth == 0", contour)
-        self.assertIn("min(.00425*_BPHeight, 4.5*width*pixelSize)", contour)
+        self.assertIn("min(clearance*_BPHeight, 4.5*width*pixelSize)", contour)
+
+    def test_close_clothing_contour_is_bounded_and_opt_in(self):
+        shader = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        builder = (studio.HERE / "Editor/BPAvatarBuilder.cs").read_text()
+        self.assertIn('_BPClothContour ("Clothing contour", Float) = 0', shader)
+        self.assertIn("source.shadowDetail && !source.bodySkin && !source.accessoryInk", builder)
+        self.assertIn("!source.laceSkirt && !source.punchThrough && !string.IsNullOrEmpty(source.bodyDI)", builder)
+        self.assertIn('material.SetFloat("_BPClothContour", 1)', builder)
+        vert = shader.split("ContourData contourVert", 1)[1].split("half4 contourFrag", 1)[0]
+        self.assertIn("_BPClothContour * smoothstep(700,1400", vert)
+        self.assertIn(".00425 + .00175*closeView", vert)
+        self.assertLess(vert.index("pixels *= unity_StereoScaleOffset"), vert.index("float pixelSize"))
+        self.assertLess(vert.index("width += min(.55,.45*width)*closeView"), vert.index("o.pos.xy += direction"))
+        self.assertLess(vert.index("o.pos.xy += direction"), vert.index("o.widthDistance ="))
+        for height, weight, expected in [(350, 1., 1.), (700, .5, .5), (1050, 1., 1.225),
+                                          (1400, 0., 0.), (1500, 2., 2.55)]:
+            t = min(1., max(0., (height - 700) / 700))
+            self.assertAlmostEqual(weight + min(.55, .45*weight)*t*t*(3-2*t), expected)
 
     def test_cloth_light_precedes_occlusion_and_does_not_recolor_the_atlas(self):
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()

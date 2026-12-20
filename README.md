@@ -59,16 +59,15 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.11](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.11/BP-Character-Studio-v0.1.11.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.11)
+[下载 Windows x64 稳定版 v0.1.12](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.12/BP-Character-Studio-v0.1.12.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.12)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- 调整刘海、耳后、下颚和后颈的阴影范围与边缘，改善侧光下的头颈衔接和描边。减少 Unity 拉远镜头时鼻梁和嘴周的暗纹。
-- 改善服装在侧光、逆光和高角度日光下的明暗。修复部分婚纱裙摆的黑点，恢复头纱的透光网纹。去掉部分袖口误显示的绿色条带，保留布料和骨骼数据。
-- Unity 和 VRChat PC 试穿包的 lilToon 日光着色器已内置描边与投影，无需 PC Toon。
-- **请从存档重新导出**。Unity 用户请完整导入新试穿包并用新角色创建场景。单独使用日光扩展的用户也请更新扩展。已有模型和默认导出姿势保持原样，BP Pose Studio 无需重装。
+- Unity 与 VRChat PC 试穿包在近景下会略微加粗普通衣料的外轮廓，让衣袖和披肩褶边更清楚。增加的线宽随角色在画面中的大小变化，最多 0.55 像素，拉远后恢复原线宽。
+- 头纱网纹、蕾丝裙摆、皮肤和饰品沿用原有描边。Blender 着色、布料物理和默认导出姿势保持不变。
+- **请从存档重新导出并完整导入新试穿包**，在 Unity 中选择新导出的角色创建试穿场景。已保存的场景和材质不会自动启用新描边。无需 PC Toon，也无需重装 BP Pose Studio。
 
 ## 需要准备什么
 

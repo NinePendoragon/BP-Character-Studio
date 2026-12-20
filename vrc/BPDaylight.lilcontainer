@@ -39,6 +39,7 @@ Shader "BP Character Studio/lilToon Daylight" {
         [HideInInspector] _DepthWrite ("Depth write", Float) = 1
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
+        [HideInInspector] _BPClothContour ("Clothing contour", Float) = 0
         [HideInInspector] _ClothContourDepth ("Lined panel contour clearance (m)", Float) = 0
         _BodyOutlineScale ("Body silhouette scale", Range(0,2)) = 1
         _SkinSheen ("Body skin sheen", Range(0,2)) = 1
@@ -359,7 +360,7 @@ Shader "BP Character Studio/lilToon Daylight" {
             half _Shade, _UseShadowPalette;
             float4 _MainTex_ST;
             float _Cutoff;
-            float _ClothContourDepth, _BPHeight;
+            float _ClothContourDepth, _BPHeight, _BPClothContour;
             struct ContourData {
                 float4 pos : SV_POSITION;
                 float2 uv : TEXCOORD0;
@@ -401,16 +402,20 @@ Shader "BP Character Studio/lilToon Daylight" {
                 #endif
                 float2 projected = (normalClip.xy * o.pos.w - o.pos.xy * normalClip.w) * pixels;
                 float2 direction = projected * rsqrt(max(dot(projected, projected), 1e-12));
-                o.pos.xy += direction * (2 * width * o.pos.w) / pixels;
                 #if defined(BP_SURFACE_INK)
-                // Keep the inflated back face behind narrow ruffles. The
-                // clearance follows projected stroke width, capped by avatar size.
                 if (_UseCostumeShadowDetail > .5 && _BPLaceSkirt < .5 &&
                     _AccessoryMatCapIntensity <= 0 && depth == 0) {
                     float pixelSize = 2*abs(o.pos.w)/max(abs(UNITY_MATRIX_P._m11)*pixels.y,1e-5);
-                    depth = min(.00425*_BPHeight, 4.5*width*pixelSize);
+                    // Use projected avatar height so a narrow FOV and a closer camera
+                    // give the same extra stroke. Preserve zero weights and distant ink.
+                    float closeView = _BPClothContour * smoothstep(700,1400,_BPHeight/max(pixelSize,1e-7));
+                    width += min(.55,.45*width)*closeView;
+                    // Leave room behind narrow ruffles as the hull expands.
+                    float clearance = .00425 + .00175*closeView;
+                    depth = min(clearance*_BPHeight, 4.5*width*pixelSize);
                 }
                 #endif
+                o.pos.xy += direction * (2 * width * o.pos.w) / pixels;
                 // A folded lining can overtake the outer panel. Bias only the
                 // back-face outline in view space, leaving its pixel width intact.
                 if (depth > 0 && o.pos.w > 0) {
