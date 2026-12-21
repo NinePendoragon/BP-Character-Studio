@@ -133,8 +133,40 @@ class HairPreviewTests(unittest.TestCase):
             self.assertEqual(back.interpolation_type, "SMOOTHSTEP")
             self.assertAlmostEqual(back.inputs["From Min"].default_value, .27)
             self.assertAlmostEqual(back.inputs["From Max"].default_value, .91)
+            skin = output.inputs["Skin Light"].links[0].from_node
+            margin = skin.inputs["Value"].links[0].from_node
+            self.assertEqual(margin.operation, "MULTIPLY_ADD")
+            self.assertAlmostEqual(margin.inputs[2].default_value, -.6)
+            factor = margin.inputs[1].links[0].from_node
+            self.assertEqual(factor.operation, "MULTIPLY_ADD")
+            self.assertEqual(factor.inputs[0].links[0].from_socket.name, "Vertex Red")
+            self.assertEqual(group.interface.items_tree["Vertex Red"].default_value, 1.)
+            self.assertAlmostEqual(factor.inputs[1].default_value, .7)
+            self.assertAlmostEqual(factor.inputs[2].default_value, .3)
+            add = margin.inputs[0].links[0].from_node
+            self.assertEqual(add.operation, "ADD")
+            self.assertAlmostEqual(add.inputs[1].default_value, 1.)
+            dot = add.inputs[0].links[0].from_node
+            self.assertEqual(dot.operation, "DOT_PRODUCT")
+            norm = dot.inputs[1].links[0].from_node
+            self.assertEqual(norm.operation, "NORMALIZE")
+            backlight = output.inputs["Skin Backlight"].links[0].from_node
+            self.assertEqual(backlight.operation, "MULTIPLY")
+            self.assertTrue(backlight.use_clamp)
+            self.assertEqual(backlight.inputs[1].default_value, -3.)
+            view = backlight.inputs[0].links[0].from_node
+            self.assertEqual(view.operation, "DOT_PRODUCT")
+            self.assertEqual(view.inputs[0].links[0].from_socket.name, "Incoming")
+            self.assertEqual(view.inputs[1].links[0].from_node, norm)
+            scale = norm.inputs[0].links[0].from_node
+            self.assertEqual(scale.operation, "MULTIPLY")
+            self.assertEqual(tuple(scale.inputs[1].default_value), (1., 1., .5))
             cloth = output.inputs["Fabric Light"].links[0].from_node
-            wrapped = cloth.inputs["Value"].links[0].from_node
+            cloth_margin = cloth.inputs[0].links[0].from_node
+            self.assertEqual(cloth_margin.inputs[1].links[0].from_node, factor)
+            offset = cloth_margin.inputs[0].links[0].from_node
+            self.assertAlmostEqual(offset.inputs[1].default_value, 1.02)
+            wrapped = offset.inputs[0].links[0].from_node
             self.assertEqual(wrapped.operation, "ADD")
             gain = wrapped.inputs[1].links[0].from_node
             self.assertEqual(gain.operation, "MULTIPLY")
@@ -145,8 +177,8 @@ class HairPreviewTests(unittest.TestCase):
             sky = gain.inputs[0].links[0].from_node.inputs[1].links[0].from_socket
             self.assertEqual(fill.inputs["Value"].links[0].from_socket, sky)
             self.assertEqual(sky.node.operation, "MAXIMUM")
-            self.assertAlmostEqual(cloth.inputs["From Min"].default_value, -.434)
-            self.assertAlmostEqual(cloth.inputs["From Max"].default_value, -.406)
+            self.assertAlmostEqual(cloth.inputs["From Min"].default_value, -.014)
+            self.assertAlmostEqual(cloth.inputs["From Max"].default_value, .014)
             for label in ("Light", "Skin Light", "Fabric Light"):
                 other = output.inputs[label].links[0].from_node
                 self.assertFalse(other.inputs["From Min"].is_linked)
@@ -159,6 +191,44 @@ class HairPreviewTests(unittest.TestCase):
                 bpy.data.objects.remove(lamp, do_unlink=True)
                 bpy.data.lights.remove(sun)
                 bpy.data.worlds.remove(world)
+
+    def test_skin_visibility_uses_di_red_and_the_same_vertex_layer(self):
+        import bpy
+        from toon_lighting import _skin_visibility
+
+        tree = bpy.data.node_groups.new("Skin detail test", "ShaderNodeTree")
+        key = bpy.data.node_groups.new("Skin key test", "ShaderNodeTree")
+        image = bpy.data.images.new("Packed skin input", 2, 2)
+        try:
+            key.interface.new_socket(name="Vertex Red", in_out="INPUT", socket_type="NodeSocketFloat")
+            key.interface.new_socket(name="Skin Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
+            light = tree.nodes.new("ShaderNodeGroup")
+            light.node_tree = key
+            tex = tree.nodes.new("ShaderNodeTexImage")
+            tex.label = "BP Packed detail"
+            self.assertIsNone(_skin_visibility(tree, light.outputs[0], .5))
+            tex.image = image
+            fallback = _skin_visibility(tree, light.outputs[0], .5)
+            self.assertEqual(fallback.inputs[0].links[0].from_socket.name, "Red")
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            tree.links.new(split.outputs["Red"], light.inputs["Vertex Red"])
+            gate = _skin_visibility(tree, light.outputs[0], .4)
+            self.assertEqual(image.colorspace_settings.name, "Non-Color")
+            self.assertEqual(image.alpha_mode, "CHANNEL_PACKED")
+            self.assertTrue(gate.clamp)
+            self.assertAlmostEqual(gate.inputs["From Min"].default_value, .4 - .5/255)
+            self.assertAlmostEqual(gate.inputs["From Max"].default_value, .4 + .5/255)
+            product = gate.inputs["Value"].links[0].from_node
+            self.assertEqual(product.operation, "MULTIPLY")
+            self.assertEqual(product.inputs[1].links[0].from_socket, split.outputs["Blue"])
+            channel = product.inputs[0].links[0].from_socket
+            self.assertEqual(channel.name, "Red")
+            self.assertEqual(channel.node.inputs[0].links[0].from_node, tex)
+            self.assertFalse(channel.node.outputs["Green"].is_linked)
+        finally:
+            bpy.data.node_groups.remove(tree)
+            bpy.data.node_groups.remove(key)
+            bpy.data.images.remove(image)
 
     def test_cloth_visibility_keeps_occlusion_separate_from_di_green(self):
         import bpy
@@ -346,14 +416,15 @@ class ShadowTableTests(unittest.TestCase):
         mesh.data.materials = [mat]
         props = {}
         mat.__setitem__.side_effect = props.__setitem__
-        values = {"ShadowColorTable": 0, "SpecularThreshold": .6, "SpecularIntensity": 1.75}
+        values = {"ShadowColorTable": 0, "SpecularThreshold": .6, "SpecularIntensity": 1.75, "AOThreshold": .42}
         with patch("toon_lighting.avatar_family", return_value="Skin"), patch(
                 "toon_lighting.material_scalar", side_effect=lambda name, key, default: values[key]):
             apply_shadow_tables(SimpleNamespace(objects=[mesh]), daylight=False)
         tree.nodes.new.assert_not_called()
         tree.links.new.assert_not_called()
         shader.inputs.__getitem__.assert_not_called()
-        self.assertEqual(props, {"bp_vrc_shadow_table": 0, "bp_vrc_skin_threshold": .6, "bp_vrc_skin_gain": 1.75})
+        self.assertEqual(props, {"bp_vrc_shadow_table": 0, "bp_vrc_skin_threshold": .6,
+                                 "bp_vrc_skin_gain": 1.75, "bp_vrc_skin_ao": .42})
 
     def test_daylight_tone_curves_have_a_smooth_ordered_range(self):
         from toon_lighting import DAYLIGHT_CURVES, IRRADIANCE

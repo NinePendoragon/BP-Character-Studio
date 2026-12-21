@@ -23,7 +23,7 @@ internal static class BPGarmentPhysics
     [Serializable] class Garment
     {
         public string renderer, asset;
-        public int nativeParticles, nativePinned, faces, coefficientVersion;
+        public int nativeParticles, nativePinned, faces, coefficientVersion, limitUV;
         public bool useBackstop;
         public float selfDistance, selfStiffness, linearDrag;
         public float maxDistance, gravity, frequency, stiffnessFrequency, friction, bending, stretching, damping, inertia;
@@ -35,6 +35,16 @@ internal static class BPGarmentPhysics
 
     public static bool IsGarment(SkinnedMeshRenderer skin) =>
         skin.sharedMesh && skin.sharedMesh.name.StartsWith("BP_Cloth_", StringComparison.Ordinal);
+
+    static Vector2[] ReadLimits(Mesh mesh, Garment garment)
+    {
+        if (garment.limitUV == 0 || garment.limitUV == 2) return mesh.uv2;
+        var values = new List<Vector2>();
+        if (garment.limitUV == 5) mesh.GetUVs(4, values);
+        if (values.Count != mesh.vertexCount)
+            throw new InvalidDataException("服装约束 UV 丢失：" + garment.asset);
+        return values.ToArray();
+    }
 
     static ClothSkinningCoefficient[] Match(Vector3[] source, Vector2[] limits, Vector3[] particles, out List<uint> contacts)
     {
@@ -294,7 +304,8 @@ internal static class BPGarmentPhysics
                 if (Winter(item.garment))
                 {
                     var renderer = item.cloth.GetComponent<SkinnedMeshRenderer>();
-                    BPWinterHem.Apply(renderer, item.avatar.transform, item.dir, true);
+                    BPWinterHem.Apply(renderer, item.avatar.transform, item.dir, true,
+                                      ReadLimits(renderer.sharedMesh, item.garment));
                     message = $"已安装冬装衣摆 R3，更新衣装骨链 {trims} 条。";
                 }
                 else
@@ -333,12 +344,12 @@ internal static class BPGarmentPhysics
             check.garments.Add(result);
             var skin = skins.Single(s => s.sharedMesh && s.sharedMesh.name == garment.renderer);
             var mesh = skin.sharedMesh;
-            var limits = mesh.uv2;
+            var limits = ReadLimits(mesh, garment);
             if (Enumerable.Range(0, mesh.subMeshCount).Sum(i => (long)mesh.GetIndexCount(i)) != garment.faces * 3L || limits.Length != mesh.vertexCount)
                 throw new InvalidDataException("服装表面或顶点约束丢失：" + garment.asset);
             if (Winter(garment))
             {
-                BPWinterHem.Apply(skin, avatar.transform, dir, false);
+                BPWinterHem.Apply(skin, avatar.transform, dir, false, limits);
                 result.status = "winter hem R3 (skinning + PhysBone)";
                 result.denseCoat = true;
                 result.collisionShapes = 2;

@@ -10,7 +10,7 @@ COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_u
 ACCESSORY_TABLE = "DT_CharaPartsAccessoryDB"
 ACCESSORY_SLOTS = tuple(f"accessory{i}" for i in range(1, 10))
 SECONDARY_BONE_SLOTS = COSTUME | {"hair", *ACCESSORY_SLOTS}
-# Upper must be imported first because the face is assembled in its bind space.
+# Import order is resolved from the actual torso mesh, see torso_slot.
 LOCATIONS = {
     "upper": "Upper", "lower": "Lower", "gloves": "Gloves", "shoes": "Shoes",
     "body": "Body", "face": "Face", "line": "Line", "eye": "Eye", "nose": "Nose",
@@ -252,13 +252,42 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
     return options[index]
 
 
-def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None):
+def _split_upper(appearance):
+    return appearance.get("gender") == 1 and (appearance.get("upper") or {}).get("parts_name") == "bdu_naked"
+
+
+def base_layers(appearance, rows):
+    """An unequipped female upper contains the arms. The matching inner top owns the torso."""
+    if not _split_upper(appearance) or (appearance.get("underwear_upper") or {}).get("parts_name") not in (None, "", "None"):
+        return appearance
+    lower = appearance.get("underwear") or {}
+    item = lower.get("parts_name") or ""
+    # Older saves can store an upper piece in the single underwear field.
+    if rows.get(item, (None,))[0] == "UnderwearUpper":
+        return dict(appearance, underwear_upper=lower, underwear={})
+    pair = re.sub(r"^ud[pw]_", "udu_", item)
+    variant = body_variant(appearance)
+    for key in (pair, "udu_cmn_000_00"):
+        location, refs = rows.get(key, (None, {}))
+        if location == "UnderwearUpper" and (refs.get(variant) or refs.get("F000")):
+            return dict(appearance, underwear_upper=dict(lower if key == pair else {}, parts_name=key))
+    return appearance
+
+
+def torso_slot(parts):
+    if "underwear_upper" in parts and parts.get("upper", "").endswith("_bdu_naked"):
+        return "underwear_upper"
+    return "upper"
+
+
+def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None, inferred=None):
     tables_folder = cache / "body-shape"
     presets_folder = cache / "part-presets"
     for folder in (tables_folder, presets_folder):
         folder.mkdir(parents=True, exist_ok=True)
     needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
                       for s in ("underwear", "underwear_upper"))
+    needs_inner |= _split_upper(appearance)
     required = [MAIN_TABLE, INNER_TABLE] if needs_inner else [MAIN_TABLE]
     selected = [slot for slot in ACCESSORY_SLOTS if accessory_locations is not None
                 and (appearance.get(slot) or {}).get("parts_name") not in (None, "", "None")]
@@ -270,6 +299,10 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     rows = read_part_table(tables[MAIN_TABLE])
     if needs_inner:
         rows.update(read_part_table(tables[INNER_TABLE]))
+    layers = base_layers(appearance, rows)
+    if inferred is not None and layers is not appearance:
+        inferred.update({k: layers[k] for k in ("underwear", "underwear_upper") if k in layers})
+    appearance = layers
     packages = saved_packages(rows, appearance, LOCATIONS)
     slot_locations = dict(LOCATIONS)
     if selected:

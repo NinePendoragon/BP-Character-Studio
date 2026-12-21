@@ -12,7 +12,7 @@ NORMAL = "BP Body View Normal"
 ALBEDO = "BP Body Base Color"
 FACE = "BP Face Coverage"
 LAYER_DEPTH = "BP Body Layer Depth"
-SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "hat"}
+SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "underwear_upper", "hat"}
 PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_"
                     r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)"
                     r"|(?P<npc>Enpc(?:Armor(?:Outer)?|CostumeP?)))\.", re.M)

@@ -16,6 +16,9 @@ TABLES = (
     ((0, -2.5, -5, -7.5, 10, 10, 8, 4, 4, 4),
      (1, 2, 3, 3, 4, 4, 5, 5), (-3,) * 8),
 )
+# FPostProcessSettings defaults. Skin scales light height before normalization.
+TOON_THRESHOLD = .30
+SKIN_LIGHT_HEIGHT = .50
 KEY_GROUP = "BP 主光明暗"
 DETAIL = "BP garment shadow visibility"
 AVATAR_PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", re.M)
@@ -136,6 +139,7 @@ def create_preview_light(scene):
     group.interface.new_socket(name="Fabric Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Warm Key", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Fabric Backlight", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    group.interface.new_socket(name="Skin Backlight", in_out="OUTPUT", socket_type="NodeSocketFloat")
     angles = group.nodes.new("ShaderNodeCombineXYZ")
     for socket, axis in zip(angles.inputs, "XYZ"):
         driver = socket.driver_add("default_value").driver
@@ -178,16 +182,66 @@ def create_preview_light(scene):
     group.links.new(dot.outputs["Value"], hair.inputs[0])
     group.links.new(wrap.outputs[0], hair.inputs[1])
 
-    # Lit fabric wraps farther around the form. The authored AO and
-    # fabric visibility still gate this band downstream, including folds.
     output = group.nodes.new("NodeGroupOutput")
-    fabric, back = _fabric_direction(group, geometry, direction.outputs[0], dot.outputs["Value"])
+    wrapped, back = _fabric_direction(group, geometry, direction.outputs[0], dot.outputs["Value"])
     group.links.new(back, output.inputs["Fabric Backlight"])
+    red = group.interface.new_socket(name="Vertex Red", in_out="INPUT", socket_type="NodeSocketFloat")
+    red.default_value, red.min_value, red.max_value = 1., 0., 1.
+    vertex = group.nodes.new("NodeGroupInput").outputs["Vertex Red"]
+    factor = group.nodes.new("ShaderNodeMath")
+    factor.label = "Toon threshold · vertex red"
+    factor.operation = "MULTIPLY_ADD"
+    group.links.new(vertex, factor.inputs[0])
+    factor.inputs[1].default_value = 1. - TOON_THRESHOLD
+    factor.inputs[2].default_value = TOON_THRESHOLD
+    scale = group.nodes.new("ShaderNodeVectorMath")
+    scale.label = "Skin light height"
+    scale.operation = "MULTIPLY"
+    group.links.new(direction.outputs[0], scale.inputs[0])
+    scale.inputs[1].default_value = (1., 1., SKIN_LIGHT_HEIGHT)
+    unit = group.nodes.new("ShaderNodeVectorMath")
+    unit.operation = "NORMALIZE"
+    group.links.new(scale.outputs[0], unit.inputs[0])
+    skin_dot = group.nodes.new("ShaderNodeVectorMath")
+    skin_dot.operation = "DOT_PRODUCT"
+    group.links.new(geometry.outputs["Normal"], skin_dot.inputs[0])
+    group.links.new(unit.outputs[0], skin_dot.inputs[1])
+    # AvatarSkin o4.rgb uses the same adjusted light but the view ray,
+    # independent of whether the surface passed the N.L test in o4.w.
+    view = group.nodes.new("ShaderNodeVectorMath")
+    view.operation = "DOT_PRODUCT"
+    group.links.new(geometry.outputs["Incoming"], view.inputs[0])
+    group.links.new(unit.outputs[0], view.inputs[1])
+    backlight = group.nodes.new("ShaderNodeMath")
+    backlight.operation, backlight.use_clamp = "MULTIPLY", True
+    group.links.new(view.outputs["Value"], backlight.inputs[0])
+    backlight.inputs[1].default_value = -3.
+    group.links.new(backlight.outputs[0], output.inputs["Skin Backlight"])
+
+    def incidence(ndl, fill=0.):
+        # SM5 o4.w: (N.L + 1)/2 * lerp(T, 1, Color.r) >= T.
+        # Keep the range in dot units for the EEVEE antialiasing widths.
+        add = group.nodes.new("ShaderNodeMath")
+        add.operation = "ADD"
+        group.links.new(ndl, add.inputs[0])
+        add.inputs[1].default_value = 1. + fill
+        margin = group.nodes.new("ShaderNodeMath")
+        margin.operation = "MULTIPLY_ADD"
+        group.links.new(add.outputs[0], margin.inputs[0])
+        group.links.new(factor.outputs[0], margin.inputs[1])
+        margin.inputs[2].default_value = -2. * TOON_THRESHOLD
+        return margin.outputs[0]
+
+    surface = incidence(dot.outputs["Value"])
+    skin = incidence(skin_dot.outputs["Value"])
+    # EEVEE sky compensation on fabric. Apply it before the vertex gate
+    # so turning down red still occludes folds under a high sun.
+    fabric = incidence(wrapped, fill=.02)
     # Keep the shadow threshold fixed while warm fill softens the edge.
     # Use the same lamp signal as the hair palette, including its energy.
     warmth = _warm_key(group, sun)
     for name, center, width in (("Light", 0., .022), ("Hair Light", -.328, .004),
-                                ("Skin Light", -.065, .055), ("Fabric Light", -.42, .014)):
+                                ("Skin Light", 0., .055), ("Fabric Light", 0., .014)):
         band = group.nodes.new("ShaderNodeMapRange")
         band.label = name
         band.interpolation_type = "SMOOTHERSTEP"
@@ -201,7 +255,8 @@ def create_preview_light(scene):
                 limit.inputs[1].default_value = sign * (.0105 - width)
                 limit.inputs[2].default_value = center + sign * width
                 group.links.new(limit.outputs[0], band.inputs[socket])
-        signal = {"Hair Light": hair.outputs[0], "Fabric Light": fabric}.get(name, dot.outputs["Value"])
+        signal = {"Hair Light": hair.outputs[0], "Skin Light": skin,
+                  "Fabric Light": fabric}.get(name, surface)
         group.links.new(signal, band.inputs["Value"])
         group.links.new(band.outputs[0], output.inputs[name])
     group.links.new(direction.outputs[0], output.inputs["Direction"])
@@ -283,10 +338,16 @@ def _fabric_direction(group, geometry, direction, ndl):
     return wrapped, back.outputs[0]
 
 
-def key_factor(tree, *, hair=False, skin=False):
+def key_factor(tree, *, hair=False, skin=False, vertex_color=""):
     import bpy
     group = tree.nodes.new("ShaderNodeGroup")
     group.node_tree = bpy.data.node_groups[KEY_GROUP]
+    if vertex_color:
+        vertex = tree.nodes.new("ShaderNodeVertexColor")
+        vertex.layer_name = vertex_color
+        split = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(vertex.outputs["Color"], split.inputs[0])
+        tree.links.new(split.outputs["Red"], group.inputs["Vertex Red"])
     if not hair and not skin and tree.nodes.get(DETAIL):
         return group.outputs["Fabric Light"]
     return group.outputs["Hair Light" if hair else "Skin Light" if skin else "Light"]
@@ -487,11 +548,43 @@ def _shade_patch(tree, palette, coverage, label, shadow, sunlight):
         link(tint.outputs[0], target)
 
 
+def _skin_visibility(tree, light, threshold):
+    """AvatarSkin SM5 writes DI.r * COLOR0.b >= AOThreshold separately from N.L."""
+    tex = next((n for n in tree.nodes if n.type == 'TEX_IMAGE'
+                and n.label == "BP Packed detail" and n.image), None)
+    if tex is None:
+        return None
+    tex.image.colorspace_settings.name = "Non-Color"
+    tex.image.alpha_mode = "CHANNEL_PACKED"
+    packed = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(tex.outputs["Color"], packed.inputs[0])
+    signal = packed.outputs["Red"]
+    # Both vertex channels must come from the same layer, resolved before join.
+    red = light.node.inputs["Vertex Red"]
+    if red.is_linked:
+        blue = red.links[0].from_node.outputs["Blue"]
+        product = tree.nodes.new("ShaderNodeMath")
+        product.operation = "MULTIPLY"
+        tree.links.new(signal, product.inputs[0])
+        tree.links.new(blue, product.inputs[1])
+        signal = product.outputs[0]
+    gate = tree.nodes.new("ShaderNodeMapRange")
+    gate.name = "BP skin visibility"
+    gate.label = "Skin occlusion · DI red × vertex blue"
+    gate.clamp = True
+    gate.inputs["From Min"].default_value = threshold - .5/255
+    gate.inputs["From Max"].default_value = threshold + .5/255
+    tree.links.new(signal, gate.inputs["Value"])
+    return gate
+
+
 def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
     from paths import warn
-    materials = {m for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
+    # Resolve before joining. A layer on another part must never make a
+    # colorless part read zero, or switch facial skin to the clothing layer.
+    materials = {m: obj.data for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")
                  for m in obj.data.materials if m and m.use_nodes}
-    for mat in materials:
+    for mat, mesh in materials.items():
         family = avatar_family(mat.name)
         if family not in SURFACES and not mat.get("bp_accessory_family"):
             continue
@@ -507,6 +600,8 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
             # Only store the numbers needed to construct Unity's shadow atlas
             # later. Leave the editable Principled graph untouched.
             mat["bp_vrc_shadow_table"] = int(index)
+            if family == "Skin":
+                mat["bp_vrc_skin_ao"] = material_scalar(mat.name, "AOThreshold", .5)
             if family in {"Skin", "Face"}:
                 threshold = material_scalar(mat.name, "SpecularThreshold", None)
                 if threshold is not None and threshold > 0:
@@ -531,14 +626,37 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
                 tree.links.new(base.links[0].from_socket, target)
             else:
                 target.default_value = base.default_value
-        weight = key_factor(tree, skin=family in {"Skin", "Face"})
+        colors = mesh.color_attributes
+        layer = colors.get("_BP_FACE_COLOR") or colors.get("Color")
+        weight = key_factor(tree, skin=family in {"Skin", "Face"},
+                            vertex_color=layer.name if layer else "")
         if family in {"Skin", "Face"}:
             threshold = material_scalar(mat.name, "SpecularThreshold", None)
             if threshold is not None:
                 skin_specular_gate(tree, shader, weight.node.outputs["Direction"], threshold)
             if family == "Face" and lip_gloss in (0, 1):
                 lip_highlight(tree, shader, lip_gloss)
-        if detail := tree.nodes.get(DETAIL):
+        detail = tree.nodes.get(DETAIL)
+        color = mix.outputs[0]
+        if family == "Skin" and "_skin_" in mat.name.lower():
+            detail = _skin_visibility(tree, weight, material_scalar(mat.name, "AOThreshold", .5))
+            if detail is not None:
+                # Keep the authored crease visible even inside the shadow palette.
+                amount = tree.nodes.new("ShaderNodeMath")
+                amount.operation = "SUBTRACT"
+                amount.inputs[0].default_value = 1.
+                tree.links.new(detail.outputs[0], amount.inputs[1])
+                strength = tree.nodes.new("ShaderNodeMath")
+                strength.operation = "MULTIPLY"
+                tree.links.new(amount.outputs[0], strength.inputs[0])
+                tree.links.new(weight.node.outputs["Skin Backlight"], strength.inputs[1])
+                tint = tree.nodes.new("ShaderNodeMixRGB")
+                tint.label, tint.blend_type = "Skin occlusion in backlight", "MULTIPLY"
+                tree.links.new(strength.outputs[0], tint.inputs[0])
+                tree.links.new(color, tint.inputs[1])
+                tint.inputs[2].default_value = (.7, .7, .7, 1.)
+                color = tint.outputs[0]
+        if detail is not None:
             gate = tree.nodes.new("ShaderNodeMath")
             gate.operation = "MULTIPLY"
             tree.links.new(weight, gate.inputs[0])
@@ -546,7 +664,7 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
             weight = gate.outputs[0]
         tree.links.new(weight, mix.inputs[0])
         tree.links.new(shadow.outputs[0], mix.inputs[1])
-        tree.links.new(mix.outputs[0], base)
+        tree.links.new(color, base)
         if family == "Face":
             ear_folds(tree, mix)
             if patches := tree.nodes.get("BP facial patches"):

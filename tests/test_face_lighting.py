@@ -6,6 +6,36 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class FaceLightingTests(unittest.TestCase):
+    def test_only_isolated_non_native_face_marker_at_origin_is_removed(self):
+        import bpy
+        from assemble import facial_placeholders, remove_facial_placeholders
+
+        mesh = bpy.data.meshes.new("Facial marker")
+        obj = bpy.data.objects.new("Marker test", mesh)
+        mat = bpy.data.materials.new("M_CH_skin_F000_fac_000")
+        try:
+            tri = [(0, 0, -.004), (.003, 0, -.004), (0, .003, -.004)]
+            mesh.from_pydata(tri * 5, [(6, 9)], [(i, i+1, i+2) for i in range(0, 15, 3)])
+            for face in mesh.polygons:
+                mesh.materials.append(mat)
+                face.material_index = face.index
+            mesh.attributes.new("bp_face_vertex_id", "INT", "POINT")
+            bind = mesh.attributes.new("bp_makeup_bind_cm", "FLOAT_VECTOR", "POINT")
+            for i in range(12):
+                bind.data[i].vector.z = -160
+            mesh.attributes["bp_face_vertex_id"].data[3].value = 1
+            marked = facial_placeholders(obj)
+            # The last two candidates share a loose edge. Preserve both.
+            self.assertEqual(marked, [[0, 1, 2], [6, 7, 8], [9, 10, 11]])
+            remove_facial_placeholders(mesh, marked)
+            self.assertEqual(len(mesh.vertices), 12)
+            self.assertEqual([p.material_index for p in mesh.polygons], [1, 2, 3, 4])
+            self.assertEqual(mesh.attributes["bp_face_vertex_id"].data[0].value, 1)
+        finally:
+            bpy.data.objects.remove(obj)
+            bpy.data.meshes.remove(mesh)
+            bpy.data.materials.remove(mat)
+
     def test_high_sun_does_not_relight_downward_chin_normals(self):
         import bpy
         from face_lighting import _face_incidence
@@ -27,6 +57,108 @@ class FaceLightingTests(unittest.TestCase):
             self.assertEqual(wrap.inputs[0].links[0].from_socket.name, "Z")
         finally:
             bpy.data.node_groups.remove(tree)
+
+    def test_skin_joins_share_only_valid_vectors_and_keep_authored_creases(self):
+        import bpy
+        import numpy as np
+        from face_lighting import _body_normals
+        from skin_boundaries import _SHADING, share_shading, skin_joins
+
+        mesh = bpy.data.meshes.new("Body crease")
+        try:
+            mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)],
+                             [], [(0, 1, 2), (1, 0, 3)])
+            mesh.update()
+            vertices, vectors = _body_normals(mesh, {0})
+            np.testing.assert_array_equal(vertices, [2, 3])
+            np.testing.assert_allclose(vectors, [[0, 0, 1], [0, 1, 0]], atol=1e-6)
+            attr = mesh.attributes.new(_SHADING, "INT", "POINT")
+            attr.data.foreach_set("value", [1, 1, 1, 0])
+            lookup = np.array([6, -2, 2, 8])
+            share_shading(mesh, lookup)
+            np.testing.assert_array_equal(lookup, [2, -2, 2, 8])
+            self.assertNotIn(_SHADING, mesh.attributes)
+            points = np.array([v.co[:] for v in mesh.vertices])
+            for direction, count in (([0, 1, 0], 0), ([0, 0, 1], 2)):
+                smooth = []
+                skin_joins([(points[[[0, 1, 2]]], np.tile([0, 0, 1], (1, 3, 1))),
+                            (points[[[1, 0, 3]]], np.tile(direction, (1, 3, 1)))], smooth=smooth)
+                self.assertEqual(len(smooth), count)
+        finally:
+            bpy.data.meshes.remove(mesh)
+
+    def test_body_preserves_authored_gradients_on_both_sides(self):
+        import bpy
+        import numpy as np
+        from face_lighting import _body_normals
+
+        mesh = bpy.data.meshes.new("Mirrored skin with submillimeter folds")
+        try:
+            points = [(-.0003, 0, 0), (0, 0, 0), (.0003, 0, 0), (0, .01, 0)]
+            mesh.from_pydata(points + [(x, y, -.1) for x, y, _ in points], [],
+                             [(0, 1, 3), (1, 2, 3), (4, 7, 5), (5, 7, 6)])
+            for poly in mesh.polygons:
+                poly.use_smooth = True
+            front = np.array([[.6, 0, .8], [0, 0, 1], [-.6, 0, .8], [0, 0, 1]])
+            authored = np.vstack((front, front * [1, 1, -1]))
+            mesh.normals_split_custom_set_from_vertices(authored.tolist())
+            mesh.update()
+            vertices, vectors = _body_normals(mesh, {0})
+            np.testing.assert_array_equal(vertices, np.arange(8))
+            np.testing.assert_allclose(vectors, authored, atol=3e-4)
+        finally:
+            bpy.data.meshes.remove(mesh)
+
+    def test_body_without_a_face_uses_the_same_joint_for_matched_edges(self):
+        import bpy
+        from face_lighting import MODIFIER, NORMAL, install
+        from skin_boundaries import _BIND_ANCHOR, _SHADING, _align_bindings, _same_weights
+
+        self.assertFalse(_same_weights([{}, {}]))
+        self.assertFalse(_same_weights([{"A": 1.}, {"B": 1.}]))
+        self.assertFalse(_same_weights([{"A": .5, "B": .5}, {"A": .51, "B": .49}]))
+        self.assertTrue(_same_weights([{"A": .5, "B": .5}, {"A": .502, "B": .498}]))
+        bpy.ops.object.armature_add()
+        rig = bpy.context.object
+        mesh = bpy.data.meshes.new("Separated skin")
+        mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0),
+                          (0, 0, .00001), (1, 0, 0), (0, -1, 0)], [], [(0, 1, 2), (4, 3, 5)])
+        body = bpy.data.objects.new(mesh.name, mesh)
+        bpy.context.scene.collection.objects.link(body)
+        mat = bpy.data.materials.new("M_CH_skin_alternative")
+        mat.use_nodes = True
+        mat.node_tree.nodes.new("ShaderNodeGroup").name = "BP creation daylight"
+        mesh.materials.append(mat)
+        body.vertex_groups.new(name=rig.data.bones[0].name).add([0, 1, 2], 1., 'REPLACE')
+        body.vertex_groups.new(name="Separate proxy").add([3, 4, 5], 1., 'REPLACE')
+        body.modifiers.new("Armature", "ARMATURE").object = rig
+        source = None
+        try:
+            for name, sign in ((_BIND_ANCHOR, -1), (_SHADING, 1)):
+                mesh.attributes.new(name, 'INT', 'POINT').data.foreach_set(
+                    "value", [1, 2, 0, sign, sign*2, 0])
+            _align_bindings(body)
+            install(body)
+            group = body.modifiers[MODIFIER].node_group
+            source = next(n.inputs["Object"].default_value for n in group.nodes if n.type == 'OBJECT_INFO')
+            bone = rig.pose.bones[0]
+            bone.rotation_mode = 'XYZ'
+            for angle in (0., math.pi/2, math.pi):
+                bone.rotation_euler.x = angle
+                bone.location.y = angle
+                bpy.context.view_layer.update()
+                result = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+                values = result.attributes[NORMAL].data
+                for j in (0, 1):
+                    self.assertLess((result.vertices[j].co - result.vertices[j+3].co).length, 1e-6)
+                    self.assertLess((values[j].vector - values[j+3].vector).length, 1e-6)
+                    self.assertAlmostEqual(values[j].vector.length, 1.)
+        finally:
+            for obj in (body, source, rig):
+                if obj:
+                    bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.materials.remove(mat)
+            bpy.data.meshes.remove(mesh)
 
     def test_shared_skin_normals_follow_rotation_but_not_translation(self):
         import bpy

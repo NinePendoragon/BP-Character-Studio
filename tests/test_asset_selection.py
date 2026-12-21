@@ -30,6 +30,32 @@ class AssetSelectionTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_base_torso_uses_saved_top_then_matching_pair_then_common(self):
+        from player_parts import base_layers, torso_slot
+        bare = dict(gender=1, upper=dict(parts_name="bdu_naked"),
+                    underwear=dict(parts_name="udp_vst_001_01", color=7))
+        pair, fallback = "udu_vst_001_01", "udu_cmn_000_00"
+        rows = {name: ("UnderwearUpper", {"F000": "CP_" + name}) for name in (pair, fallback)}
+        selected = base_layers(bare, rows)
+        self.assertEqual(selected["underwear_upper"], dict(parts_name=pair, color=7))
+        self.assertNotIn("underwear_upper", bare)
+        self.assertEqual(bare["underwear"]["parts_name"], "udp_vst_001_01")
+        self.assertIs(base_layers(selected, rows), selected)
+        for other in (dict(bare, gender=0), dict(bare, upper=dict(parts_name="bdu_jun_000_01")),
+                      dict(bare, underwear_upper=dict(parts_name="udu_custom"))):
+            self.assertIs(base_layers(other, rows), other)
+        legacy = base_layers(dict(bare, underwear={"parts_name": pair}), rows)
+        self.assertEqual(legacy["underwear"], {})
+        self.assertEqual(legacy["underwear_upper"]["parts_name"], pair)
+        rows[pair] = ("UnderwearUpper", {"M000": "CP_M000"})
+        self.assertEqual(base_layers(bare, rows)["underwear_upper"], dict(parts_name=fallback))
+        rows[pair] = ("Lower", {})
+        self.assertEqual(base_layers(bare, rows)["underwear_upper"], dict(parts_name=fallback))
+        self.assertIs(base_layers(bare, {}), bare)
+        meshes = {"upper": "SK_CH_F000_bdu_naked", "underwear_upper": "SK_CH_F000_udu_vst_001_01"}
+        self.assertEqual(torso_slot(meshes), "underwear_upper")
+        self.assertEqual(torso_slot(dict(meshes, upper="SK_CH_F000_bdu_wnt_001_05")), "upper")
+
     def test_selected_character_keeps_its_number_and_skips_other_exports(self):
         import hashlib
         import json

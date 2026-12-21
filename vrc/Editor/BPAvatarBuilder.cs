@@ -310,6 +310,8 @@ public static class BPAvatarBuilder
         public float lensOffset;
         public bool laceSkirt, punchThrough, shadowDetail, atlasOpaque, bodySkin, skinSRGB, accessoryInk;
         public string skinSP;
+        public bool nativeChannels;
+        public float detailAO;
         public float skinThreshold, skinGain;
         public float[] emission, earDistances, earWidths, earColor;
         public float strength;
@@ -323,13 +325,13 @@ public static class BPAvatarBuilder
         return AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "/" + file);
     }
 
-    static void ConfigureNativeMap(string dir, string file, bool srgb, bool alphaOnly)
+    static void ConfigureNativeMap(string dir, string file, bool srgb, bool alphaOnly, bool detail = false)
     {
         var path = dir + "/" + file;
         var importer = AssetImporter.GetAtPath(path) as TextureImporter;
         if (!importer) throw new IOException("找不到角色原图 " + path);
         importer.textureType = alphaOnly ? TextureImporterType.SingleChannel : TextureImporterType.Default;
-        if (alphaOnly)
+        if (alphaOnly && !detail)
         {
             var settings = new TextureImporterSettings();
             importer.ReadTextureSettings(settings);
@@ -348,12 +350,15 @@ public static class BPAvatarBuilder
         importer.streamingMipmaps = true;
         importer.filterMode = FilterMode.Trilinear;
         importer.anisoLevel = 8;
-        if (alphaOnly)
+        if (alphaOnly || detail)
         {
+            // Keep DI red and the original ink alpha in two linear channels.
+            // Only native skin and fabric need more than the old Alpha8.
+            if (detail) importer.swizzleG = TextureImporterSwizzle.A;
             var pc = importer.GetPlatformTextureSettings("Standalone");
             pc.overridden = true;
             pc.maxTextureSize = importer.maxTextureSize;
-            pc.format = TextureImporterFormat.Alpha8;
+            pc.format = detail ? TextureImporterFormat.RG16 : TextureImporterFormat.Alpha8;
             importer.SetPlatformTextureSettings(pc);
         }
         importer.SaveAndReimport();
@@ -438,8 +443,10 @@ public static class BPAvatarBuilder
                     !source.laceSkirt && !source.punchThrough && !string.IsNullOrEmpty(source.bodyDI))
                     material.SetFloat("_BPClothContour", 1);
                 material.SetFloat("_UseCostumeShadowDetail", source.shadowDetail ? 1 : 0);
+                if (source.nativeChannels)
+                    material.SetFloat("_BPDetailAO", Mathf.Clamp01(source.detailAO));
                 if (!string.IsNullOrEmpty(source.bodyDI))
-                    Map(material, "_BodyInkDI", source.bodyDI, false, true);
+                    Map(material, "_BodyInkDI", source.bodyDI, false, !source.nativeChannels);
                 if (source.bodySkin && !source.shadowDetail && !string.IsNullOrEmpty(source.bodyDI))
                 {
                     material.SetFloat("_BPBodySkin", 1);
@@ -530,8 +537,14 @@ public static class BPAvatarBuilder
         AssetDatabase.StartAssetEditing();
         try
         {
-            foreach (var map in textures.Select(t => (t.file, t.srgb, t.alphaOnly)).Distinct())
-                ConfigureNativeMap(dir, map.file, map.srgb, map.alphaOnly);
+            foreach (var maps in textures.GroupBy(t => (t.file, t.srgb)))
+            {
+                bool detail = maps.Any(t => t.property == "_BodyInkDI" && !t.alphaOnly);
+                if (detail)
+                    foreach (var t in maps.Where(t => t.property == "_BodyInkDI"))
+                        t.mat.SetFloat("_BPInkRG", 1);
+                ConfigureNativeMap(dir, maps.Key.file, maps.Key.srgb, maps.All(t => t.alphaOnly), detail);
+            }
         }
         finally { AssetDatabase.StopAssetEditing(); }
         foreach (var binding in textures)

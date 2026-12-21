@@ -78,14 +78,13 @@ internal static class BPWinterHem
         foreach (var sphere in spheres.Except(used)) Undo.DestroyObjectImmediate(sphere);
     }
 
-    internal static void Apply(SkinnedMeshRenderer skin, Transform avatar, string dir, bool editing)
+    internal static void Apply(SkinnedMeshRenderer skin, Transform avatar, string dir, bool editing, Vector2[] limits)
     {
         var original = skin.sharedMesh;
         var bones = skin.bones;
         var bind = original.bindposes;
         var points = original.vertices;
         var weights = original.boneWeights;
-        var limits = original.uv2;
         if (bones.Length != bind.Length || weights.Length != points.Length || limits.Length != points.Length ||
             bones.Any(b => b && b.name.StartsWith("BP Winter Hem ", StringComparison.Ordinal)))
             throw new InvalidDataException("请使用原始冬装 FBX 蒙皮。");

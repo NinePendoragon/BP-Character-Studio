@@ -1,4 +1,4 @@
-"""Skin the game's face normals independently of moving eyelid and lip triangles."""
+"""Skin shading normals independently of moving triangles and split body parts."""
 from collections import defaultdict
 
 import numpy as np
@@ -484,37 +484,68 @@ def _face_ink(mesh, face, skin):
     return vertices
 
 
+def _body_normals(mesh, slots):
+    """Keep skin shading independent of the triangles on either side of a part cut."""
+    loops = np.array([j for p in mesh.polygons if p.material_index in slots for j in p.loop_indices],
+                     dtype=np.int32)
+    ids = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", ids)
+    normals = np.empty((len(mesh.loops), 3), np.float32)
+    mesh.corner_normals.foreach_get("vector", normals.ravel())
+    vertices, first, inverse = np.unique(ids[loops], return_index=True, return_inverse=True)
+    vectors = normals[loops[first]]
+    # Retain split normals where the same vertex has a deliberate hard edge.
+    keep = np.ones(len(vertices), bool)
+    keep[inverse[np.einsum("ij,ij->i", vectors[inverse], normals[loops]) < .9999]] = False
+    # Keep authored gradients, including short concave edges. Only matched
+    # open seams share a sample, independent of camera direction and pose.
+    return vertices[keep], vectors[keep]
+
+
 def install(body):
-    """Keep the shared skin and light groups unchanged for clothing, hair and body."""
+    """Use skinned directions only on skin. Clothing and hair keep geometry normals."""
     from toon_lighting import KEY_GROUP
     mesh = body.data
-    if mesh.attributes.get(INDEX) or not mesh.attributes.get("bp_face_vertex_id"):
+    if mesh.attributes.get(INDEX):
         return
     slots = {i for i, mat in enumerate(mesh.materials) if mat and mat.use_nodes
              and "_skin_" in mat.name.lower() and mat.node_tree.nodes.get("BP creation daylight")}
-    ids = np.empty(len(mesh.vertices), np.int32)
-    mesh.attributes["bp_face_vertex_id"].data.foreach_get("value", ids)
-    # Vertex IDs distinguish the actual facial skin from ears using the same shader.
-    slots = {p.material_index for p in mesh.polygons if p.material_index in slots and ids[p.vertices[0]]}
-    if not slots:
+    armature = next((m.object for m in body.modifiers if m.type == 'ARMATURE'), None)
+    if not slots or not armature:
         return
-    loops = np.array([j for p in mesh.polygons if p.material_index in slots for j in p.loop_indices])
-    indices = np.empty(len(mesh.loops), np.int32)
-    mesh.loops.foreach_get("vertex_index", indices)
-    vertices, first = np.unique(indices[loops], return_index=True)
-    valid = ids[vertices] > 0
-    vertices = vertices[valid]
-    normals = _bind_normals(mesh, ids, vertices, loops[first[valid]])
-    _neck_shadow(mesh, vertices, normals)
-    armature = next(m.object for m in body.modifiers if m.type == 'ARMATURE')
-    skin = mesh.materials[min(slots)].diffuse_color
-    ink = _face_ink(mesh, vertices, skin)
-    if len(ink):
-        vertices = np.concatenate((vertices, ink))
-        normals = np.vstack((normals, np.tile((0., -1., 0.), (len(ink), 1))))
+    ids = np.zeros(len(mesh.vertices), np.int32)
+    if attr := mesh.attributes.get("bp_face_vertex_id"):
+        attr.data.foreach_get("value", ids)
+    # Only facial skin needs the native pre-expression directions. All other
+    # skin uses the same bind-space rule regardless of outfit or body region.
+    face_slots = {p.material_index for p in mesh.polygons if p.material_index in slots and ids[p.vertices[0]]}
+    vertices = np.empty(0, np.int32)
+    normals = np.empty((0, 3), np.float32)
+    if face_slots:
+        loops = np.array([j for p in mesh.polygons if p.material_index in face_slots for j in p.loop_indices])
+        indices = np.empty(len(mesh.loops), np.int32)
+        mesh.loops.foreach_get("vertex_index", indices)
+        vertices, first = np.unique(indices[loops], return_index=True)
+        valid = ids[vertices] > 0
+        vertices = vertices[valid]
+        normals = _bind_normals(mesh, ids, vertices, loops[first[valid]])
+        _neck_shadow(mesh, vertices, normals)
+        skin = mesh.materials[min(face_slots)].diffuse_color
+        ink = _face_ink(mesh, vertices, skin)
+        if len(ink):
+            vertices = np.concatenate((vertices, ink))
+            normals = np.vstack((normals, np.tile((0., -1., 0.), (len(ink), 1))))
+    if body_slots := slots - face_slots:
+        skin_vertices, skin_normals = _body_normals(mesh, body_slots)
+        vertices = np.concatenate((vertices, skin_vertices))
+        normals = np.vstack((normals, skin_normals))
+    if not len(vertices):
+        return
     source = _skin_vectors(body, vertices, normals, armature)
     lookup = np.full(len(ids), -2, np.int32)
     lookup[vertices] = np.arange(len(vertices), dtype=np.int32) * 2
+    from skin_boundaries import share_shading
+    share_shading(mesh, lookup)
     mesh.attributes.new(INDEX, 'INT', 'POINT').data.foreach_set("value", lookup)
     _transfer(body, source)
     copies = {}
@@ -528,11 +559,6 @@ def install(body):
                 copies[group] = group.copy()
                 copies[group].name = group.name + " · 面部"
                 _use_normal(copies[group])
-                if group.name == KEY_GROUP:
-                    local = copies[group]
-                    band = next(n for n in local.nodes if n.label == "Skin Light")
-                    dot = band.inputs[0].links[0].from_node
-                    local.links.new(_face_incidence(local, dot), band.inputs[0])
             n.node_tree = copies[group]
         _use_normal(tree)
-    print(f"表情光照：按原始权重绑定 {len(vertices)} 个面部法线", flush=True)
+    print(f"表情光照：按原始权重绑定 {len(vertices)} 个皮肤与五官法线", flush=True)

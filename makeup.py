@@ -147,7 +147,8 @@ def apply(appearance, cache, export, exe, pak):
         return {}
     applied = {}
     scene = bpy.context.scene
-    body = next(o for o in scene.objects if o.type == "ARMATURE" and o.get("bp_slot") == "upper")
+    from assemble import head_rig
+    body = head_rig(scene)
     pivot = (body.matrix_world @ body.data.bones["Head_J"].matrix_local).translation
     faces = [obj for obj in scene.objects if obj.type == "MESH" and
              obj.get("bp_slot") in {"face_surface", "head_back", "face"} and obj.data.uv_layers]

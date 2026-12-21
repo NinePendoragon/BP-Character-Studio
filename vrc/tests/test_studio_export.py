@@ -616,6 +616,56 @@ class StudioExportTests(unittest.TestCase):
         finally:
             bpy.data.meshes.remove(mesh)
 
+    def test_new_di_channels_get_a_fresh_scene_even_with_reflections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [
+                {"accessoryMatCap": "metal.tga"}, {"nativeChannels": True, "detailAO": 0.0}]})
+            studio.pack_scene(stage, target, "Test", "abc")
+            with tarfile.open(target) as archive:
+                self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                    "-surface28/SurfaceInk.json") for n in archive.getnames() if n.endswith("/pathname")))
+
+    def test_face_mesh_cleanup_gets_a_fresh_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            (stage / "Editor").mkdir(parents=True)
+            target = Path(tmp) / "test.unitypackage"
+            studio.write(stage / "SurfaceInk.json", {"materials": [{"nativeChannels": True}]})
+            studio.write(stage / "FaceNormals.json", {"version": 1})
+            studio.pack_scene(stage, target, "Test", "abc")
+            with tarfile.open(target) as archive:
+                self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                    "-surface29/SurfaceInk.json") for n in archive.getnames() if n.endswith("/pathname")))
+
+    def test_atlas_guard_keeps_hair_detail_and_fabric_filtering_independent(self):
+        shader = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        sample = shader.split("float4 bpSample(", 1)[1].split("float3 bpLight(", 1)[0]
+        self.assertIn("centroid float2 bpAtlasUV", shader)
+        self.assertIn("if (_NativeCostumeUV > .5) uv = uv23.xy;", sample)
+        self.assertIn("else if (_AtlasOpaque > .5 && (_UseCostumeShadowDetail < .5 || _AccessoryMatCapIntensity > 0))", sample)
+        self.assertIn("#elif defined(BP_NATIVE_HAIR)", sample)
+        self.assertNotIn("_HairDI", sample)
+        self.assertLess(sample.index("ddx(uv)"), sample.index("coveredUV - uv01.xy"))
+        self.assertIn("LIL_SAMPLE_2D_GRAD(_MainTex,sampler_MainTex,tap,dx,dy)", sample)
+        self.assertIn("tex2Dgrad(_ShadowTex,tap,dx,dy)", sample)
+
+    def test_native_ink_and_cloth_constraints_use_separate_channels(self):
+        builder = (studio.HERE / "Editor/BPAvatarBuilder.cs").read_text()
+        physics = (studio.HERE / "Editor/BPGarmentPhysics.cs").read_text()
+        shader = (studio.HERE / "BPDaylight.lilcontainer").read_text()
+        self.assertIn("TextureImporterSwizzle.A", builder)
+        self.assertIn("TextureImporterFormat.RG16", builder)
+        self.assertIn("garment.limitUV == 0 || garment.limitUV == 2", physics)
+        self.assertIn("if (garment.limitUV == 5) mesh.GetUVs(4, values)", physics)
+        self.assertIn("if (_BPDetailAO >= 0 && uv23.w >= -.5)", shader)
+        self.assertIn("tex2D(_BodyInkDI,uv23.xy).r * saturate(uv01.w)", shader)
+        self.assertIn("shade.a *= visible", shader)
+        self.assertIn("saturate(-3*dot(view,L))", shader)
+        self.assertIn("fwidth(ao)", shader)
+
     def test_reflection_requires_a_fresh_scene_even_with_npc_ink(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "Avatar"
@@ -710,7 +760,10 @@ class StudioExportTests(unittest.TestCase):
                 contour = code.split("half4 contourFrag(")[1].split("ENDCG")[0]
                 if variant in {"BP_NATIVE_HAIR", "BP_SURFACE_INK"}:
                     self.assertIn("if (_AtlasOpaque > .5) col.a = 1", forward)
-                    self.assertIn("if (_AtlasOpaque < .5) clip(pigment.a", contour)
+                    self.assertIn("if (_AtlasOpaque < .5) {", contour)
+                    self.assertIn("(pigment.a - _Cutoff) / max(fwidth(pigment.a)", contour)
+                    self.assertIn("clip(coverage - .0001)", contour)
+                    self.assertIn("half4(ink, coverage)", contour)
                     self.assertIn("if (_AtlasOpaque < .5 && i.paletteTag", shadow)
                 else:
                     self.assertNotIn("_AtlasOpaque", forward)

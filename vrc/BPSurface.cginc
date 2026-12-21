@@ -129,8 +129,23 @@ float3 bpHairSurface(float3 lit, float3 shade, float4 uv, float facing, float we
 float _BPBodySkin;
 #if defined(BP_SURFACE_INK)
 sampler2D _BodyInkDI, _EarInkDI, _BPSkinSP;
-float _SkinSheen, _BodyOutlineScale;
-float4 _BPSkinGate;
+float _SkinSheen, _BodyOutlineScale, _BPDetailAO;
+float4 _BPSkinGate, _BodyInkDI_TexelSize;
+float _BPInkRG;
+
+// Filter coverage inside the projected pixel. Keep the same mip and anisotropy
+// for all four taps. A flat patch retains the original one-byte threshold.
+float bpFabricVisibility(float2 uv, float vertexBlue) {
+    float2 dx = ddx(uv), dy = ddy(uv);
+    float2 a = .285*(dx+dy), b = .285*(dx-dy);
+    float4 ao = float4(tex2Dgrad(_BodyInkDI,uv+a,dx,dy).r,
+                       tex2Dgrad(_BodyInkDI,uv-a,dx,dy).r,
+                       tex2Dgrad(_BodyInkDI,uv+b,dx,dy).r,
+                       tex2Dgrad(_BodyInkDI,uv-b,dx,dy).r) * vertexBlue;
+    float spread = max(max(ao.x,ao.y),max(ao.z,ao.w)) - min(min(ao.x,ao.y),min(ao.z,ao.w));
+    float width = clamp(8*spread,1.0/255,1);
+    return dot(saturate(.5 + (ao-_BPDetailAO)/width),.25);
+}
 
 // Only the back-face silhouette needs compensation at avatar viewing distances.
 // Keep vertex weights (including zero) and let distant silhouettes taper again.
@@ -175,7 +190,8 @@ float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float2 edge, float3
 
     float radius = ear ? uv.z * lineWidth(distanceToEye,_EarDistances.xyz,_EarWidths.xyz) :
         _BodyOutlineScale * bodyWidth(uv.z, distanceToEye);
-    float alpha = ear ? tex2D(_EarInkDI,uv.xy).a : tex2D(_BodyInkDI,uv.xy).a;
+    float4 di = tex2D(_BodyInkDI,uv.xy);
+    float alpha = ear ? tex2D(_EarInkDI,uv.xy).a : (_BPInkRG > .5 ? di.g : di.a);
     float footprint = max(fwidth(alpha), 1.0/255.0);
     float keep = saturate((alpha-.5)/footprint+.5);
     float3 vn = normalize(mul((float3x3)UNITY_MATRIX_V, lineNormal));
@@ -195,7 +211,10 @@ float3 bpSurfaceInk(float3 color, float3 pigment, float4 uv, float2 edge, float3
     float priorityEdge = saturate(sobelStep * length(float2(ddx(priority),ddy(priority))));
     float inverseDepth = rcp(max(distanceToEye,1e-5));
     float depthGradient = sobelStep * length(float2(ddx(inverseDepth),ddy(inverseDepth)));
-    float depthEdge = depthGradient > inverseDepth * (priority+.3);
+    float threshold = inverseDepth * (priority+.3);
+    // Do not differentiate a derivative. Soften only the grazing cloth transition.
+    float depthEdge = _UseCostumeShadowDetail > .5 && _AccessoryMatCapIntensity <= 0
+        ? smoothstep(.8*threshold,1.2*threshold,depthGradient) : step(threshold,depthGradient);
     float insideInk = 1-keep*continuity*continuity*(1-priorityEdge);
     float amount = ear ? 1-keep*continuity : (radius>0 ? max(insideInk,depthEdge) : 0);
     if (!ear && _AccessoryMatCapIntensity > 0 && edge.y > .5 && radius > 0) {

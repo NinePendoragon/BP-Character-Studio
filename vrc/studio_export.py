@@ -290,7 +290,13 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
     ink = read(stage / "SurfaceInk.json")["materials"] if (stage / "SurfaceInk.json").is_file() else []
-    if any(row.get("accessoryMatCap") for row in ink):
+    if (stage / "FaceNormals.json").is_file() and any(row.get("nativeChannels") for row in ink):
+        # A saved scene can retain the mesh copy with an isolated face marker.
+        surface = "surface29"
+    elif any(row.get("nativeChannels") for row in ink):
+        # Previous FBX files stored a duplicate UV instead of vertex R/B in UV2.
+        surface = "surface28"
+    elif any(row.get("accessoryMatCap") for row in ink):
         # Older materials baked a static reflection into both atlas palettes.
         surface = "surface27"
     elif any(row.get("npcCostumeInk") for row in ink):

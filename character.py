@@ -385,11 +385,12 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     mesh_paths = {}
     missing = []
     exe, cache, pak, key = resource_tools()
-    from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts
+    from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts, torso_slot
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
         locations, mounts, part_sources = {}, {}, {}
-        parts, packages = resolve_parts(appearance, cache, exe, pak,
+        inferred = {}
+        parts, packages = resolve_parts(appearance, cache, exe, pak, inferred=inferred,
                                         accessory_locations=locations if accessories else None,
                                         part_sources=part_sources if MODS.detected else None)
     except (OSError, ValueError) as exc:
@@ -427,9 +428,12 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     from part_presets import load_part_presets
     material_sets = {}
     dye_packages = costume_packages | {s: packages[s] for s in locations}
-    presets = load_part_presets(parts, cache, exe, pak, dye_packages, appearance=appearance,
+    # Keep inferred base pieces out of the saved wardrobe selection.
+    layers = appearance | inferred
+    presets = load_part_presets(parts, cache, exe, pak, dye_packages, appearance=layers,
                                 material_sets=material_sets)
-    selected_parts = list(parts.items())
+    torso = torso_slot(parts)
+    selected_parts = sorted(parts.items(), key=lambda pair: pair[0] != torso)
     for completed, (slot, name) in enumerate(selected_parts):
         progress("装配模型部件", completed, len(selected_parts))
         def export_mesh(package=mesh_refs.get(name, name).split(".", 1)[0]):
@@ -497,6 +501,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
             raise ValueError(f"No skin for {name}")
         elif master is None:
             master = rig
+            master["bp_master_rig"] = True
         else:
             # Keep each skin's inverse bind matrices and its part-specific bones.
             for bone in rig.pose.bones:
@@ -632,7 +637,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
     from save_colors import load_game_palette
     eye_rows = load_game_palette(cache, exe, pak)
-    apply_colors(appearance, presets, hair_tables, eye_rows, parts.get("hair"),
+    apply_colors(layers, presets, hair_tables, eye_rows, parts.get("hair"),
                  meshes=parts, occupied_by=occupied_by, preview_dyes=preview_dyes)
     from makeup import apply as apply_makeup
     makeup_layers = apply_makeup(appearance, cache, export_texture, exe, pak)

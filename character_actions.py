@@ -496,7 +496,7 @@ def body_targets(controls, parts):
     body = {}
     grip_axes = {}
     rigs = sorted((r for r in bpy.context.scene.objects if r.type == "ARMATURE" and r.get("bp_slot") in parts),
-                  key=lambda r: r.get("bp_slot") != "upper")
+                  key=lambda r: not r.get("bp_master_rig", r.get("bp_slot") == "upper"))
     for rig in rigs:
         slot = rig["bp_slot"]
         if slot.startswith("accessory"):

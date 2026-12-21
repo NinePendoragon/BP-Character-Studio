@@ -60,6 +60,7 @@ class LegSurface(NamedTuple):
     ink: list
     weights: list
     top: float
+    colors: list
 
 
 def surface(path, side, skin=False):
@@ -71,7 +72,7 @@ def surface(path, side, skin=False):
     buf = (path.parent/doc["buffers"][0]["uri"]).read_bytes()
     sign = 1 if side == "L" else -1
     vertices, uv, faces = [], [], []
-    normals, ink, weights = [], [], []
+    normals, ink, weights, colors = [], [], [], []
     names = set()
     for primitive in doc["meshes"][0]["primitives"]:
         if "material" not in primitive:
@@ -93,17 +94,23 @@ def surface(path, side, skin=False):
         names.add(name)
         faces.extend((subset + len(vertices)).tolist())
         vertices.extend(Vector(v) for v in pos)
-        if skin:
-            if "JOINTS_0" in attrs and "WEIGHTS_0" in attrs and "JOINTS_1" not in attrs:
-                bones = [doc["nodes"][j]["name"] for j in doc["skins"][0]["joints"]]
-                joints = array(doc, buf, attrs["JOINTS_0"])
-                influences = array(doc, buf, attrs["WEIGHTS_0"])
-                for row, values in zip(joints, influences):
-                    weights.append([(bones[j], float(w / values.sum())) for j, w in zip(row, values) if w])
+        if "JOINTS_0" in attrs and "WEIGHTS_0" in attrs and "JOINTS_1" not in attrs:
+            bones = [doc["nodes"][j]["name"] for j in doc["skins"][0]["joints"]]
+            joints = array(doc, buf, attrs["JOINTS_0"])
+            influences = array(doc, buf, attrs["WEIGHTS_0"])
+            for row, values in zip(joints, influences):
+                weights.append([(bones[j], float(w / values.sum())) for j, w in zip(row, values) if w])
+        if "NORMAL" in attrs:
             for nx, ny, nz in array(doc, buf, attrs["NORMAL"])[:, :3]:
                 normals.append(Vector((nx, -nz, ny)))
-            if "TEXCOORD_1" in attrs:
-                ink.extend(Vector((u, 1-v, 0)) for u, v in array(doc, buf, attrs["TEXCOORD_1"]))
+        if "TEXCOORD_1" in attrs:
+            ink.extend(Vector((u, 1-v, 0)) for u, v in array(doc, buf, attrs["TEXCOORD_1"]))
+        if "COLOR_0" in attrs:
+            rgba = array(doc, buf, attrs["COLOR_0"])
+            if rgba.dtype.kind == "u":
+                rgba = rgba / np.iinfo(rgba.dtype).max
+            if rgba.shape[1] == 4:
+                colors.extend(rgba)
         coords = array(doc, buf, attrs["TEXCOORD_0"])
         coords[:,1] = 1. - coords[:,1]
         uv.extend(Vector((u,v,0)) for u,v in coords)
@@ -111,7 +118,7 @@ def surface(path, side, skin=False):
         raise ValueError(f"{path.stem} 没有可独立替换的单侧袜面")
     top = max(vertices[v].z for face in faces for v in face)
     return LegSurface(names.pop(), BVHTree.FromPolygons(vertices, faces, all_triangles=True),
-                      faces, vertices, uv, normals, ink, weights, top)
+                      faces, vertices, uv, normals, ink, weights, top, colors)
 
 
 # Heights are measured on the source skeleton, before character proportions.
@@ -128,13 +135,13 @@ def stocking_height(top, extend):
     return max(top, HIP) if extend and top >= THIGH else top
 
 
-def _split_cuff(sock):
+def _split_cuff(sock, minimum=THIGH):
     """A transverse UV seam separates a modelled cuff from the main fabric."""
     seams = {}
     for face in sock.faces:
         for i, j in zip(face, (*face[1:], face[0])):
             a, b = sock.vertices[i], sock.vertices[j]
-            if min(a.z, b.z) < THIGH or abs(a.z - b.z) >= (a - b).length * .5:
+            if min(a.z, b.z) < minimum or abs(a.z - b.z) >= (a - b).length * .5:
                 continue  # Ignore the longitudinal seam down the back of the leg.
             ends = tuple(tuple(round(x, 5) for x in p) for p in (a, b))
             if ends[0] > ends[1]:
@@ -278,11 +285,10 @@ def _clean_leg(scene, owner, world, roles, sign, skin):
     This leaves clipped boots and nonstandard MOD bodies on the fitted UV path.
     """
     from mathutils.kdtree import KDTree
-    import bpy
 
     mesh = owner.data
     arm = owner.find_armature()
-    if not arm or len(skin.weights) != len(skin.vertices):
+    if not arm or len(skin.weights) != len(skin.vertices) or len(skin.normals) != len(skin.vertices):
         return None
     old = [f for f in mesh.polygons if roles.get(f.material_index) in ("sock", "cuff", "skin")
            and all(sign * world[i].x > 0 for i in f.vertices)]
@@ -308,10 +314,25 @@ def _clean_leg(scene, owner, world, roles, sign, skin):
     if not bones or any(name not in arm.data.bones for name in bones):
         return None
 
+    obj = _leg_object(scene, owner, skin, faces, mesh.materials[target])
+    return obj, [f.index for f in old]
+
+
+def _leg_object(scene, owner, skin, faces, mat):
+    import bpy
+    arm = owner.find_armature()
+    ids = sorted({i for f in faces for i in f})
+    bones = {name for i in ids for name, weight in skin.weights[i]}
     remap = {v: i for i, v in enumerate(ids)}
     leg = bpy.data.meshes.new("BP fitted leg")
     leg.from_pydata([skin.vertices[i] for i in ids], [], [[remap[i] for i in f] for f in faces])
-    leg.materials.append(mesh.materials[target])
+    leg.materials.append(mat)
+    if len(skin.colors) == len(skin.vertices):
+        original = owner.data.color_attributes.active_color
+        attr = leg.color_attributes.new(name=original.name if original else "Color",
+                                        type="FLOAT_COLOR", domain="POINT")
+        for i, v in enumerate(ids):
+            attr.data[i].color = skin.colors[v]
     for uv in (skin.uv, skin.ink):
         if len(uv) == len(skin.vertices):
             layer = leg.uv_layers.new(name="UVMap")
@@ -329,7 +350,136 @@ def _clean_leg(scene, owner, world, roles, sign, skin):
     for i, v in enumerate(ids):
         for name, weight in skin.weights[v]:
             groups[name].add([i], weight, "REPLACE")
-    return obj, [f.index for f in old]
+    return obj
+
+
+def _cuff_patch(scene, owner, world, roles, sign, sock, source, side, material, old_top):
+    """Fit a short cuff whose stripe and piping occupy separate UV islands.
+
+    A single host triangle can span three islands. Keep both native surfaces
+    around the hem only if their outer edges meet the host on both sides.
+    """
+    if "cuff" in roles.values():
+        return set()
+    # Join above the previous cuff when a shorter sock exposes it. Joining
+    # inside the old stocking leaves its raised rim painted in skin colour.
+    limits = []
+    if sock.top < old_top < HIP:
+        limits.append((min(HIP, old_top + .09) - sock.top, .006))
+    if _split_cuff(sock, sock.top - .06):
+        limits.extend(((.06, .001), (.16, .006)))
+    if not limits or not owner.find_armature():
+        return set()
+    try:
+        skin = surface(source, side, True)
+    except ValueError:
+        return set()
+    layers = (sock, skin)
+    for above, tolerance in limits:
+        patch = _match_cuff(owner, world, roles, sign, layers, above, tolerance)
+        if patch:
+            break
+    else:
+        return set()
+    return _install_cuff(scene, owner, patch, material, source)
+
+
+def _install_cuff(scene, owner, patch, material, source):
+    old, layers, faces = patch
+    skin = layers[-1]
+    for s, group in zip(layers, faces):
+        index = owner.data.materials.find(s.material) if s is skin else -1
+        if index < 0:
+            index = material(owner.data, s.material, source, s is not skin)
+        _leg_object(scene, owner, s, group, owner.data.materials[index])
+    print(f"Fitted leg: {len(old)} -> {sum(map(len, faces))} faces", flush=True)
+    return {f.index for f in old}
+
+
+def _match_cuff(owner, world, roles, sign, layers, above, tolerance, *, exposed_top=None):
+    """Return fitted copies only when the two boundary loops match edge for edge."""
+    from collections import Counter
+    from mathutils.kdtree import KDTree
+
+    arm = owner.find_armature()
+    if any(len(data) != len(s.vertices) for s in layers
+           for data in (s.weights, s.ink, s.colors, s.normals)):
+        return None
+    layers = tuple(s._replace(vertices=s.vertices.copy(), weights=s.weights.copy()) for s in layers)
+    # When the sock has been taken off, only the bare leg is needed.
+    sock, skin = layers if exposed_top is None else (None, layers[0])
+    hem = sock.top if sock else exposed_top
+    bottom = hem - (.08 if sock else .12)
+
+    def inside(v):
+        return sign*v.x > 0 and bottom < v.z < hem + above
+
+    old = [f for f in owner.data.polygons if roles.get(f.material_index) in ("skin", "sock")
+           and all(inside(world[i]) for i in f.vertices)]
+    if not old:
+        return None
+    faces = [[f for f in s.faces if all(inside(s.vertices[i]) for i in f)] for s in layers]
+    if not all(faces):
+        return None
+
+    # Weld only for topology checks. Split UVs and normals stay per corner.
+    def boundary(rows):
+        edges = Counter()
+        for face in rows:
+            edges.update(tuple(sorted(edge)) for edge in zip(face, face[1:]+face[:1]))
+        return {e for e,n in edges.items() if n == 1}
+
+    host = {i: tuple(round(x, 5) for x in world[i]) for f in old for i in f.vertices}
+    border = boundary([[host[i] for i in f.vertices] for f in old])
+    seam = {v for e in border for v in e}
+    if (not seam or not min(v[2] for v in seam) < hem < max(v[2] for v in seam)
+            or any(abs(v[2]-hem) < .015 for v in seam)):
+        return None
+    tree = KDTree(len(host))
+    for i, key in host.items():
+        if key in seam:
+            tree.insert(world[i], i)
+    tree.balance()
+    # Align the two sides of a split hem before checking the open edges.
+    if sock:
+        rim = KDTree(len(sock.vertices))
+        for i in {i for f in faces[0] for i in f}:
+            rim.insert(sock.vertices[i], i)
+        rim.balance()
+    rows, corners = [], []
+    for s, group in zip(layers, faces):
+        keys = {}
+        for i in {i for f in group for i in f}:
+            v = s.vertices[i]
+            if sock and s is skin:
+                point, j, distance = rim.find(v)
+                if distance < .0005:
+                    v = s.vertices[i] = point
+                    s.weights[i] = sock.weights[j]
+            keys[i] = tuple(round(x, 5) for x in v)
+            corners.append((s, i, keys[i]))
+        rows.extend([[keys[i] for i in f] for f in group])
+    # Only snap the outer edges. The host weights keep both joins closed
+    # during animation, even on a padded leg with different knee topology.
+    mapping = {}
+    for edge in boundary(rows):
+        for key in edge:
+            _, j, distance = tree.find(key)
+            if distance >= tolerance:
+                return None
+            mapping[key] = j
+    rows = [[host[mapping[key]] if key in mapping else key for key in row] for row in rows]
+    for s, i, key in corners:
+        if key in mapping:
+            j = mapping[key]
+            s.vertices[i] = world[j]
+            s.weights[i] = [(owner.vertex_groups[g.group].name, g.weight)
+                            for g in owner.data.vertices[j].groups if g.weight]
+        if not s.weights[i] or any(name not in arm.data.bones for name, _ in s.weights[i]):
+            return None
+    if any(len(set(row)) != len(row) for row in rows) or boundary(rows) != border:
+        return None
+    return old, layers, faces
 
 
 def _smooth_cuff(obj, world, loops, skin):
@@ -500,8 +650,23 @@ def dress_legs(scene, appearance, cache, exe, pak):
             matched = {}
             if part and not foot and not same and sock and native:
                 matched = _matching_uvs(native, world, sign, sock)
+            replaced = set()
             if part and not foot and not same and not matched:
                 trim = _trim_faces(mesh, roles, world, sign, top)
+                if sock and height < THIGH:
+                    replaced = _cuff_patch(scene, obj, world, roles, sign, sock, source, side, material, top)
+                # An ordinary short sock or an empty slot can also uncover a
+                # raised hem. Restore that band even without a new cuff mesh.
+                if (not replaced and height + .12 < top < HIP and "cuff" not in roles.values()
+                        and obj.find_armature()):
+                    if skin is None:
+                        bare = donor("bdl_naked", appearance, cache, exe, pak)
+                        skin = surface(bare, side, True)
+                    patch = _match_cuff(obj, world, roles, sign, (skin,), min(.09, HIP-top),
+                                        .006, exposed_top=top)
+                    if patch:
+                        replaced = _install_cuff(scene, obj, patch, material, bare)
+                trim.update(replaced)
                 replacement = None
                 if category == "upper" and "cuff" in roles.values():
                     if skin is None:
@@ -536,7 +701,7 @@ def dress_legs(scene, appearance, cache, exe, pak):
             coords = mesh.uv_layers.active.data
             for face in mesh.polygons:
                 role = roles.get(face.material_index)
-                if role not in ("sock", "cuff", "skin", "foot"):
+                if face.index in replaced or role not in ("sock", "cuff", "skin", "foot"):
                     continue
                 pts = [world[v] for v in face.vertices]
                 if sign * sum(p.x for p in pts) <= 0:

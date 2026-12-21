@@ -230,6 +230,9 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
     import bmesh
     import bpy
     records, objects = [], []
+    ink = stage / "SurfaceInk.json"
+    native = {row["slot"] for row in json.loads(ink.read_text(encoding="utf-8"))["materials"]
+              if row.get("nativeChannels")} if ink.is_file() else set()
     for mod in active_cloth_modifiers(body):
         nodes = list(mod.node_group.nodes)
         sim = solver_object(mod.node_group)
@@ -296,9 +299,16 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
         clothing.name = cloth.name
         if len(clothing.polygons) != len(selected):
             raise ValueError("Unexpected cloth surface or material after separation")
-        # UV2 is available on cloth for particle limits. Keep DI coordinates
-        # and authored outline widths in UV3/4 for the moving skirt.
-        limits_layer = clothing.uv_layers[1] if len(clothing.uv_layers) > 1 else clothing.uv_layers.new(do_init=False)
+        # Native fabrics need UV2 (vertex R/B), UV3 (DI), and UV4 (ink).
+        # The editor reads UV5 only when this renderer's manifest selects it.
+        has_detail = any(clothing.materials[i] and clothing.materials[i].name in native
+                         for i in {p.material_index for p in clothing.polygons})
+        if has_detail and len(clothing.uv_layers) != 4:
+            raise ValueError("Missing native fabric channels on " + cloth.name)
+        if has_detail or len(clothing.uv_layers) < 2:
+            limits_layer = clothing.uv_layers.new(do_init=False)
+        else:
+            limits_layer = clothing.uv_layers[1]
         limits_layer.name = "BP_ClothLimits"
         vertices = np.empty(len(clothing.loops), dtype=np.int32)
         clothing.loops.foreach_get("vertex_index", vertices)
@@ -331,7 +341,7 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
         records.append(dict(renderer=cloth.name, asset=sim["bp_clothing_asset"], nativeParticles=len(limits),
                             nativePinned=int(sum(limits==0)), faces=len(selected), maxDistance=float(max(distances)),
                             anchoredPanels=panels, addedPins=pins,
-                            coefficientVersion=3, useBackstop=backstop is not None,
+                            coefficientVersion=3, limitUV=5 if has_detail else 2, useBackstop=backstop is not None,
                             linearDrag=float(np.mean(config.get("LinearDrag",(0.,0.,0.)))),
                             selfDistance=config.get("SelfCollisionRadius", 0.) * .01 * scale,
                             selfStiffness=config.get("SelfCollisionStiffness", 0.),

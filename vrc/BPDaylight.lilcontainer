@@ -45,6 +45,8 @@ Shader "BP Character Studio/lilToon Daylight" {
         _SkinSheen ("Body skin sheen", Range(0,2)) = 1
         [HideInInspector] _BPLaceSkirt ("Lace skirt ink", Float) = 0
         [HideInInspector] _BPBodySkin ("Body skin", Float) = 0
+        [HideInInspector] _BPInkRG ("DI packed as red and alpha", Float) = 0
+        [HideInInspector] _BPDetailAO ("Native DI threshold, negative for legacy UV2", Float) = -1
         [HideInInspector] _BPSkinSP ("Skin specular mask", 2D) = "black" {}
         [HideInInspector] _BPSkinGate ("Threshold, gain, sRGB", Vector) = (0.6,0,0,0)
         _BodyInkDI ("Body line control (alpha)", 2D) = "white" {}
@@ -143,12 +145,39 @@ Shader "BP Character Studio/lilToon Daylight" {
                     + bpRamp(x, float2(0.84, 0.68), float2(1.0, 0.83));
             }
 
-            float4 bpSample(float2 uv, float4 uv01, float4 uv23, out float4 shade) {
+            // Keep the pixel-center derivatives for mip selection. On a partially
+            // covered MSAA pixel the center itself can be outside the UV island.
+            #define LIL_CUSTOM_V2F_MEMBER(id0,id1,id2,id3,id4,id5,id6,id7) centroid float2 bpAtlasUV : TEXCOORD##id0;
+            #define LIL_CUSTOM_VERT_COPY LIL_V2F_OUT_BASE.bpAtlasUV = input.uv0;
+
+            float4 bpSample(float2 uv, float2 coveredUV, float4 uv01, float4 uv23, out float4 shade) {
+                // The shared 4K bake has only three texels of gutter per island.
+                // Bound each axis independently so grazing angles cannot pull in
+                // another chart. Preserve native UV and cutout coverage filtering.
+                float limit = 0;
                 #if defined(BP_SURFACE_INK)
                     if (_NativeCostumeUV > .5) uv = uv23.xy;
+                    // Fine fabric patterns (including lace without a cloth
+                    // contour) need the full mip chain in motion.
+                    else if (_AtlasOpaque > .5 && (_UseCostumeShadowDetail < .5 || _AccessoryMatCapIntensity > 0))
+                        limit = _BPBodySkin > .5 ? 1 : 2;
+                #elif defined(BP_NATIVE_HAIR)
+                    if (_AtlasOpaque > .5) limit = 1.5;
+                #elif defined(BP_FACE_ATLAS)
+                    if (uv23.w < -3) limit = 2;
+                #elif defined(BP_NATIVE_ACCESSORY) || defined(BP_NATIVE_LASH)
+                    limit = 2;
                 #endif
-                float4 col = LIL_SAMPLE_2D(_MainTex,sampler_MainTex,uv);
-                shade = tex2D(_ShadowTex,uv);
+                float2 dx = ddx(uv), dy = ddy(uv);
+                float2 tap = uv;
+                if (limit > 0) {
+                    float2 size = _MainTex_TexelSize.zw;
+                    dx *= min(1, limit / max(.001,length(dx*size)));
+                    dy *= min(1, limit / max(.001,length(dy*size)));
+                    tap += (coveredUV - uv01.xy) * _MainTex_ST.xy;
+                }
+                float4 col = LIL_SAMPLE_2D_GRAD(_MainTex,sampler_MainTex,tap,dx,dy);
+                shade = tex2Dgrad(_ShadowTex,tap,dx,dy);
                 #if defined(BP_NATIVE_IRIS)
                     col = float4(tex2D(_IrisDiffuse,uv01.zw).rgb,1);
                     shade = col;
@@ -226,6 +255,34 @@ Shader "BP Character Studio/lilToon Daylight" {
                     #endif
                 #endif
                 float sun = lilTooningScale(_AAStrength, .5+.5*dot(n,key), border, blur);
+                #if defined(BP_SURFACE_INK)
+                    if (_BPDetailAO >= 0 && uv23.w >= -.5) {
+                        // Native UV3 avoids quantizing a hard threshold into the shared atlas.
+                        // UV2 is vertex R/B only on materials exported with this contract.
+                        bool skin = _BPBodySkin > .5;
+                        float3 L = key;
+                        if (skin) L.y *= .5;
+                        L *= rsqrt(max(dot(L,L),1e-6));
+                        float fill = skin ? 0 : .02 + clamp(-n.y,0,.4)*max(0,L.y) *
+                            lerp(.55,.21,smoothstep(.81,.96,L.y));
+                        float incidence = (1 + dot(n,L) + fill) * lerp(.3,1,saturate(uv01.z));
+                        float width = max((skin ? .055 : .014) * blur / (skin ? .012 : .00672),
+                                          .5 * _AAStrength * fwidth(incidence));
+                        sun = smoothstep(-width,width,incidence - .6 - 2*(_ShadowBorder-.5));
+                        if (skin) {
+                            float ao = tex2D(_BodyInkDI,uv23.xy).r * saturate(uv01.w);
+                            float visible = saturate(.5 + (ao-_BPDetailAO) / max(1.0/255, fwidth(ao)));
+                            shade.a *= visible; // keep the baked jaw independently
+                            shade.rgb *= 1 - .3 * (1-visible) * saturate(-3*dot(view,L));
+                        } else {
+                            float visible = bpFabricVisibility(uv23.xy,saturate(uv01.w));
+                            // Distant subpixel folds retain the coverage of the filtered mip.
+                            float2 px = uv23.xy * _BodyInkDI_TexelSize.zw;
+                            float farMix = smoothstep(2,6,max(length(ddx(px)),length(ddy(px))));
+                            shade.a = lerp(visible,shade.a,farMix);
+                        }
+                    }
+                #endif
                 float weight = lerp(1,sun,_ShadowStrength);
                 #if defined(BP_SURFACE_INK) || defined(BP_NATIVE_ACCESSORY) || defined(BP_FACE_ATLAS)
                     if (_UseCostumeShadowDetail > .5 || _UseShadowPalette > .5) weight *= shade.a;
@@ -330,7 +387,7 @@ Shader "BP Character Studio/lilToon Daylight" {
 
             // Use lilToon's BRP vertex, probe lighting, cutout, fog and stereo paths.
             // BP supplies two full palettes instead of a multiplicative shadow mask.
-            #define OVERRIDE_MAIN float4 bpShade; fd.col = bpSample(fd.uvMain,input.uv01,input.uv23,bpShade);
+            #define OVERRIDE_MAIN float4 bpShade; fd.col = bpSample(fd.uvMain,input.bpAtlasUV,input.uv01,input.uv23,bpShade);
             // Limit the world light once. A second albedo clamp would erase glints
             // and extra vertex lights would wash out the authored shadow colors.
             #define OVERRIDE_SHADOW \
@@ -352,6 +409,7 @@ Shader "BP Character Studio/lilToon Daylight" {
             Tags { "LightMode"="ForwardBase" }
             Cull Front
             ZWrite Off
+            AlphaToMask On
             ZTest LEqual
             CGPROGRAM
             #pragma target 3.0
@@ -471,11 +529,15 @@ Shader "BP Character Studio/lilToon Daylight" {
             half4 contourFrag(ContourData i) : SV_Target {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 clip(i.widthDistance.x - .0001);
+                float coverage = 1;
                 #if defined(BP_FACE_CONTOUR)
                 float3 ink = float3(.075,.0375,.04125);
                 #else
                 half4 pigment = tex2D(_MainTex, i.uv);
-                if (_AtlasOpaque < .5) clip(pigment.a - _Cutoff);
+                if (_AtlasOpaque < .5) {
+                    coverage = saturate(.5 + (pigment.a - _Cutoff) / max(fwidth(pigment.a), 1.0/255));
+                    clip(coverage - .0001);
+                }
                 UNITY_LIGHT_ATTENUATION(atten, i, i.worldPos);
                 half3 n = normalize(i.normal), sky, key, paletteWeight, brightness;
                 half band;
@@ -497,7 +559,7 @@ Shader "BP Character Studio/lilToon Daylight" {
                 #if defined(UNITY_COLORSPACE_GAMMA)
                 ink = LinearToGammaSpace(ink);
                 #endif
-                half4 color = half4(ink, 1);
+                half4 color = half4(ink, coverage);
                 UNITY_APPLY_FOG(i.fogCoord, color);
                 return color;
             }

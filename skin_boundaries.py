@@ -4,7 +4,7 @@ from itertools import product
 import numpy as np
 
 
-def skin_joins(pieces, tolerance=0.00002, *, clusters=None):
+def skin_joins(pieces, tolerance=0.00002, *, clusters=None, smooth=None):
     """Return per-corner normals, matched endpoints and measurements in world space."""
     buckets = defaultdict(list)
     boundaries = []
@@ -73,6 +73,8 @@ def skin_joins(pieces, tolerance=0.00002, *, clusters=None):
         cosine = float(np.min(unit @ unit.T))
         if cosine < 0.94:  # Preserve authored creases and opposing sheets.
             continue
+        if smooth is not None:
+            smooth.append([(p, corners[p, v]) for p, v in keys])
         angle = np.degrees(np.arccos(np.clip(cosine, -1, 1)))
         angles.append(float(angle))
         normal = np.mean([side.mean(axis=0) for side in sides], axis=0)
@@ -114,36 +116,45 @@ def protected_inner_edges(scene):
 
 
 _ANCHOR = "bp_skin_face_anchor"
-_NECK_ANCHOR = "bp_skin_neck_anchor"
+_BIND_ANCHOR = "bp_skin_bind_anchor"
 
 
 def _neck_pair(weights):
     """Accept only the same two joints with at most one byte of weight rounding."""
     if not weights or set(weights[0]) not in ({"Neck_J", "Head_J"}, {"Neck_J__offset", "Head_J__offset"}):
         return False
-    return all(row.keys() == weights[0].keys() for row in weights) and all(
+    return _same_weights(weights)
+
+
+def _same_weights(weights):
+    return bool(weights and weights[0]) and all(row.keys() == weights[0].keys() for row in weights) and all(
         np.ptp([row[name] for row in weights]) <= 1/255 + 1e-6 for name in weights[0])
 
 
 def _mark_neck(ends, key):
-    if {obj["bp_slot"] for obj, _ in ends} != {"upper", "head_back"}:
+    slots = {obj["bp_slot"] for obj, _ in ends}
+    if slots not in ({"upper", "head_back"}, {"underwear_upper", "head_back"}):
         return
     weights = [{obj.vertex_groups[g.group].name: g.weight for g in obj.data.vertices[i].groups
                 if g.weight > 0} for obj, i in ends]
     if not _neck_pair(weights):
         return
-    donor = min((i, obj.name) for obj, i in ends if obj["bp_slot"] == "upper")
+    donor = min((i, obj.name) for obj, i in ends if obj["bp_slot"] != "head_back")
+    _mark_binding(ends, key, donor)
+
+
+def _mark_binding(ends, key, donor):
     for obj, i in ends:
         attrs = obj.data.attributes
-        attr = attrs.get(_NECK_ANCHOR) or attrs.new(_NECK_ANCHOR, "INT", "POINT")
+        attr = attrs.get(_BIND_ANCHOR) or attrs.new(_BIND_ANCHOR, "INT", "POINT")
         attr.data[i].value = key if (i, obj.name) == donor else -key
 
 
-def _align_neck(body):
+def _align_bindings(body):
     # After joining, identically named joints on different rigs have separate
     # proxy bones. Share the donor's proxies as well as its exact bind position.
     mesh = body.data
-    attr = mesh.attributes.get(_NECK_ANCHOR)
+    attr = mesh.attributes.get(_BIND_ANCHOR)
     if attr is None:
         return
     ids = np.empty(len(mesh.vertices), np.int32)
@@ -159,7 +170,7 @@ def _align_neck(body):
         for group, weight in [(g.group, g.weight) for g in source.groups if g.weight > 0]:
             body.vertex_groups[group].add([int(i)], weight, "REPLACE")
     mesh.update()
-    print(f"Aligned {np.count_nonzero(ids < 0)} split neck vertices at {len(donors)} seam points", flush=True)
+    print(f"Aligned {np.count_nonzero(ids < 0)} split skin vertices at {len(donors)} seam points", flush=True)
 
 
 def _mark_face_anchors(records, clusters):
@@ -174,7 +185,7 @@ def _mark_face_anchors(records, clusters):
         ends = []
         for part, corners in cluster:
             obj, loops = records[part][:2]
-            if obj["bp_slot"] in {"face_surface", "head_back", "upper"}:
+            if obj["bp_slot"] in {"face_surface", "head_back", "upper", "underwear_upper"}:
                 indices = {obj.data.loops[int(loops[i])].vertex_index for i in corners}
                 ends.extend((obj, i) for i in indices)
         face = [(obj, i) for obj, i in ends if obj["bp_slot"] == "face_surface"]
@@ -198,7 +209,7 @@ def _mark_face_anchors(records, clusters):
 
 def align_face_seams(body):
     """Share the exact bind position and proxy bone without welding UVs or face IDs."""
-    _align_neck(body)
+    _align_bindings(body)
     mesh = body.data
     anchors = mesh.attributes.get(_ANCHOR)
     if anchors is None:
@@ -221,10 +232,60 @@ def align_face_seams(body):
     print(f"Aligned {np.count_nonzero(ids)} rigid head seam vertices", flush=True)
 
 
+_SHADING = "bp_skin_shading_anchor"
+
+
+def _mark_body_joins(records, smooth, offset, daylight):
+    # The unique, oppositely wound edges have already passed the crease test.
+    # Matching names must be compared before joining renames the proxy groups.
+    rigs = {obj: obj.find_armature() for obj, *_ in records}
+    for key, cluster in enumerate(smooth, 1):
+        ends = set()
+        for part, corners in cluster:
+            obj, loops = records[part][:2]
+            ends.update((obj, obj.data.loops[int(loops[j])].vertex_index) for j in corners)
+        if daylight:
+            for obj, i in ends:
+                attrs = obj.data.attributes
+                attr = attrs.get(_SHADING) or attrs.new(_SHADING, "INT", "POINT")
+                attr.data[i].value = key
+        if any(obj["bp_slot"] in {"face_surface", "head_back"} or not rigs[obj] for obj, _ in ends):
+            continue
+        weights = [{obj.vertex_groups[g.group].name: g.weight for g in obj.data.vertices[i].groups
+                    if g.weight > 0} for obj, i in ends]
+        if not _same_weights(weights):
+            continue
+        if any(name not in rigs[obj].data.bones for obj, _ in ends for name in weights[0]):
+            continue
+        # Share the deformation reference without merging the UV or color data.
+        obj, i = min(ends, key=lambda pair: (not rigs[pair[0]].get("bp_master_rig"),
+                                             pair[0]["bp_slot"] not in {"upper", "lower"},
+                                             pair[0].name, pair[1]))
+        _mark_binding(ends, offset + key, (i, obj.name))
+
+
+def share_shading(mesh, lookup):
+    """Sample one skinned normal per smooth join. Facial directions come first."""
+    attr = mesh.attributes.get(_SHADING)
+    if attr is None:
+        return
+    ids = np.empty(len(mesh.vertices), np.int32)
+    attr.data.foreach_get("value", ids)
+    mesh.attributes.remove(attr)
+    groups = defaultdict(list)
+    for i in np.flatnonzero((ids > 0) & (lookup >= 0)):
+        groups[ids[i]].append(i)
+    for vertices in groups.values():
+        lookup[vertices] = lookup[vertices].min()
+
+
 def smooth_body_seams(scene):
-    records = collect(scene, {"upper","lower","gloves","shoes","underwear","head_back","face_surface"})
+    records = collect(scene, {"upper","lower","gloves","shoes","underwear","underwear_upper","head_back","face_surface"})
     clusters = []
-    edits, _, edges, angles = skin_joins([(r[3],r[4]) for r in records], clusters=clusters)
+    smooth = []
+    edits, _, edges, angles = skin_joins([(r[3], r[4]) for r in records], clusters=clusters, smooth=smooth)
+    if smooth:
+        _mark_body_joins(records, smooth, len(clusters), scene.get("bp_creation_daylight"))
     _mark_face_anchors(records, clusters)
     max_error = 0.0
     for (obj, loops, local, _, _), change in zip(records, edits):

@@ -77,7 +77,8 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     appearance = appearances(save)[0] if save is not None else {}
     if parts is None:
         parts, _ = resolve(appearance)
-    names, matrices = frames(*load(parts["upper"]))
+    from player_parts import torso_slot
+    names, matrices = frames(*load(parts[torso_slot(parts)]))
     head = matrices[names.index("Head_J")]
     buf = bytearray()
     doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],

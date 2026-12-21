@@ -26,6 +26,72 @@ class EarInkTest(unittest.TestCase):
 
 
 class SkinSpecularTest(unittest.TestCase):
+    def test_native_uv2_carries_only_body_and_fabric_channels(self):
+        from vrc.surface_ink import detail_channels
+
+        node = SimpleNamespace
+        class Data(list):
+            def foreach_get(self, key, out):
+                out[:] = np.asarray(self).ravel()
+
+        colors = Data([[.25, 0, .75, 1], [.125, 1, .5, 0], [1, 0, .875, 0]])
+        mesh = node(color_attributes={"Color": node(domain="POINT", data=colors)},
+                    loops=Data([2, 0, 1] * 4), polygons=[
+                        node(material_index=i, loop_start=3*i, loop_total=3) for i in range(4)])
+        slots = [({"nativeChannels": True}, ""), ({"nativeChannels": True, "detailVertex": False}, ""),
+                 ({"nativeChannels": True}, ""), ({"accessoryInk": True}, "")]
+        uv = np.full((12, 2), .375, np.float32)
+        ears = np.zeros(12, bool)
+        ears[6:9] = True
+        detail_channels(mesh, slots, uv, ears)
+        np.testing.assert_allclose(uv[:3], [[1, .875], [.25, .75], [.125, .5]])
+        np.testing.assert_allclose(uv[3:6], 1.)
+        np.testing.assert_allclose(uv[6:], .375)
+        mesh.color_attributes.clear()
+        detail_channels(mesh, slots, uv, ears)
+        np.testing.assert_allclose(uv[:6], 1.)
+
+    @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
+    def test_native_di_requires_matching_mask_and_supported_threshold(self):
+        import bpy
+        from toon_lighting import _skin_visibility
+        from vrc.surface_ink import native_detail
+
+        tree = bpy.data.node_groups.new("AvatarSkin visibility", "ShaderNodeTree")
+        key = bpy.data.node_groups.new("AvatarSkin light", "ShaderNodeTree")
+        image = bpy.data.images.new("DI", 2, 2)
+        try:
+            key.interface.new_socket(name="Vertex Red", in_out="INPUT", socket_type="NodeSocketFloat")
+            key.interface.new_socket(name="Skin Light", in_out="OUTPUT", socket_type="NodeSocketFloat")
+            light = tree.nodes.new("ShaderNodeGroup")
+            light.node_tree = key
+            tex = tree.nodes.new("ShaderNodeTexImage")
+            tex.label, tex.image = "BP Packed detail", image
+            split = tree.nodes.new("ShaderNodeSeparateColor")
+            vertex = tree.nodes.new("ShaderNodeVertexColor")
+            vertex.layer_name = "Color"
+            tree.links.new(vertex.outputs[0], split.inputs[0])
+            tree.links.new(split.outputs["Red"], light.inputs[0])
+            gate = _skin_visibility(tree, light.outputs[0], .42)
+            maps = {image: "di.tga"}
+            result = native_detail(gate, "di.tga", maps)
+            self.assertTrue(result["nativeChannels"] and result["detailVertex"])
+            self.assertAlmostEqual(result["detailAO"], .42)
+            self.assertFalse(native_detail(gate, "other.tga", maps))
+            vertex.layer_name = "Other"
+            self.assertFalse(native_detail(gate, "di.tga", maps))
+            vertex.layer_name = "Color"
+            product = gate.inputs[0].links[0].from_node
+            tree.links.new(split.outputs["Green"], product.inputs[1])
+            self.assertFalse(native_detail(gate, "di.tga", maps))
+            tree.links.new(split.outputs["Blue"], product.inputs[1])
+            gate.inputs["From Min"].default_value = .1
+            self.assertFalse(native_detail(gate, "di.tga", maps))
+        finally:
+            bpy.data.node_groups.remove(tree)
+            bpy.data.node_groups.remove(key)
+            bpy.data.images.remove(image)
+
     def test_gate_follows_skin_graph_and_reuses_the_map(self):
         node = SimpleNamespace
         class Image:

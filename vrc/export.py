@@ -434,13 +434,14 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
                 corners = slice(face.loop_start, face.loop_start + face.loop_total)
                 highlight_uv[corners] = native_layers[uv][corners]
     if ink:
-        from surface_ink import accessory_edges, streams
+        from surface_ink import accessory_edges, detail_channels, streams
         widths = np.ones(len(mesh.loops), np.float32)
         if len(mesh.uv_layers) > 2:
             source_uv = np.empty((len(mesh.loops),2), np.float32)
             mesh.uv_layers[1].uv.foreach_get("vector", source_uv.ravel())
             widths = source_uv[:,0]
         weights, ear_normals, ears = streams(mesh, slots, atlas_name, widths)
+        detail_channels(mesh, slots, native_layers[original], ears)
         accessory_edges(mesh, slots, weights, native_layers[original])
         native_layers[original][ears] = ear_normals[ears]
     for name in list(mesh.uv_layers.keys()):
@@ -727,7 +728,7 @@ def bake(obj, dest):
     accessories = {}
     eyes = {}
     opaque_face = set()
-    from surface_ink import accessory_matcap, atlas_opaque, ink_material, skin_specular
+    from surface_ink import accessory_matcap, atlas_opaque, ink_material, skin_specular, native_detail
     ink, ink_maps, skin_maps = {}, {}, {}
     face_skin = set()
     if face_points is not None:
@@ -763,6 +764,12 @@ def bake(obj, dest):
             color.default_value = src.default_value
             # Export the undisturbed albedo. Unity supplies its own lighting.
             palette = tree.nodes.get("BP lit and shadow palettes")
+            # The daylight preview adds a view-dependent tint after the palette.
+            # Never bake the current camera or light into either Unity atlas.
+            if src.is_linked and src.links[0].from_node.label == "Skin occlusion in backlight":
+                tint = src.links[0].from_node
+                if tint.inputs[1].is_linked and tint.inputs[1].links[0].from_node == palette:
+                    src = tint.inputs[1]
             if palette is not None and src.is_linked and src.links[0].from_node == palette:
                 shadow_sockets.append((tree, color, palette.inputs[1]))
                 src = palette.inputs[2]
@@ -851,10 +858,19 @@ def bake(obj, dest):
                 if detail is not None and "bodyDI" in surface:
                     garment_visibility[tree] = detail.outputs[0]
                     surface["shadowDetail"] = True
+                    if not surface.get("accessoryInk"):
+                        surface.update(native_detail(detail, surface["bodyDI"], ink_maps))
                     if mat.get("bp_lace_skirt"):
                         surface["laceSkirt"] = True
                 elif "bodyDI" in surface:
                     surface.update(skin_specular(mat, dest, write_native_map, skin_maps))
+                    if surface.get("bodySkin"):
+                        gate = tree.nodes.get("BP skin visibility")
+                        if gate:
+                            surface.update(native_detail(gate, surface["bodyDI"], ink_maps))
+                        else:
+                            # Older and plain blends still carry the original DI for ink.
+                            surface.update(nativeChannels=True, detailAO=mat.get("bp_vrc_skin_ao", .5))
                 ink[mat] = surface
         hair = next((n for n in tree.nodes if n.label == "Hair palette under scene lighting"), None)
         palette = hair.inputs[0].links[0].from_node if hair else tree.nodes.get("BP VRChat hair palette")
@@ -1166,9 +1182,14 @@ def main(destination=None, command_pack=False):
         else:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from cloth_export import footwear_points, move_cloth_sections
+            from assemble import facial_placeholders, remove_facial_placeholders
             shell = separate_outline(obj, stage)
+            # Older Studio files still contain the origin marker. Detect it
+            # before material merging, then keep the existing atlas layout.
+            placeholders = facial_placeholders(obj)
             shoe_points = footwear_points(obj)
             brow_material = bake(obj, stage)
+            remove_facial_placeholders(obj.data, placeholders)
             brow_uv = {}
             garments = move_cloth_sections(body, obj, rig, stage, select, human_names(), shoe_points)
             write_bindings(recipe, body, rig, human_names(), stage)

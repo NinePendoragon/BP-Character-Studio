@@ -39,7 +39,8 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = {"eye","line","mouth","nose","brow"}
-    body = next(o for o in scene.objects if o.type == "ARMATURE" and o.get("bp_slot") == "upper")
+    from assemble import head_rig
+    body = head_rig(scene)
     with tempfile.TemporaryDirectory() as folder:
         save = Path(folder)/"appearance.json"
         save.write_text(json.dumps({"characreate":appearance}))

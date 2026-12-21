@@ -435,7 +435,7 @@ def accessory_effects(name, family):
                 glow=glow("Emissive"), glow2=glow("Emissive2"))
 
 
-def apply_accessory_effects(mat, shader, family, *, fabric=False):
+def apply_accessory_effects(mat, shader, family):
     import json
     effects = accessory_effects(mat.name, family)
     if effects["blend"]:
@@ -447,9 +447,10 @@ def apply_accessory_effects(mat, shader, family, *, fabric=False):
         alpha.default_value = effects["opacity"]
     tree = mat.node_tree
     mask = next((n for n in tree.nodes if n.label == "BP Specular mask"), None)
-    # A veil shares its SP map with the opaque tiara. Only the blended fabric
-    # uses SP alpha as lace coverage, sampled with the original repeating UV.
-    if fabric and family == "CostumeBlend" and mask and mask.image and material_switch(mat.name, "PunchThrough"):
+    # Face veils and bridal lace share the same shader, even in different
+    # wardrobe slots. Their opaque trim may share the exact same SP map.
+    if (family == "CostumeBlend" and mask and mask.image
+            and material_switch(mat.name, "PunchThrough")):
         coverage = tree.nodes.new("ShaderNodeMath")
         coverage.label = "Fabric coverage · SP alpha × opacity"
         coverage.operation = "MULTIPLY"
@@ -634,7 +635,7 @@ def apply(export_texture=None, *, skin_mask_space=None):
             if family == "CostumeBlend" or (mat in accessories and family in {
                     "Costume", "Armor", "Outer", "CostumeP", "WeaponBlend"}):
                 mat["bp_accessory_family"] = family
-                apply_accessory_effects(mat, shader, family, fabric=mat not in accessories)
+                apply_accessory_effects(mat, shader, family)
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

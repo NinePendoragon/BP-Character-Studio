@@ -56,13 +56,14 @@ class AccessoryTests(unittest.TestCase):
         image = bpy.data.images.new("Shared SP", width=4, height=4, alpha=True)
         self.addCleanup(bpy.data.images.remove, image)
         image.alpha_mode = "CHANNEL_PACKED"
-        for family, fabric, punch, has_map, lace in (
-                ("CostumeBlend", True, True, True, True),
-                ("CostumeBlend", True, False, True, False),
-                ("CostumeBlend", True, True, False, False),
-                ("CostumeBlend", False, True, True, False),
-                ("Costume", True, True, True, False)):
-            with self.subTest(family=family, fabric=fabric, punch=punch, has_map=has_map):
+        for family, opacity, punch, has_map, lace in (
+                ("CostumeBlend", .7, True, True, True),
+                ("CostumeBlend", 1., True, True, True),  # face veil, all coverage is in SP
+                ("CostumeBlend", .7, False, True, False),
+                ("CostumeBlend", .7, True, False, False),
+                ("Armor", 1., True, True, False),
+                ("Costume", 1., True, True, False)):
+            with self.subTest(family=family, opacity=opacity, punch=punch, has_map=has_map):
                 mat = bpy.data.materials.new("Fabric")
                 self.addCleanup(bpy.data.materials.remove, mat)
                 mat.use_nodes = True
@@ -72,10 +73,10 @@ class AccessoryTests(unittest.TestCase):
                     mask = tree.nodes.new("ShaderNodeTexImage")
                     mask.image = image
                     mask.label = "BP Specular mask"
-                effects = dict(blend=family == "CostumeBlend", opacity=.7, glow=[0]*3, glow2=[0]*3)
+                effects = dict(blend=family == "CostumeBlend", opacity=opacity, glow=[0]*3, glow2=[0]*3)
                 with patch("materials.accessory_effects", return_value=effects), \
                      patch("materials.material_switch", return_value=punch):
-                    apply_accessory_effects(mat, shader, family, fabric=fabric)
+                    apply_accessory_effects(mat, shader, family)
                 alpha = shader.inputs["Alpha"]
                 self.assertEqual(alpha.is_linked, lace)
                 self.assertEqual(json.loads(mat.get("bp_accessory_effects", "{}")).get("punchThrough", False), lace)
@@ -83,10 +84,11 @@ class AccessoryTests(unittest.TestCase):
                     coverage = alpha.links[0].from_node
                     self.assertEqual(coverage.operation, "MULTIPLY")
                     self.assertEqual(coverage.inputs[0].links[0].from_socket, mask.outputs["Alpha"])
-                    self.assertAlmostEqual(coverage.inputs[1].default_value, .7)
+                    self.assertAlmostEqual(coverage.inputs[1].default_value, opacity)
+                    self.assertTrue(mat.use_backface_culling)
                     self.assertEqual(mat.surface_render_method, "BLENDED")
                 else:
-                    self.assertAlmostEqual(alpha.default_value, .7 if effects["blend"] else 1.)
+                    self.assertAlmostEqual(alpha.default_value, opacity if effects["blend"] else 1.)
 
     def test_accessory_emission_and_blend_are_separate(self):
         from materials import accessory_effects

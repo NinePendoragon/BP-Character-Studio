@@ -69,6 +69,24 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(outfit_sock(a, {"lower": "upper"}, options), item("dress"))
         self.assertIsNone(outfit_sock(a, {}, set()))
 
+    def test_turntable_uses_veil_sp_coverage_only_on_blended_material(self):
+        from types import SimpleNamespace as NS
+        from wardrobe_turn import _texture
+
+        def texture(name, label, values):
+            def read(dst):
+                dst[:] = [x for a in values for x in (1., 1., 1., a)]
+            img = NS(name=name, size=(1, len(values)), pixels=NS(foreach_get=read))
+            return NS(type="TEX_IMAGE", name=name, label=label, image=img)
+
+        nodes = [texture("BP dyed texture", "", [0.]),
+                 texture("SP", "BP Specular mask", [1., .5])]
+        mat = NS(use_nodes=True, node_tree=NS(nodes=nodes))
+        self.assertEqual(_texture(mat, {})[:, 0, 3].tolist(), [255])
+        self.assertEqual(_texture(mat, {"opacity":.5})[:, 0, 3].tolist(), [127])
+        veil = _texture(mat, {"opacity":.5, "punchThrough":True})
+        self.assertEqual(veil[:, 0, 3].tolist(), [63, 127])
+
     def test_independent_sock_ignores_outfit_dye_exclusion(self):
         import numpy as np
         from dye_textures import fabric_albedo, upper_albedo
@@ -132,6 +150,88 @@ class WardrobeTest(unittest.TestCase):
         self.assertTrue(_split_cuff(sock))
         sock.vertices = [a,c,b,c,a,d]  # The seam runs down the leg.
         self.assertFalse(_split_cuff(sock))
+
+    def test_short_sock_replaces_the_old_raised_thigh_hem_before_local_fitting(self):
+        from types import SimpleNamespace as NS
+        from wardrobe_fit import _cuff_patch
+        sock, skin = NS(top=.493), NS()
+        owner = NS(find_armature=lambda: True)
+        with patch("wardrobe_fit._split_cuff", return_value=True), \
+             patch("wardrobe_fit.surface", return_value=skin), \
+             patch("wardrobe_fit._match_cuff", return_value=object()) as match, \
+             patch("wardrobe_fit._install_cuff", return_value={4, 5}):
+            ids = _cuff_patch(None, owner, [], {0:"sock"}, 1, sock, None, "L", None, .755)
+            self.assertEqual(ids, {4, 5})
+            self.assertEqual(match.call_count, 1)
+            self.assertGreater(sock.top + match.call_args.args[5], .755)
+            match.reset_mock()
+            match.side_effect = [None, object()]
+            _cuff_patch(None, owner, [], {0:"sock"}, 1, sock, None, "L", None, .755)
+            self.assertEqual(match.call_count, 2)
+            self.assertLess(sock.top + match.call_args.args[5], .755)
+
+    def test_short_sock_stripe_keeps_native_faces_and_animated_boundaries(self):
+        try:
+            from mathutils import Vector
+            from mathutils.kdtree import KDTree
+        except ImportError:
+            self.skipTest("Requires Blender")
+        from types import SimpleNamespace as NS
+        from wardrobe_fit import LegSurface, _match_cuff, _split_cuff
+
+        # One coarse strip on the leg, three on the sock and one above
+        # the cuff. The stripe shares positions but has its own UV island.
+        def ring(z):
+            return [Vector((x, y, z)) for x, y in ((.06, 0), (.12, 0), (.09, .05))]
+
+        faces = [(i, (i+1)%3, i+3) for i in range(3)]
+        faces += [((i+1)%3, (i+1)%3+3, i+3) for i in range(3)]
+
+        def section(levels):
+            points, triangles, uv = [], [], []
+            for j, (low, high) in enumerate(zip(levels, levels[1:])):
+                points.extend(ring(low) + ring(high))
+                triangles.extend([[6*j+i for i in f] for f in faces])
+                uv.extend([Vector((0, .3*j, 0))] * 6)
+            return LegSurface("test", None, triangles, points, uv, [Vector((0,1,0))]*len(points),
+                              uv, [[("calf", 1.)]]*len(points), levels[-1], [(1,1,1,1)]*len(points))
+
+        sock = section([.44, .475, .485, .49])
+        skin = section([.4902, .53])
+        self.assertTrue(_split_cuff(sock, sock.top-.06))
+        self.assertFalse(_split_cuff(sock))
+        world = ring(.4402) + ring(.5302)
+        mesh = NS(polygons=[NS(vertices=f, material_index=0) for f in faces],
+                  vertices=[NS(groups=[NS(group=0, weight=1.)]) for _ in world])
+        owner = NS(data=mesh, vertex_groups=[NS(name="leg")],
+                   find_armature=lambda: NS(data=NS(bones={"leg", "calf"})))
+
+        def fit(sign=1):
+            return _match_cuff(owner, world, {0:"skin"}, sign, (sock, skin), .06, .001)
+
+        old, (fabric, knee), groups = fit()
+        self.assertEqual([len(old), *map(len, groups)], [6, 18, 6])
+        self.assertEqual(fabric.vertices[:3], world[:3])
+        self.assertEqual(knee.vertices[-3:], world[-3:])
+        self.assertEqual(fabric.vertices[-3:], knee.vertices[:3])
+        self.assertEqual(fabric.weights[0], [("leg", 1.)])
+        self.assertEqual(fabric.weights[6], [("calf", 1.)])
+        self.assertEqual(fabric.uv, sock.uv)
+        self.assertNotEqual(sock.vertices[0], world[0])
+        self.assertIsNone(fit(-1))
+        # Taking the sock off uses only the skin and retains the same seams.
+        bare = section([.44, .49, .53])
+        _, (leg,), _ = _match_cuff(owner, world, {0:"sock"}, 1, (bare,), .09, .001,
+                                    exposed_top=.49)
+        self.assertEqual(leg.vertices[:3], world[:3])
+        self.assertEqual(leg.vertices[-3:], world[-3:])
+        self.assertIsNone(_match_cuff(owner, world, {0:"sock"}, 1, (bare._replace(colors=[]),),
+                                      .09, .001, exposed_top=.49))
+        world[0].x += .02
+        self.assertIsNone(fit())
+        world[0].x -= .02
+        mesh.polygons.pop()
+        self.assertIsNone(fit())
 
     def test_lower_native_stocking_extends_only_on_its_long_side(self):
         from types import SimpleNamespace as NS

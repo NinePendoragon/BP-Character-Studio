@@ -56,6 +56,59 @@ def normalize_mod_root(rig, objects, mesh_name):
     print(f"MOD {mesh_name}：合并 Root_J 上方 {len(names)} 个无权重的导入节点", flush=True)
 
 
+def head_rig(scene):
+    """Support older saved rigs as well as separate upper arms and torso."""
+    rigs = [o for o in scene.objects if o.type == "ARMATURE"
+            and o.get("bp_slot") in {"upper", "underwear_upper"} and "Head_J" in o.data.bones]
+    if not rigs:
+        raise ValueError("上身和内搭都缺少头部绑定骨骼 Head_J")
+    return min(rigs, key=lambda o: (not o.get("bp_master_rig"), o["bp_slot"] != "upper"))
+
+
+def facial_placeholders(obj):
+    """Find isolated one-triangle face slots at the rig origin, below the feet."""
+    mesh = obj.data
+    ids = mesh.attributes.get("bp_face_vertex_id")
+    bind = mesh.attributes.get("bp_makeup_bind_cm")
+    if ids is None or bind is None:
+        return []
+    slots = {i: [] for i, mat in enumerate(mesh.materials) if mat and
+             "_skin_" in mat.name.lower() and "_fac_" in mat.name.lower()}
+    for face in mesh.polygons:
+        if face.material_index in slots:
+            slots[face.material_index].append(face)
+    candidates = [list(f.vertices) for group in slots.values() if len(group) == 1
+                  for f in group if len(f.vertices) == 3]
+    # A second tiny triangle inside the head belongs to a different source.
+    # Require both the original head-relative coordinates and the rest position.
+    return [tri for tri in candidates if all(
+        ids.data[i].value == 0 and bind.data[i].vector.z < -100 and
+        (obj.matrix_world @ mesh.vertices[i].co).length < .02 for i in tri)]
+
+
+def remove_facial_placeholders(mesh, candidates):
+    if not candidates:
+        return
+    import bmesh
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        drop = []
+        for tri in candidates:
+            verts = [bm.verts[i] for i in tri]
+            if (all(len(v.link_faces) == 1 and len(v.link_edges) == 2 for v in verts)
+                    and set(verts[0].link_faces[0].verts) == set(verts)):
+                drop.extend(verts)
+        if drop:
+            bmesh.ops.delete(bm, geom=drop, context="VERTS")
+            bm.to_mesh(mesh)
+            mesh.update()
+            print(f"Removed {len(drop)//3} isolated facial placeholder(s) at rig origin", flush=True)
+    finally:
+        bm.free()
+
+
 def join_character():
     scene = bpy.context.scene
     meshes = []
@@ -122,6 +175,7 @@ def join_character():
         bpy.ops.object.join()
     if len(body.data.vertices) != count:
         raise ValueError("Character merge lost vertices")
+    remove_facial_placeholders(body.data, facial_placeholders(body))
     body.name = "Character"
     body["bp_slot"] = "character"
     skin = body.modifiers.new("Character skin", "ARMATURE")
@@ -150,7 +204,8 @@ def add_pose_controls(body):
     root = proxy.parent
     parts = sorted({c.target for p in proxy.pose.bones for c in p.constraints
                     if c.type == "CHILD_OF" and c.target},
-                   key=lambda r: (r.get("bp_slot", "").startswith("accessory"), r.get("bp_slot") != "upper", r.name))
+                   key=lambda r: (r.get("bp_slot", "").startswith("accessory"),
+                                  not r.get("bp_master_rig", r.get("bp_slot") == "upper"), r.name))
 
     def vertices():
         evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())

@@ -215,6 +215,72 @@ def accessory_edges(mesh, slots, weights, uv2):
                 uv2[corner] = (distances[vertex] * 1000, 1)
 
 
+def native_detail(gate, file, maps):
+    """Only replace the baked mask when it is the original DI threshold."""
+    if gate.type != "MAP_RANGE" or gate.mute or not gate.clamp or gate.interpolation_type != "LINEAR":
+        return {}
+    inputs = gate.inputs
+    low, high = (inputs[k] for k in ("From Min", "From Max"))
+    if low.is_linked or high.is_linked or abs(high.default_value - low.default_value - 1/255) > 1e-5:
+        return {}
+    if any(inputs[k].is_linked or inputs[k].default_value != value
+           for k, value in (("To Min", 0.), ("To Max", 1.))):
+        return {}
+
+    def channel(socket, name):
+        if not socket.is_linked:
+            return None
+        link = socket.links[0]
+        split = link.from_node
+        if (split.type == "SEPARATE_COLOR" and split.mode == "RGB" and not split.mute
+                and link.from_socket.name == name and split.inputs[0].is_linked):
+            return split.inputs[0].links[0].from_node
+
+    signal = inputs["Value"]
+    if not signal.is_linked:
+        return {}
+    product = signal.links[0].from_node
+    has_vertex = product.type == "MATH"
+    if has_vertex:
+        if product.operation != "MULTIPLY" or product.mute:
+            return {}
+        vertex = channel(product.inputs[1], "Blue")
+        if not vertex or vertex.type != "VERTEX_COLOR" or vertex.layer_name != "Color":
+            return {}
+        signal = product.inputs[0]
+    tex = channel(signal, "Red")
+    if not tex or tex.type != "TEX_IMAGE" or maps.get(tex.image) != file:
+        return {}
+    return dict(nativeChannels=True, detailAO=(low.default_value + high.default_value) * .5,
+                detailVertex=has_vertex)
+
+
+def detail_channels(mesh, slots, uv2, ears):
+    """Body and cloth textures use UV3. Carry linear vertex R and B in their spare UV2."""
+    if not any(entry and entry[0].get("nativeChannels") for entry in slots):
+        return
+    layer = mesh.color_attributes.get("Color")
+    values = None
+    if layer is not None:
+        rgba = np.empty((len(layer.data), 4), np.float32)
+        layer.data.foreach_get("color", rgba.ravel())
+        values = rgba[:, (0, 2)]
+        if layer.domain == "POINT":
+            index = np.empty(len(uv2), np.int32)
+            mesh.loops.foreach_get("vertex_index", index)
+            values = values[index]
+    for face in mesh.polygons:
+        entry = slots[face.material_index]
+        if entry and entry[0].get("nativeChannels"):
+            corners = slice(face.loop_start, face.loop_start + face.loop_total)
+            if ears[corners].any():
+                continue
+            if values is None or not entry[0].get("detailVertex", True):
+                uv2[corners] = 1.
+            else:
+                uv2[corners] = values[corners]
+
+
 def streams(mesh, slots, atlas, source_width):
     """UV4 stores width and priority. A negative priority selects the ear profile.
     UV2 on ear corners stores the physical normal in the final atlas tangent frame.
