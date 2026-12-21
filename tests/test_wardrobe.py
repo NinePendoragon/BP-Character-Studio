@@ -86,6 +86,8 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(_texture(mat, {"opacity":.5})[:, 0, 3].tolist(), [127])
         veil = _texture(mat, {"opacity":.5, "punchThrough":True})
         self.assertEqual(veil[:, 0, 3].tolist(), [63, 127])
+        self.assertEqual(_texture(mat, {}, cutoff=.8)[:, 0, 3].tolist(), [0, 255])
+        self.assertEqual(_texture(mat, {}, cutoff=.5)[:, 0, 3].tolist(), [255, 255])
 
     def test_independent_sock_ignores_outfit_dye_exclusion(self):
         import numpy as np

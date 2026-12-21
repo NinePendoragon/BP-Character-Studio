@@ -12,16 +12,14 @@ This license covers the project’s original scripts and shaders. Blender, UMode
 
 ## Downloads
 
-[Windows x64 stable v0.1.16](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.16/BP-Character-Studio-v0.1.16.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.16)
+[Windows x64 stable v0.1.17](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.17/BP-Character-Studio-v0.1.17.zip) · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.17)
 
 In older versions, click **Check for updates**. Starting with v0.1.2, Studio checks GitHub on startup by default and asks before downloading or installing. Turn this off under **Tools and paths → Check for updates on startup**.
 
 **Changes**
 
-- **Body shading** in Blender’s character creation daylight and Unity’s lilToon shader now uses the game’s textures, vertex colors and light direction. This reduces abrupt shading changes as the character turns or raises an arm, along with visible seams on the torso, legs and back of the hair.
-- **Clothing and accessories** now show less aliasing on patterns and inner outlines in VRChat on PC. The Phantom Veil retains its transparency in the fitting room and exported models while the metal trim stays opaque.
-- **Sock swaps** preserve stripes on short socks and remove the raised band left on the thigh by some over-the-knee socks. Each leg can be changed separately.
-- **Existing avatars** — Keep your edited files. Reopen the fitting room and export a fresh model from your save or outfit. For Unity, generate and import a complete VRChat PC package and open the new avatar folder. Updating only the shader cannot restore missing mesh data.
+- **School uniforms** — Fixed uneven shading and a solid band in place of the lace hem on several pleated skirts in Blender’s character creation daylight. Unity exports now preserve fabric shading and lace cutouts.
+- **Existing avatars** — Keep your edited files. Reopen the fitting room and export a new model from your save or outfit. For Unity, generate and import a complete VRChat PC package and open the new avatar folder. A shader update alone cannot restore the missing material data.
 
 For v0.1.15 we verified export, reopening and rendering in Blender 4.2.23, 4.4.1 and 5.3.1. With v0.1.12 we verified export, reopening in the same version and rendering on Windows with Blender 4.2.23, 4.3.2, 4.4.1, 4.4.3, 4.5.18, 5.0.1, 5.1.2, 5.2.6 and 5.3.1. For Blender 4.2.23, check the final render with F12 because viewport compositing is limited.
 

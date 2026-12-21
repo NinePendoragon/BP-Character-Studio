@@ -22,7 +22,7 @@ SKIN_LIGHT_HEIGHT = .50
 KEY_GROUP = "BP 主光明暗"
 DETAIL = "BP garment shadow visibility"
 AVATAR_PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", re.M)
-SURFACES = {"Skin", "Face", "Costume", "CostumeP", "Armor", "ArmorOuter", "Outer", "Stockings"}
+SURFACES = {"Skin", "Face", "Costume", "CostumeP", "Armor", "ArmorOuter", "Outer", "OuterP", "Stockings"}
 
 
 def avatar_family(name):

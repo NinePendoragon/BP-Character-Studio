@@ -14,7 +14,7 @@ FACE = "BP Face Coverage"
 LAYER_DEPTH = "BP Body Layer Depth"
 SLOTS = {"body", "upper", "lower", "gloves", "shoes", "underwear", "underwear_upper", "hat"}
 PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_"
-                    r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|Outer|Stockings)"
+                    r"(?:Avatar(?:Skin|CostumeP?|Armor(?:Outer)?|OuterP?|Stockings)"
                     r"|(?P<npc>Enpc(?:Armor(?:Outer)?|CostumeP?)))\.", re.M)
 
 # FOutlineSettings defaults from the installed game, in linear color space.

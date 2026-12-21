@@ -59,16 +59,14 @@ BP Character Studio 读取《蓝色协议》的本地角色存档和游戏资源
 
 ## 已发布版本
 
-[下载 Windows x64 稳定版 v0.1.16](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.16/BP-Character-Studio-v0.1.16.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.16)
+[下载 Windows x64 稳定版 v0.1.17](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.17/BP-Character-Studio-v0.1.17.zip) · [发布说明](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v0.1.17)
 
 旧版请点击「检查更新」。从 v0.1.2 起，启动器默认在启动后向 GitHub 检查更新，确认后才下载安装。可在「依赖与路径」关闭「启动时检查更新」。
 
 **本版更新**
 
-- **身体阴影**　Blender 捏脸日光和 Unity 的 lilToon 着色器会结合游戏贴图、顶点颜色和光向计算身体阴影。改善转身、抬臂时的明暗断层，减少腰腹、腿部和后发的细缝。
-- **服装与配饰**　减少 VRChat PC 服装纹样和内描边的锯齿。修复「幻影面纱」在模型和试衣间里完全不透明的问题，金属边框保持实色。
-- **独立换袜**　修复部分短袜横条变成黑三角，以及换下过膝袜后大腿仍有一圈凸起的问题。左右腿可以分别换袜。
-- **更新已有角色**　保留编辑过的文件，重开试衣间，从存档或搭配重新导出模型。Unity 用户请重新生成并导入完整的 VRChat PC 试穿包，打开新生成的角色目录。单独更新着色器无法补齐旧网格缺少的数据。
+- **JK 制服**　修复部分「异国风裙」在 Blender 捏脸日光下单侧发灰、裙摆花边连成实心色带的问题。Unity 试穿包同步保留布料明暗和花边镂空。
+- **已有角色**　保留手工编辑的文件，重开试衣间，从存档或搭配重新导出模型。Unity 用户请重新生成并导入完整的 VRChat PC 试穿包，打开新角色目录。单独更新着色器无法补齐旧模型的材质数据。
 
 ## 需要准备什么
 

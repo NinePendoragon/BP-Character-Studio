@@ -230,6 +230,54 @@ class HairPreviewTests(unittest.TestCase):
             bpy.data.node_groups.remove(key)
             bpy.data.images.remove(image)
 
+    def test_masked_outer_keeps_fabric_shading_and_clips_sp_alpha(self):
+        import bpy
+        from materials import apply_outer_cutout
+        from toon_lighting import apply_shadow_tables, apply_creation_preview
+        from types import SimpleNamespace
+
+        mat = bpy.data.materials.new("Masked skirt")
+        image = bpy.data.images.new("Skirt SP", 2, 2, alpha=True)
+        old_groups = set(bpy.data.node_groups)
+        try:
+            mat.use_nodes = True
+            tree = mat.node_tree
+            shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+            mask = tree.nodes.new("ShaderNodeTexImage")
+            mask.image, mask.label = image, "BP Specular mask"
+            mesh = SimpleNamespace(materials=[mat], color_attributes={})
+            obj = MagicMock(type="MESH", data=mesh)
+            obj.get.return_value = "lower"
+            scene = SimpleNamespace(objects=[obj])
+            with patch("materials.material_switch", return_value=False):
+                apply_outer_cutout(mat, shader)
+                self.assertFalse(shader.inputs["Alpha"].is_linked)
+            with patch("materials.material_switch", return_value=True), \
+                    patch("materials.material_scalar", return_value=.67):
+                apply_outer_cutout(mat, shader)
+            self.assertAlmostEqual(mat["bp_outer_cutoff"], .67)
+            inverse = shader.inputs["Alpha"].links[0].from_node
+            below = inverse.inputs[1].links[0].from_node
+            self.assertEqual((inverse.operation, below.operation), ("SUBTRACT", "LESS_THAN"))
+            self.assertEqual(below.inputs[0].links[0].from_socket, mask.outputs["Alpha"])
+            self.assertAlmostEqual(below.inputs[1].default_value, .67)
+            light = tree.nodes.new("ShaderNodeValue").outputs[0]
+            with patch("toon_lighting.key_factor", return_value=light), \
+                    patch("toon_lighting.avatar_family", return_value="OuterP"), \
+                    patch("toon_lighting.material_scalar", return_value=0):
+                apply_shadow_tables(scene, daylight=False)
+                self.assertEqual(mat["bp_vrc_shadow_table"], 0)
+                apply_shadow_tables(scene)
+                apply_creation_preview(scene)
+            self.assertIn("BP lit and shadow palettes", tree.nodes)
+            self.assertIn("BP creation daylight", tree.nodes)
+            self.assertEqual(tree.get_output_node("EEVEE").inputs[0].links[0].from_node.type, "MIX_SHADER")
+        finally:
+            bpy.data.materials.remove(mat)
+            bpy.data.images.remove(image)
+            for group in set(bpy.data.node_groups) - old_groups:
+                bpy.data.node_groups.remove(group)
+
     def test_cloth_visibility_keeps_occlusion_separate_from_di_green(self):
         import bpy
         import tempfile
@@ -246,7 +294,7 @@ class HairPreviewTests(unittest.TestCase):
             bpy.data.images.remove(image)
             loaded = bpy.data.images.load(str(path))
             try:
-                for family in ("Armor", "ArmorOuter", "Costume", "Outer", "Stockings",
+                for family in ("Armor", "ArmorOuter", "Costume", "Outer", "OuterP", "Stockings",
                                "CostumeBlend", "Skin", None):
                     with self.subTest(family=family), patch("toon_lighting.avatar_family", return_value=family), \
                             patch("materials.material_scalar", return_value=.36):

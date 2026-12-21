@@ -11,12 +11,12 @@ def _pixels(image):
     return pixels[::-1]
 
 
-def _texture(mat, effects):
+def _texture(mat, effects, cutoff=None):
     nodes = mat.node_tree.nodes if mat.use_nodes else ()
     image = next((node.image for node in nodes if node.type == 'TEX_IMAGE' and node.image
                   and (node.name == "BP dyed texture" or node.image.name.startswith("BP iris diffuse"))), None)
     mask = None
-    if effects.get("punchThrough"):
+    if cutoff is not None or effects.get("punchThrough"):
         mask = next((n.image for n in nodes if n.label == "BP Specular mask" and n.image), None)
     if image is None:
         rgb = np.clip(mat.diffuse_color[:3], 0, 1) ** (1 / 2.2)
@@ -33,11 +33,12 @@ def _texture(mat, effects):
         x = np.arange(0, w, step) * data.shape[1] // w
         return data[y[:, None], x]
 
-    # Dye alpha stores packed data. Only a blended material supplies coverage.
+    # Dye alpha stores packed data. Masked cloth and veils use different SP tests.
     pixels = sample(pixels)
     pixels[:, :, 3] = effects.get("opacity", 1.)
     if mask:
-        pixels[:, :, 3] *= sample(_pixels(mask))[:, :, 3]
+        alpha = sample(_pixels(mask))[:, :, 3]
+        pixels[:, :, 3] *= alpha if cutoff is None else alpha >= cutoff
     return (np.clip(pixels[:, :, [2, 1, 0, 3]], 0, 1) * 255).astype('u1')
 
 
@@ -74,7 +75,7 @@ def write_turntable(body, path):
             ids = corners[groups == index].ravel()
             if not ids.size:
                 continue
-            pixels = _texture(mat, effects if effects.get("blend") else {})
+            pixels = _texture(mat, effects if effects.get("blend") else {}, mat.get("bp_outer_cutoff"))
             points = np.column_stack((position[verts[ids]], uv[ids], normals[ids])).astype('<f4')
             stream.write(np.array([len(ids), pixels.shape[1], pixels.shape[0]], '<i4').tobytes())
             stream.write(pixels.tobytes())

@@ -16,7 +16,7 @@ class BodyOutlineTests(unittest.TestCase):
     def test_source_material_families(self):
         def parent(name):
             return bool(PARENT.search(f"Parent = MaterialInstanceConstant'/Game/Character/Material/{name}.{name}'"))
-        for family in ("Skin", "Armor", "ArmorOuter", "Outer", "Stockings", "Costume", "CostumeP"):
+        for family in ("Skin", "Armor", "ArmorOuter", "Outer", "OuterP", "Stockings", "Costume", "CostumeP"):
             self.assertTrue(parent("MI_CH_Avatar" + family))
         for family in ("EnpcArmor", "EnpcArmorOuter", "EnpcCostume", "EnpcCostumeP"):
             self.assertTrue(parent("MI_CH_" + family))

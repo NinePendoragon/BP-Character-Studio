@@ -146,7 +146,7 @@ def has_upper_shader(name):
     # Keep the established armor variants. For the newly verified Costume
     # shader, exclude specializations with their own compiled pass.
     return bool(families and families[0] == "Costume") or any(
-        family in {"Armor", "ArmorOuter", "Outer"} for family in families)
+        family in {"Armor", "ArmorOuter", "Outer", "OuterP"} for family in families)
 
 
 def upper_matcap(tree, shader, base, maps, material):
@@ -243,7 +243,7 @@ def upper_shadow_detail(tree, maps, material, vertex_color):
     # These SM5 material families write the occlusion test to o3.w and
     # the distance-scaled green channel separately to o5.y. Feeding green
     # into the palette weight darkens even fully sunlit cloth.
-    if avatar_family(material) in {"Armor", "ArmorOuter", "Costume", "Outer", "Stockings"}:
+    if avatar_family(material) in {"Armor", "ArmorOuter", "Costume", "Outer", "OuterP", "Stockings"}:
         gate.name = DETAIL
         gate.label = "Fabric occlusion · DI red × vertex blue"
         return
@@ -422,6 +422,26 @@ def attach_specular(tree, shader, node, material_name, *, costume=False):
         gain.inputs[1].default_value = intensity
         signal = gain.outputs[0]
     tree.links.new(signal, shader.inputs["Specular IOR Level"])
+
+
+def apply_outer_cutout(mat, shader):
+    """AvatarOuterP uses the SP alpha test before the opaque fabric pass."""
+    tree = mat.node_tree
+    mask = next((n for n in tree.nodes if n.label == "BP Specular mask" and n.image), None)
+    if not mask or not material_switch(mat.name, "PunchThrough"):
+        return
+    threshold = material_scalar(mat.name, "PunchThroughThreshold", .8)
+    mat["bp_outer_cutoff"] = threshold
+    below = tree.nodes.new("ShaderNodeMath")
+    below.operation = "LESS_THAN"
+    below.label = "SP alpha below PunchThroughThreshold"
+    below.inputs[1].default_value = threshold
+    tree.links.new(mask.outputs["Alpha"], below.inputs[0])
+    coverage = tree.nodes.new("ShaderNodeMath")
+    coverage.operation = "SUBTRACT"
+    coverage.inputs[0].default_value = 1.
+    tree.links.new(below.outputs[0], coverage.inputs[1])
+    tree.links.new(coverage.outputs[0], shader.inputs["Alpha"])
 
 
 def accessory_effects(name, family):
@@ -632,6 +652,8 @@ def apply(export_texture=None, *, skin_mask_space=None):
         if mat in accessories or mat in costumes:
             from toon_lighting import avatar_family
             family = avatar_family(name)
+            if family == "OuterP":
+                apply_outer_cutout(mat, shader)
             if family == "CostumeBlend" or (mat in accessories and family in {
                     "Costume", "Armor", "Outer", "CostumeP", "WeaponBlend"}):
                 mat["bp_accessory_family"] = family
