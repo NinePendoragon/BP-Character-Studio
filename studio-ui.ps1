@@ -142,7 +142,7 @@ function Add-PluginLink($plugin, [bool]$result) {
     $button.Tag = $plugin
     $title = Tr $plugin.title
     if ($result) {
-        $button.Content = (Tr 'PluginSend') -f $title
+        $button.Content = if ($plugin.id -eq 'chillbp') { Tr 'PluginChillBPOpen' } else { (Tr 'PluginSend') -f $title }
         $button.Margin = '6,8,0,0'
         [void]$ui.ResultPlugins.Children.Add($button)
     } else {
@@ -163,6 +163,9 @@ function Add-PluginLink($plugin, [bool]$result) {
             }
             $process = Start-StudioPlugin $sender.Tag $model $ui.BlenderPath.Text.Trim().Trim('"')
             $process.Dispose()
+            if ($sender.Tag.id -eq 'chillbp' -and $model -and [IO.File]::Exists($model)) {
+                Start-Process -FilePath explorer.exe -ArgumentList ('/select,"' + [IO.Path]::GetFullPath($model) + '"')
+            }
         } catch { Show-Problem $_.Exception.Message }
     })
 }
@@ -176,7 +179,7 @@ function Get-PluginOffer($plugin, $old) {
     $current = Get-StudioVersionKey "v$($old.version)"
     if (!$current) { return }
     $online = $pluginJobs.offers[$plugin.id]
-    $bundle = Get-StudioVersionKey "v$($plugin.version)"
+    $bundle = if (!$plugin.upstream) { Get-StudioVersionKey "v$($plugin.version)" }
     if (!$old.version.Contains('-') -and $plugin.version.Contains('-')) { $bundle = $null }
     if ($online) {
         $key = Get-StudioVersionKey "v$($online.Version)"
@@ -207,6 +210,7 @@ function Update-PluginPanel([switch]$KeepChoices) {
             $offer = Get-PluginOffer $plugin $old
             $chosen = $state -ne 'PluginAbsent'
             if ($choices.ContainsKey($plugin.id)) { $chosen = $choices[$plugin.id] }
+            if ($pluginJobs.download -and $pluginJobs.target.Plugin.id -eq $plugin.id) { $chosen = $true }
             $number = if ($old.version) { $old.version } else { $plugin.version }
             $notes = ''
             $action = ''
@@ -289,6 +293,8 @@ function Start-PluginUpgrade($row) {
             return
         }
         $pluginJobs.automatic = $false
+        Assert-PluginPath $pluginHome
+        [void][IO.Directory]::CreateDirectory($pluginHome)
         $pluginJobs.target = $row
         $pluginJobs.download = Join-Path $pluginHome ('.download-' + [guid]::NewGuid().ToString('N'))
         $pluginJobs.job = Start-Job -ArgumentList $studioScripts,$row.Offer,$pluginJobs.download -ScriptBlock {
@@ -317,7 +323,9 @@ $pluginTimer.Add_Tick({
         if ($pluginJobs.download) {
             $row = $pluginJobs.target
             $backup = Install-PluginRelease $row.Plugin $row.Offer $pluginJobs.download
-            $message = if ($backup) { (Tr 'PluginBackup') -f $backup } else { Tr 'PluginUpdated' }
+            $message = if ($backup) { (Tr 'PluginBackup') -f $backup }
+                       elseif ($row.Offer.Install) { Tr 'PluginDone' }
+                       else { Tr 'PluginUpdated' }
         } else {
             foreach ($result in $results) {
                 if ($result.Failed) { $message = Tr 'PluginCheckFailed' }
@@ -353,16 +361,25 @@ $ui.ClosePlugins.Add_Click({ $ui.PluginPanel.Visibility = 'Collapsed' })
 $ui.ApplyPlugins.Add_Click({
     try {
         $added = $false
+        $pending = $null
         $backups = foreach ($row in $ui.PluginList.Items) {
             if (($row.Chosen -and $row.State -ne 'PluginInstalled') -or
                 (!$row.Chosen -and $row.State -ne 'PluginAbsent')) {
+                if ($row.Chosen) {
+                    $request = Get-PluginInstallDownload $row.Plugin
+                    if ($request) {
+                        $pending = [pscustomobject]@{Plugin=$row.Plugin; Offer=$request; Chosen=$true}
+                        continue
+                    }
+                }
                 Set-PluginInstalled $row.Plugin $row.Chosen
                 if ($row.Chosen -and $row.State -eq 'PluginAbsent') { $added = $true }
             }
         }
-        Update-PluginPanel
+        Update-PluginPanel -KeepChoices
         $ui.PluginStatus.Text = if ($backups) { (Tr 'PluginBackup') -f ($backups -join ', ') } else { Tr 'PluginDone' }
-        if ($added) { Start-PluginCheck -Automatic }
+        if ($pending) { Start-PluginUpgrade $pending }
+        elseif ($added) { Start-PluginCheck -Automatic }
     } catch {
         $message = $_.Exception.Message
         Update-PluginPanel

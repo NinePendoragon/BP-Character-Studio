@@ -80,7 +80,11 @@ function Expand-PluginPackage($plugin, $stage) {
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         if ($plugin.upstream) {
-            Expand-WorkshopRelease $plugin $archive $stage
+            if ($plugin.id -ceq 'chillbp') {
+                Expand-ChillBPRelease $plugin $archive $stage
+            } else {
+                Expand-WorkshopRelease $plugin $archive $stage
+            }
         } else {
             $files = @($plugin.files.PSObject.Properties)
             if ($archive.Entries.Count -ne $files.Count) { throw (Tr 'PluginBadPackage') }
@@ -208,6 +212,12 @@ function Start-StudioPlugin($plugin, [string]$model, [string]$blender) {
         $info.EnvironmentVariables.Remove('BP_CHARACTER_KEY')
         $info.EnvironmentVariables.Remove('BP_SAVE')
         $info.EnvironmentVariables['BP_PLUGIN_BLEND'] = ''
+        if ($plugin.id -eq 'chillbp') {
+            # The standalone launcher accepts drag and drop, not a model argument.
+            $info.EnvironmentVariables.Remove('BP_PLUGIN_BLEND')
+            $info.EnvironmentVariables.Remove('BP_PLUGIN_BLENDER')
+            return [Diagnostics.Process]::Start($info)
+        }
         if ($model -and [IO.Path]::GetExtension($model) -eq '.blend' -and [IO.File]::Exists($model)) {
             $info.EnvironmentVariables['BP_PLUGIN_BLEND'] = [IO.Path]::GetFullPath($model)
         }

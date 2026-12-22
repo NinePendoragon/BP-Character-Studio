@@ -1,6 +1,7 @@
 # Release sources are part of Studio, never supplied by a downloaded manifest.
 $pluginFeeds = @{
     l4d2 = 'NinePendoragon/BP-L4D2-Studio'
+    chillbp = 'XIAOYAO7412/ChillBP-Launcher'
 }
 
 function Select-PluginRelease($rows, [string]$id, [string]$version) {
@@ -14,8 +15,10 @@ function Select-PluginRelease($rows, [string]$id, [string]$version) {
         if (!$version.Contains('-') -and ($row.prerelease -or $tag.Contains('-'))) { continue }
         $number = $tag.Substring(1)
         $product = $pluginFeeds[$id].Split('/')[1]
+        $names = if ($id -eq 'chillbp') { "ChillBP-Launcher-$tag-win-x64.zip" }
+                 else { "$product-$number.zip","$product-$number-trial.zip" }
         $asset = $row.assets | Where-Object {
-            $_.state -eq 'uploaded' -and $_.name -cin "$product-$number.zip","$product-$number-trial.zip"
+            $_.state -eq 'uploaded' -and $_.name -cin $names
         } | Select-Object -First 1
         if (!$asset) { continue }
         if ($asset.digest -notmatch '^sha256:([a-f0-9]{64})$' -or [long]$asset.size -gt 32MB -or [long]$asset.size -le 0) {
@@ -60,13 +63,52 @@ function Get-PluginCache($plugin) {
     return Get-PluginPath $dir "$($plugin.sha256).zip"
 }
 
+# The first install uses the reviewed release, even when GitHub API access is limited.
+# Repair an updated copy from its own verified cache or the exact same release.
+function Get-PluginInstallDownload($plugin) {
+    if ($plugin.id -cne 'chillbp') { return }
+    $installed = Get-PluginReceipt $plugin
+    $source = if ($installed.upstream -and $installed.version -ne $plugin.version) { $installed } else { $plugin }
+    if (!(Get-StudioVersionKey "v$($source.version)") -or $source.size -le 0 -or $source.size -gt 32MB) {
+        throw (Tr 'PluginIncompatible')
+    }
+    if ((Get-PluginHash (Get-PluginCache $source)) -eq $source.sha256) { return }
+    return [pscustomobject]@{
+        Id=$plugin.id; Version=$source.version; Name="ChillBP-Launcher-v$($source.version)-win-x64.zip"
+        Size=$source.size; Hash=$source.sha256; Install=$true; Bundled=$false
+    }
+}
+
+function Expand-ChillBPRelease($plugin, $archive, $stage) {
+    if ($archive.Entries.Count -ne 2 -or $plugin.entry -cne 'ChillBP-Launcher.exe') {
+        throw (Tr 'PluginIncompatible')
+    }
+    $files = [ordered]@{}
+    foreach ($name in $plugin.entry,'README.md') {
+        $item = $archive.GetEntry("ChillBP-Public-$($plugin.version)/$name")
+        if (!$item -or $item.Length -lt 1 -or $item.Length -gt 32MB) { throw (Tr 'PluginIncompatible') }
+        $path = Get-PluginPath $stage $name
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($item,$path,$false)
+        $files[$name] = Get-PluginHash $path
+        if ($plugin.files -and $plugin.files.PSObject.Properties[$name].Value -ne $files[$name]) {
+            throw (Tr 'PluginBadPackage')
+        }
+    }
+    $plugin.files = [pscustomobject]$files
+}
+
 function Install-PluginRelease($plugin, $release, [string]$download) {
     $lock = Enter-PluginLock $plugin
     try {
         $old = Get-PluginReceipt $plugin
         $current = Get-StudioVersionKey "v$($old.version)"
         $target = Get-StudioVersionKey "v$($release.Version)"
-        if (!$current -or !$target -or $plugin.id -cne $release.Id -or [string]::CompareOrdinal($target,$current) -le 0) {
+        if ($release.Install) {
+            $expected = Get-PluginInstallDownload $plugin
+            if (!$expected -or $expected.Id -cne $release.Id -or $expected.Version -cne $release.Version -or
+                $expected.Hash -ne $release.Hash -or $expected.Size -ne $release.Size -or $release.Bundled -or
+                (Get-PluginState $plugin) -eq 'PluginInstalled') { throw (Tr 'PluginStale') }
+        } elseif (!$current -or !$target -or $plugin.id -cne $release.Id -or [string]::CompareOrdinal($target,$current) -le 0) {
             throw (Tr 'PluginStale')
         }
         if ($release.Bundled) {
@@ -79,7 +121,10 @@ function Install-PluginRelease($plugin, $release, [string]$download) {
         # Keep the verified source ZIP for offline repair, even across exporter updates.
         $next = [pscustomobject]@{
             id=$plugin.id; version=$release.Version; entry=$plugin.entry; sha256=$release.Hash
-            upstream=$true; files=$null
+            upstream=$true; size=$release.Size; files=$null
+        }
+        if ($release.Install) {
+            $next.files = if ($release.Version -eq $plugin.version) { $plugin.files } else { $old.files }
         }
         $cache = Get-PluginCache $next
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($cache))

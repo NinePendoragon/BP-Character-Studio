@@ -1,0 +1,14 @@
+{
+  "id": "chillbp",
+  "version": "0.0.2",
+  "title": "PluginChillBP",
+  "description": "PluginChillBPHelp",
+  "entry": "ChillBP-Launcher.exe",
+  "upstream": true,
+  "size": 53867,
+  "sha256": "8e977c1bcd384d5dfcf6c5c9193a17e9fcfa737fd2f070fd6d5199f757b0227b",
+  "files": {
+    "ChillBP-Launcher.exe": "d06956df345a626d9ca47e408fee55ff8946deadf87a654b8a3a4b716740fb96",
+    "README.md": "4119edfe39e64bb31055382ecd15d41def060787ac6d19a66e5beb22ab562277"
+  }
+}

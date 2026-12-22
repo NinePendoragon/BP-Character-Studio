@@ -187,9 +187,11 @@
 !/tools/skirt_report.py
 !/studio-plugins.ps1
 !/plugin-packages/
+!/plugin-packages/chillbp.json
 !/plugin-packages/l4d2.json
 !/plugin-packages/l4d2.zip
 !/tools/package_l4d2_plugin.py
+!/tests/test-chillbp.ps1
 !/tests/test-plugins.ps1
 !/tests/test_plugin_packages.py
 !/studio-plugin-update.ps1

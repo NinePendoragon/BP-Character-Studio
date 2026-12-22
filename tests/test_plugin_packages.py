@@ -17,6 +17,7 @@ class PluginPackages(unittest.TestCase):
         self.assertFalse(any(name.startswith('plugins/') for name in files))
         packages = ROOT / 'plugin-packages'
         self.assertIn('plugin-packages/l4d2.json', files)
+        self.assertIn('plugin-packages/chillbp.json', files)
         for path in packages.glob('*.json'):
             spec = json.loads(path.read_text(encoding='utf-8'))
             with self.subTest(plugin=path.stem):
@@ -25,6 +26,15 @@ class PluginPackages(unittest.TestCase):
                 self.assertIn(spec['title'], labels)
                 self.assertIn(spec['description'], labels)
                 bundle = path.with_suffix('.zip')
+                if path.stem == 'chillbp':
+                    self.assertTrue(spec['upstream'])
+                    self.assertNotIn('plugin-packages/chillbp.zip', files)
+                    self.assertEqual(spec['entry'], 'ChillBP-Launcher.exe')
+                    self.assertEqual(set(spec['files']), {spec['entry'], 'README.md'})
+                    self.assertTrue(0 < spec['size'] <= 32 * 1024 ** 2)
+                    for digest in [spec['sha256'], *spec['files'].values()]:
+                        self.assertRegex(digest, r'^[a-f0-9]{64}$')
+                    continue
                 for p in path, bundle:
                     self.assertIn(p.relative_to(ROOT).as_posix(), files)
                 self.assertEqual(sha256(bundle.read_bytes()).hexdigest(), spec['sha256'])
