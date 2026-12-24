@@ -1,39 +1,144 @@
 using System;
-using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Media.Media3D;
 
-// Used only during a drag. All buffers are owned by WPF before the next Blender request.
-public static class WardrobeTurn {
-    public static Model3DGroup Load(string file) {
-        var scene = new Model3DGroup();
-        scene.Children.Add(new AmbientLight(Color.FromRgb(161, 161, 171)));
-        scene.Children.Add(new DirectionalLight(Color.FromRgb(120, 118, 113), new Vector3D(.4, -1, -.65)));
-        using (var reader = new BinaryReader(new MemoryStream(File.ReadAllBytes(file)))) {
-            while (reader.BaseStream.Position < reader.BaseStream.Length) {
-                int count = reader.ReadInt32(), w = reader.ReadInt32(), h = reader.ReadInt32();
-                if (count <= 0 || count % 3 != 0 || w <= 0 || h <= 0 || w > 256 || h > 256 ||
-                    32L * count + 4L * w * h > reader.BaseStream.Length - reader.BaseStream.Position)
-                    throw new InvalidDataException("Invalid turntable mesh");
-                var image = BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,reader.ReadBytes(w*h*4),4*w);
-                var brush = new ImageBrush(image) { TileMode=TileMode.Tile, ViewportUnits=BrushMappingMode.Absolute,
-                                                    Viewport=new Rect(0,0,1,1) };
-                var positions = new Point3DCollection(count);
-                var normals = new Vector3DCollection(count);
-                var uv = new PointCollection(count);
-                for (int i = 0; i < count; ++i) {
-                    positions.Add(new Point3D(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()));
-                    uv.Add(new Point(reader.ReadSingle(), reader.ReadSingle()));
-                    normals.Add(new Vector3D(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()));
-                }
-                var mesh = new MeshGeometry3D { Positions=positions, TextureCoordinates=uv, Normals=normals };
-                var material = new DiffuseMaterial(brush);
-                scene.Children.Add(new GeometryModel3D(mesh, material));
-            }
+// Local, session-specific transport shared with wardrobe_turn.py. Only the
+// newest camera state is relevant. Blender never has to drain an input queue.
+public sealed class WardrobeTurn : IDisposable {
+    const int Header = 128, Main = 574*756*4, Detail = 256*256*4;
+    readonly MemoryMappedFile file;
+    readonly MemoryMappedViewAccessor map;
+    readonly EventWaitHandle wake;
+    readonly int[] offsets = {Header, Header+2*Main, Header+2*Main+2*Detail, Header+2*Main+4*Detail};
+    readonly int[] seen = new int[4];
+    readonly byte[] scratch = new byte[Main];
+    readonly WriteableBitmap[] images = new WriteableBitmap[4];
+    int request;
+    readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+    readonly Timer timer;
+    readonly object playback = new object();
+    int first, count, stride, last;
+    double rate;
+    public long ElapsedMilliseconds { get { return clock.ElapsedMilliseconds; } }
+    public string Name {get; private set;}
+    public int Frames {get; private set;}
+
+    public WardrobeTurn() {
+        Name = "BPView" + Guid.NewGuid().ToString("N");
+        file = MemoryMappedFile.CreateNew(Name, Header + 2*(Main + 3*Detail));
+        map = file.CreateViewAccessor();
+        wake = new EventWaitHandle(false, EventResetMode.AutoReset, Name+"Wake");
+        for (int i=0; i<4; ++i)
+            images[i] = new WriteableBitmap(i==0 ? 574 : 256, i==0 ? 756 : 256,
+                                            96,96,PixelFormats.Bgra32,null);
+        View(0,1,0,0,2,0,0,0,0,0);
+        timer = new Timer(Advance, null, Timeout.Infinite, Timeout.Infinite);
+        CompositionTarget.Rendering += Present;
+    }
+
+    public BitmapSource Image(int i) { return images[i]; }
+    public int Displayed { get; private set; }
+    public void Seek(int frame) {
+        map.Write(96,frame);
+        Notify();
+    }
+    // Only write to the mailbox here. WPF and bitmap updates stay on the
+    // dispatcher, even when the dispatcher is busy handling mouse input.
+    public void Play(int start, int samples, double fps) {
+        lock (playback) {
+            first = last = start;
+            count = samples;
+            rate = fps;
+            stride = Math.Max(1, (int)Math.Round(rate / 30));
+            clock.Restart();
+            timer.Change(0, 8);
         }
-        scene.Freeze();
-        return scene;
+    }
+    public void Stop() {
+        lock (playback) {
+            timer.Change(Timeout.Infinite, Timeout.Infinite);
+            clock.Stop();
+        }
+    }
+    void Advance(object state) {
+        lock (playback) {
+            if (!clock.IsRunning) return;
+            int sample = (int)((first + Math.Floor(clock.Elapsed.TotalSeconds * rate)) % count);
+            sample -= sample % stride;
+            if (sample == last) return;
+            last = sample;
+            Seek(sample);
+        }
+    }
+    public void Notify() { wake.Set(); }
+
+    public void Aim(double yaw, double pitch, double roll, double x, double y) {
+        map.Write(0, ++request);
+        Thread.MemoryBarrier();
+        // The last twenty bytes of the existing 128-byte header.
+        map.Write(108, (float)yaw);
+        map.Write(112, (float)pitch);
+        map.Write(116, (float)roll);
+        map.Write(120, (float)x);
+        map.Write(124, (float)y);
+        Thread.MemoryBarrier();
+        map.Write(0, ++request);
+        Notify();
+    }
+
+    public void View(double angle, double zoom, double x, double y, int light,
+                     double head, double left, double right, double pitch, double heading) {
+        // A reader retries if a new write starts during its snapshot.
+        map.Write(0, ++request);
+        Thread.MemoryBarrier();
+        map.Write(4,light);
+        map.Write(8,angle);
+        map.Write(16,zoom);
+        map.Write(24,x);
+        map.Write(32,y);
+        map.Write(40,head);
+        map.Write(48,left);
+        map.Write(56,right);
+        // 64..79 are the four frame counters written by Blender.
+        map.Write(80,pitch);
+        map.Write(88,heading);
+        Thread.MemoryBarrier();
+        map.Write(0, ++request);
+        Notify();
+    }
+
+    public void Present(object sender, EventArgs args) {
+        for (int i=0; i<4; ++i) {
+            int version = map.ReadInt32(64+4*i);
+            if (version == seen[i]) continue;
+            var image = images[i];
+            int bytes = i==0 ? Main : Detail;
+            int address = offsets[i] + (version & 1)*bytes;
+            // The view spans the entire mapping, starting at offset zero.
+            Thread.MemoryBarrier();
+            Marshal.Copy(IntPtr.Add(map.SafeMemoryMappedViewHandle.DangerousGetHandle(),address),scratch,0,bytes);
+            Thread.MemoryBarrier();
+            int sample = map.ReadInt32(100+4*(version & 1));
+            if (version != map.ReadInt32(64+4*i)) continue;
+            // A draw already in flight when Pause/Seek was pressed must
+            // not replace the frame that the player has just selected.
+            if (i == 0 && !clock.IsRunning && sample != map.ReadInt32(96)) continue;
+            image.WritePixels(new Int32Rect(0,0,image.PixelWidth,image.PixelHeight),scratch,4*image.PixelWidth,0);
+            seen[i] = version;
+            if (i==0) { Displayed = sample; Frames++; }
+        }
+    }
+
+    public void Dispose() {
+        Stop();
+        timer.Dispose();
+        CompositionTarget.Rendering -= Present;
+        wake.Dispose();
+        map.Dispose();
+        file.Dispose();
     }
 }

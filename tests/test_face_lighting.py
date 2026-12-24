@@ -4,6 +4,22 @@ import math
 import unittest
 
 
+class JawProfileTests(unittest.TestCase):
+    def test_room_profile_ignores_hull_sample_spacing_and_depth(self):
+        import numpy as np
+        from face_lighting import _jaw_profile
+        points = np.array([(-.5, 0, .12), (-.3, 0, 0), (.3, 0, 0), (.5, 0, .12),
+                           (-.2, .04, .05), (0, 0, .05), (.15, -.07, .05),
+                           (0, 0, 0), (.48, 0, .32), (0, .15, .10)])
+        targets = np.array([4, 5, 6, 7, 8])
+        for scale in (.1, 1., 3.):
+            for jaw in ([0, 1, 2, 3], [0, 1, 2, 3, 7, 9]):
+                weights = _jaw_profile(points*scale, jaw, targets)
+                np.testing.assert_allclose(weights[:3], 1. - .05/.122, atol=1e-6)
+                np.testing.assert_allclose(weights[3:], [1., 0.])
+        np.testing.assert_array_equal(_jaw_profile(points, [7], targets), np.zeros(5))
+
+
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class FaceLightingTests(unittest.TestCase):
     def test_only_isolated_non_native_face_marker_at_origin_is_removed(self):
@@ -35,6 +51,32 @@ class FaceLightingTests(unittest.TestCase):
             bpy.data.objects.remove(obj)
             bpy.data.meshes.remove(mesh)
             bpy.data.materials.remove(mat)
+
+    def test_jaw_transition_preserves_skin_threshold_and_nose(self):
+        import bpy
+        from face_lighting import _jaw_transition
+        tree = bpy.data.node_groups.new("Jaw transition", "ShaderNodeTree")
+        try:
+            band = tree.nodes.new("ShaderNodeMapRange")
+            band.label = "Skin Light"
+            band.inputs["From Max"].default_value = .055
+            _jaw_transition(tree)
+            width = band.inputs["From Max"].links[0].from_node
+            negative = band.inputs["From Min"].links[0].from_node
+            self.assertEqual(negative.inputs[0].links[0].from_node, width)
+            self.assertEqual(negative.operation, "MULTIPLY")
+            self.assertEqual(negative.inputs[1].default_value, -1.)
+            self.assertTrue(width.clamp)
+            self.assertEqual(width.interpolation_type, "SMOOTHSTEP")
+            self.assertLess(width.inputs["From Min"].default_value, 0)
+            self.assertEqual(width.inputs["From Max"].default_value, 0)
+            self.assertGreater(width.inputs["To Min"].default_value, .055)
+            self.assertAlmostEqual(width.inputs["To Max"].default_value, .055)
+            mask = width.inputs[0].links[0].from_socket
+            self.assertEqual(mask.name, "Y")
+            self.assertEqual(mask.node.inputs[0].links[0].from_node.attribute_name, "bp_face_regions")
+        finally:
+            bpy.data.node_groups.remove(tree)
 
     def test_high_sun_does_not_relight_downward_chin_normals(self):
         import bpy

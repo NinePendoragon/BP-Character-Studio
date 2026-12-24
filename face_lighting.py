@@ -120,6 +120,35 @@ def _use_normal(tree):
         link(mix.outputs[1], socket)
 
 
+def _jaw_transition(tree):
+    """Ease the light boundary where the normal turns sharply below the chin."""
+    band = next((n for n in tree.nodes if n.label == "Skin Light"), None)
+    if band is None:
+        return
+    # The existing negative Y mask follows the skinned jaw in bind space.
+    # Zero (ordinary skin) and positive values (nose) retain the native ramp.
+    region = tree.nodes.new("ShaderNodeAttribute")
+    region.attribute_name = "bp_face_regions"
+    split = tree.nodes.new("ShaderNodeSeparateXYZ")
+    tree.links.new(region.outputs["Vector"], split.inputs[0])
+    width = tree.nodes.new("ShaderNodeMapRange")
+    width.label = "Jaw light transition"
+    width.interpolation_type = "SMOOTHSTEP"
+    width.clamp = True
+    width.inputs["From Min"].default_value = -.68
+    width.inputs["From Max"].default_value = 0.
+    width.inputs["To Min"].default_value = .36
+    width.inputs["To Max"].default_value = band.inputs["From Max"].default_value
+    tree.links.new(split.outputs["Y"], width.inputs["Value"])
+    # Keep the zero crossing of the original vertex-red light test.
+    negative = tree.nodes.new("ShaderNodeMath")
+    negative.operation = "MULTIPLY"
+    negative.inputs[1].default_value = -1.
+    tree.links.new(width.outputs[0], negative.inputs[0])
+    tree.links.new(negative.outputs[0], band.inputs["From Min"])
+    tree.links.new(width.outputs[0], band.inputs["From Max"])
+
+
 def _bind_normals(mesh, ids, vertices, loops):
     import bpy
     import base64
@@ -352,6 +381,28 @@ def _neck_shadow(mesh, face, normals=None):
         tree.links.new(gate.outputs[0], tree.nodes["BP creation daylight"].inputs["Light"])
 
 
+def _jaw_profile(positions, jaw, face):
+    """Interpolate depth above the lower outline before shading the pixel."""
+    line = positions[jaw]
+    span = float(np.ptp(line[:, 0]))
+    if span < 1e-6:
+        return np.zeros(len(face), dtype=np.float32)
+    # Supporting lines of the lower convex envelope in the frontal plane.
+    # Unlike nearest-vertex distance, the result is continuous across gaps
+    # between contour samples and independent of the rear layer of the hull.
+    angles = np.linspace(-1.25, 1.25, 65)
+    axes = np.stack((np.sin(angles), np.cos(angles)))
+    origin = line[:, (0, 2)].min(axis=0)
+    contour = (line[:, (0, 2)] - origin) / span
+    points = (positions[face][:, (0, 2)] - origin) / span
+    limits = (contour @ axes).min(axis=0)
+    depth = (points @ axes - limits).min(axis=1)
+    # The outside of the hull may run all the way up the cheeks. End
+    # this gradient below the cheekbones, regardless of the outline's span.
+    depth = np.maximum(depth, points[:, 1] - .10)
+    return np.clip(1. - depth / .122, 0., 1.)
+
+
 def _jaw_falloff(positions, jaw, face):
     """Soft shading over the lower face, scaled to the native jaw width."""
     from mathutils.kdtree import KDTree
@@ -411,7 +462,7 @@ def _face_incidence(tree, dot):
     return result.outputs[0]
 
 
-def _face_ink(mesh, face, skin):
+def _face_ink(mesh, face, skin, *, room_preview=False):
     """Drive native jaw and lip ink with a skinned forward vector, not inverted hull normals."""
     import bpy
     from toon_lighting import KEY_GROUP
@@ -426,7 +477,9 @@ def _face_ink(mesh, face, skin):
         positions = np.empty_like(regions)
         mesh.vertices.foreach_get("co", positions.ravel())
         plain = face[~np.any(regions[face], axis=1)]
-        regions[plain, 1] = -_jaw_falloff(positions, jaw, plain)
+        # Keep the existing atlas coverage for exported models.
+        profile = _jaw_profile if room_preview else _jaw_falloff
+        regions[plain, 1] = -profile(positions, jaw, plain)
         patches.data.foreach_set("vector", regions.ravel())
     vertices = np.flatnonzero(regions[:, 2] < 0)
     if not len(vertices):
@@ -470,7 +523,9 @@ def _face_ink(mesh, face, skin):
         strength.label = "Face ink · reflected light"
         strength.data_type = "FLOAT"
         link(mouth.outputs[0], strength.inputs[0])
-        for index, limits in enumerate(((.012, .085), (.20, .52)), 2):
+        # Mouth and dental outlines share one inverted hull. A cheek-strength
+        # reflection washes the tooth edges into the tongue on open mouths.
+        for index, limits in enumerate(((.012, .085), (.0, .012)), 2):
             ramp = new("ShaderNodeMapRange")
             link(shade.outputs[0], ramp.inputs[0])
             ramp.inputs["To Min"].default_value, ramp.inputs["To Max"].default_value = limits
@@ -502,7 +557,7 @@ def _body_normals(mesh, slots):
     return vertices[keep], vectors[keep]
 
 
-def install(body):
+def install(body, *, room_preview=False):
     """Use skinned directions only on skin. Clothing and hair keep geometry normals."""
     from toon_lighting import KEY_GROUP
     mesh = body.data
@@ -531,7 +586,7 @@ def install(body):
         normals = _bind_normals(mesh, ids, vertices, loops[first[valid]])
         _neck_shadow(mesh, vertices, normals)
         skin = mesh.materials[min(face_slots)].diffuse_color
-        ink = _face_ink(mesh, vertices, skin)
+        ink = _face_ink(mesh, vertices, skin, room_preview=room_preview)
         if len(ink):
             vertices = np.concatenate((vertices, ink))
             normals = np.vstack((normals, np.tile((0., -1., 0.), (len(ink), 1))))
@@ -559,6 +614,8 @@ def install(body):
                 copies[group] = group.copy()
                 copies[group].name = group.name + " · 面部"
                 _use_normal(copies[group])
+                if group.name == KEY_GROUP and face_slots:
+                    _jaw_transition(copies[group])
             n.node_tree = copies[group]
         _use_normal(tree)
     print(f"表情光照：按原始权重绑定 {len(vertices)} 个皮肤与五官法线", flush=True)

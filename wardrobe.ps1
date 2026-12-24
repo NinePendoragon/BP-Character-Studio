@@ -38,25 +38,27 @@ foreach ($node in $xml.SelectNodes('//*[@*[local-name()="Name"]]')) {
     $c[$id] = $room.FindName($id)
 }
 $s = @{ tab='upper'; slot='upper'; page=0; light=2; changes=@{}; info=$null; loading=$true
-        hand='R'; finger='Ring'; busy='init'; pending=$false; zoom=1; valid=$false; hidden=@{}; file=''; byKey=@{}; byVariant=@{}; groups=@{} }
+        pitch=0.; heading=0.; previousAngle=0.; together=$false; playing=$false; adjusting=$false; count=1; rate=60.
+        details=@{}; live=$false; panX=0.; panY=0.; hand='R'; finger='Ring'; busy='init'; pending=$false; zoom=1; valid=$false; hidden=@{}; file=''; byKey=@{}; byVariant=@{}; groups=@{} }
 $digits = @('Thumb','Index','Middle','Ring','Pinky')
 function Room-Status($message, $tip='') {
     $c.Status.Text = $message
     $c.Status.ToolTip = if ($tip) { $tip } else { $message }
 }
 function Room-Buttons {
-    $saving = $s.busy -in 'blend','vrc'
+    $saving = $s.busy -in 'blend','vrc','photo'
     $c.Controls.IsEnabled = $c.Stage.IsEnabled = $c.Actions.IsEnabled = ($null -ne $s.info -and !$saving)
-    $c.Save.IsEnabled = $c.Vrc.IsEnabled = (!$s.busy -and !$s.pending -and $s.valid)
+    $c.Photo.IsEnabled = $c.Save.IsEnabled = $c.Vrc.IsEnabled = (!$s.busy -and !$s.pending -and $s.valid)
     $c.Pack.IsEnabled = !$s.busy -and !$s.pending
     $c.Busy.IsIndeterminate = [bool]($s.busy -or $s.pending)
     $c.Busy.Value = 0
 }
 function Room-Queue {
-    $c.Model.Opacity = .65
+    $playClock.Stop()
+    if ($s.stream) { $s.stream.Stop() }
     $s.pending = $true
     $s.valid = $false
-    $s.due = [DateTime]::UtcNow.AddMilliseconds(350)
+    $s.due = [DateTime]::UtcNow.AddMilliseconds(100)
     Room-Status (Tr 'RoomPreview')
     Room-Buttons
 }
@@ -71,10 +73,31 @@ function Room-Highlight($button, $on) {
     $button.Background = if ($on) {'#D8EE54'} else {'#42404E'}
     $button.Foreground = if ($on) {'#23242B'} else {'White'}
 }
+function Room-Slots {
+    if ($s.slot -eq 'Sock') { return 'sockL','sockR' }
+    return $s.slot
+}
+function Room-Assign($part) {
+    foreach ($slot in (Room-Slots)) {
+        if ($null -eq $part) { $s.changes.Remove($slot) }
+        else { $s.changes[$slot] = $part.Clone() }
+    }
+}
+function Room-PartAt($slot) {
+    if ($s.changes.ContainsKey($slot)) { return $s.changes[$slot] }
+    if ($s.info.current[$slot]) { return $s.info.current[$slot] }
+    if ($slot -in 'sockL','sockR') { return $s.sock }
+}
 function Room-Part {
-    if ($s.changes.ContainsKey($s.slot)) { return $s.changes[$s.slot] }
-    if ($s.info.current[$s.slot]) { return $s.info.current[$s.slot] }
-    if ($s.slot -in 'sockL','sockR') { return $s.sock }
+    if ($s.slot -ne 'Sock') { return Room-PartAt $s.slot }
+    $left = Room-PartAt 'sockL'
+    $right = Room-PartAt 'sockR'
+    if ($left.parts_name -ne $right.parts_name) { return @{mixed=$true} }
+    if (!$left -or !$right) { return $left }
+    foreach ($k in 'parts_color_id','parts_color_s','parts_color_v','parts_material_id','studio_tint') {
+        if ([int]$left[$k] -ne [int]$right[$k]) { return @{mixed=$true} }
+    }
+    return $left
 }
 function Room-Conflict {
     $owner = $s.hidden[$s.slot]
@@ -97,9 +120,9 @@ function Room-Edit {
     $active = $part.parts_name -and $part.parts_name -notmatch '_naked$'
     $c.FingerPanel.IsEnabled = [bool]$active
     $c.Dye.IsEnabled = $active -and $s.slot -ne 'hair'
-    $c.UndoItem.IsEnabled = $s.changes.ContainsKey($s.slot)
+    $c.UndoItem.IsEnabled = if ($s.slot -eq 'Sock') { $s.changes.ContainsKey('sockL') -or $s.changes.ContainsKey('sockR') } else { $s.changes.ContainsKey($s.slot) }
     $c.ClearItem.IsEnabled = ($active -or $s.slot -like 'sock*') -and $s.slot -notin 'hair','underwear','underwear_upper'
-    $label = if ($active) {
+    $label = if ($part.mixed) { Tr 'RoomMix' } elseif ($active) {
         $variant = '{0}|{1}|{2}' -f $part.parts_name, [int]$part.parts_color_id, [int]$part.parts_material_id
         $row = $s.byVariant[$variant]
         if (!$row -or $s.slot -like 'sock*') { $row = $s.byKey[$part.parts_name] }
@@ -131,8 +154,7 @@ $shapes = @{
     facewear='M3,9 L16,6 L29,9 V20 L16,26 L3,20 Z M8,14 H24 M10,18 H22'
     top='M4,24 L2,8 L10,15 L16,4 L22,15 L30,8 L28,24 Z M4,20 H28'
     tail='M5,28 C25,27 10,10 28,4 C29,22 25,28 5,28 Z'
-    underwear='M3,8 H29 L19,23 H13 Z M6,12 H26'
-    underwear_upper='M9,4 V10 M23,4 V10 M3,10 H12 L16,16 L20,10 H29 L26,23 H6 Z'
+    underwear='M7,2 V7 M25,2 V7 M4,7 H12 L16,12 L20,7 H28 L25,15 H7 Z M5,19 H27 L19,29 H13 Z'
     hair='M6,26 Q0,3 16,3 Q32,3 26,26 L21,18 L19,10 Q15,18 9,19 Z'
 }
 function Room-Thumbnail($t) {
@@ -155,7 +177,7 @@ function Room-Thumbnail($t) {
     }
     if ($sock) {
         $badge = [Windows.Controls.TextBlock]::new()
-        $badge.Text = Tr 'RoomSock'
+        $badge.Text = Tr $t.badge
         $badge.HorizontalAlignment = 'Left'
         $badge.VerticalAlignment = 'Bottom'
         $badge.Background = '#292733'
@@ -208,15 +230,17 @@ function Room-Tiles {
         $b.Padding = [Windows.Thickness]::new(2)
         $b.ToolTip = ("$($t.name) · $($t.key) · $($t.color)/$($t.material)  $($t.mod)").Trim()
         if ($t.mod) { $b.Background = '#614875' }
-        if ($s.slot -eq $t.slot -and $part.parts_name -eq $t.key -and [int]$part.parts_material_id -eq $t.material) {
+        if (($s.slot -eq $t.slot -or $s.tab -eq 'Sock') -and $part.parts_name -eq $t.key -and
+            [int]$part.parts_material_id -eq $t.material -and
+            ($s.tab -eq 'Sock' -or [int]$part.parts_color_id -eq $t.color)) {
             $b.BorderThickness = [Windows.Thickness]::new(2)
             $b.BorderBrush = '#DCFA59'
         }
         $b.Add_Click({
             param($button,$event)
             $t = $button.Tag
-            $s.slot = $t.slot
-            $s.changes[$s.slot] = @{parts_name=$t.key;parts_color_id=$t.color;parts_material_id=$t.material;studio_tint=[bool]$t.mod}
+            if ($s.tab -ne 'Sock') { $s.slot = $t.slot }
+            Room-Assign @{parts_name=$t.key;parts_color_id=$t.color;parts_material_id=$t.material;studio_tint=[bool]$t.mod}
             if ($s.slot -eq 'ring') {
                 $s.changes.ring.hand = $s.hand
                 $s.changes.ring.finger = $s.finger
@@ -234,6 +258,8 @@ function Room-Refresh {
 function Room-Tab($tab) {
     $s.tab = $tab
     if ($tab -ne 'MOD') { $s.slot = $tab }
+    $c.SockTabs.Visibility = if ($tab -eq 'Sock') {'Visible'} else {'Collapsed'}
+    foreach ($b in $c.SockTabs.Children) { Room-Highlight $b ($b.Tag -eq $s.slot) }
     $s.page = 0
     $c.Search.Clear()
     foreach ($b in $c.Tabs.Children) { Room-Highlight $b ($b.Tag -eq $tab) }
@@ -258,18 +284,320 @@ function Room-Change([int]$color=-1) {
         $part.hand = @('L','R')[$c.Hand.SelectedIndex]
         $part.finger = $digits[$c.Finger.SelectedIndex]
     }
-    $s.changes[$s.slot] = $part
+    Room-Assign $part
+    if ($color -ge 0) { Room-Tiles }
     Room-Edit
     Room-Queue
 }
 function Room-Light($id) {
     $s.light = $id
     foreach ($b in $c.Lights.Children) { Room-Highlight $b ($b.Tag -eq $id) }
-    $inner = @('#DED3F1','#FFF6DF','#FFF7D1','#FFDBBC','#9DA8CE')[$id]
-    $outer = @('#726D8C','#DAB7AA','#B59FA9','#915F68','#393951')[$id]
-    $c.Stage.Background = [Windows.Media.RadialGradientBrush]::new([Windows.Media.ColorConverter]::ConvertFromString($inner),[Windows.Media.ColorConverter]::ConvertFromString($outer))
-    $c.Stage.Background.RadiusX = $c.Stage.Background.RadiusY = .85
+    Room-Background
+    Room-Orbit
 }
+function Room-Image($path) {
+    $bitmap = [Windows.Media.Imaging.BitmapImage]::new()
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $bitmap.BeginInit()
+        $bitmap.CacheOption = 'OnLoad'
+        $bitmap.StreamSource = $stream
+        $bitmap.EndInit()
+        $bitmap.Freeze()
+    } finally { $stream.Dispose() }
+    return $bitmap
+}
+function Room-Background {
+    $id = $s.light
+    $i = $c.Backdrop.SelectedIndex
+    if ($i -eq 0) {
+        $inner = @('#DED3F1','#FFF6DF','#FFF7D1','#FFDBBC','#9DA8CE')[$id]
+        $outer = @('#726D8C','#DAB7AA','#B59FA9','#915F68','#393951')[$id]
+        $brush = [Windows.Media.RadialGradientBrush]::new([Windows.Media.ColorConverter]::ConvertFromString($inner),[Windows.Media.ColorConverter]::ConvertFromString($outer))
+        $brush.RadiusX = $brush.RadiusY = .85
+        $c.Model.Background = $brush
+    } elseif ($i -eq 5) {
+        $c.Model.Background = $s.picture
+    } elseif ($i -gt 0) {
+        $c.Model.Background = @('#F5F4F2','#383740','#C5DBF1','Transparent')[$i-1]
+    }
+}
+function Room-SavePicture {
+    $bitmap = Room-Image (Join-Path $folder 'photo.png')
+    $w = $bitmap.PixelWidth
+    $h = $bitmap.PixelHeight
+    $rect = [Windows.Rect]::new(0,0,$w,$h)
+    $visual = [Windows.Media.DrawingVisual]::new()
+    $dc = $visual.RenderOpen()
+    try {
+        $dc.DrawRectangle($c.Model.Background,$null,$rect)
+        $dc.DrawImage($bitmap,$rect)
+    } finally { $dc.Close() }
+    $target = [Windows.Media.Imaging.RenderTargetBitmap]::new($w,$h,96,96,[Windows.Media.PixelFormats]::Pbgra32)
+    $target.Render($visual)
+    $png = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($target))
+    $photos = Join-Path $env:BP_STUDIO_HOME 'output\photos'
+    [void][IO.Directory]::CreateDirectory($photos)
+    $path = Join-Path $photos ('BP-'+[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fffffff')+'.png')
+    $stream = [IO.File]::Open($path,'CreateNew','Write')
+    try { $png.Save($stream) } finally { $stream.Dispose() }
+    return $path
+}
+function Room-Option($box,$label,$key) {
+    $option=[Windows.Controls.ComboBoxItem]::new()
+    $option.Content=$label
+    $option.Tag=$key
+    if ($key) { $option.ToolTip=$key }
+    [void]$box.Items.Add($option)
+}
+function Room-SetupScene {
+    Room-Option $c.Motion (Tr 'RoomMotion') ''
+    Room-Option $c.Expression (Tr 'RoomFollow') '@motion'
+    Room-Option $c.Expression (Tr 'RoomFace') ''
+    foreach ($entry in $s.info.faces.GetEnumerator()) { Room-Option $c.Expression $entry.Value $entry.Key }
+    Room-Option $c.Mouth (Tr 'RoomMouth') ''
+    foreach ($entry in $s.info.mouths.GetEnumerator()) { Room-Option $c.Mouth $entry.Value $entry.Key }
+    $c.Mouth.SelectedIndex=0
+    $c.Mouth.Add_SelectionChanged({ Room-Queue })
+    $sizes=(Tr 'RoomQuality').Split('|')
+    $c.PhotoSize.ItemsSource=@(($sizes[0]+' 1148×1512'),($sizes[1]+' 1722×2268'))
+    $c.PhotoSize.SelectedIndex=1
+    $c.Motion.IsEnabled=$false
+    $c.Motion.SelectedIndex=$c.Expression.SelectedIndex=0
+    $c.Motion.Add_SelectionChanged({ Room-NewClip })
+    $c.Expression.Add_SelectionChanged({
+        if ($c.Motion.SelectedIndex -gt 0) { Room-Queue } else { Room-NewClip }
+    })
+    foreach ($title in (Tr 'RoomBackgrounds').Split('|')) { [void]$c.Backdrop.Items.Add($title) }
+    $c.Backdrop.SelectedIndex=0
+    $c.Backdrop.Add_SelectionChanged({ Room-Background })
+    foreach ($key in 'Head','L','R') {
+        $label = switch ($key) { 'Head' {Tr 'RoomHead'} 'L' {Tr 'RoomLeft'} 'R' {Tr 'RoomRight'} }
+        $b=Room-Button $label $key
+        $b.IsEnabled=$false
+        $b.Add_Click({
+            param($button,$event)
+            $d=$s.details[$button.Tag]
+            $d.on=!$d.on
+            Room-Highlight $button $d.on
+            Room-Details
+        })
+        [void]$c.DetailSwitches.Children.Add($b)
+        $box=[Windows.Controls.StackPanel]::new()
+        $box.Margin=[Windows.Thickness]::new(4)
+        $box.Tag=$key
+        $box.Add_MouseWheel({
+            param($sender,$event)
+            $d=$s.details[$sender.Tag]
+            $d.zoom=[math]::Max(.75,[math]::Min(3.,$d.zoom+[math]::Sign($event.Delta)*.25))
+            Room-Orbit
+        })
+        $box.Background='#454254'
+        $box.Visibility='Collapsed'
+        $view=[Windows.Controls.Image]::new()
+        $view.Width=$view.Height=160
+        $view.IsHitTestVisible=$false
+        if ($s.live) { $view.Source=$s.stream.Image($s.details.Count+1) }
+        $caption=[Windows.Controls.TextBlock]::new()
+        $caption.Text=$label
+        $caption.TextAlignment='Center'
+        $caption.Margin=[Windows.Thickness]::new(4)
+        [void]$box.Children.Add($view)
+        [void]$box.Children.Add($caption)
+        [void]$c.Details.Children.Add($box)
+        $s.details[$key]=@{zoom=1.;box=$box;view=$view;on=$false;button=$b}
+    }
+}
+function Room-Details {
+    foreach ($key in $s.details.Keys) {
+        $d=$s.details[$key]
+        $d.button.IsEnabled=$s.live -and $s.anchors -contains $key
+        $d.box.Visibility=if ($d.on -and $d.button.IsEnabled) {'Visible'} else {'Collapsed'}
+    }
+    Room-Orbit
+}
+function Room-Orbit {
+    $angle=$c.Angle.Value
+    $c.AngleLabel.Text=([math]::Round($angle).ToString()+'°')
+    if ($s.live) {
+        $d=$s.details
+        $s.stream.View($angle,$s.zoom,$s.panX,$s.panY,$s.light,
+                       ($d.Head.zoom*[int]$d.Head.on),($d.L.zoom*[int]$d.L.on),($d.R.zoom*[int]$d.R.on),$s.pitch,$s.heading)
+    } elseif ($s.info -and $s.busy -notin 'photo','blend','vrc') { Room-Queue }
+}
+function Room-Zoom($value,$x=0,$y=0) {
+    $z=[math]::Max(.5,[math]::Min(5.,[double]$value))
+    $s.panX=[math]::Max(-2.,[math]::Min(2.,$s.panX+$x*(1/$s.zoom-1/$z)))
+    $s.panY=[math]::Max(-2.,[math]::Min(2.,$s.panY+$y*(1/$s.zoom-1/$z)))
+    $s.zoom=$z
+    $c.Zoom.Content=([math]::Round($z,2).ToString()+'×')
+    Room-Orbit
+}
+$c.Picture.Add_Click({
+    $dialog=[Microsoft.Win32.OpenFileDialog]::new()
+    $dialog.Filter='PNG / JPEG / BMP|*.png;*.jpg;*.jpeg;*.bmp'
+    if ($dialog.ShowDialog($room)) {
+        try {
+            $brush=[Windows.Media.ImageBrush]::new((Room-Image $dialog.FileName))
+            $brush.Stretch='UniformToFill'
+            $s.picture=$brush
+            if ($c.Backdrop.Items.Count -eq 5) { [void]$c.Backdrop.Items.Add((Tr 'RoomImage')) }
+            $c.Backdrop.SelectedIndex=5
+            Room-Background
+        } catch { Room-Status $_.Exception.Message }
+    }
+})
+function Room-Aim {
+    if ($s.aimBusy) { return }
+    if ($s.stream) {
+        $s.stream.Aim($c.HeadYaw.Value,$c.HeadPitch.Value,$c.HeadRoll.Value,$c.EyeX.Value,$c.EyeY.Value)
+    }
+    if (!$s.live -and $s.info) { Room-Queue }
+}
+function Room-Center($sliders) {
+    $s.aimBusy=$true
+    try { foreach ($slider in $sliders) { $slider.Value=0 } }
+    finally { $s.aimBusy=$false }
+    Room-Aim
+}
+$headAngles=@($c.HeadYaw,$c.HeadPitch,$c.HeadRoll)
+$eyeAngles=@($c.EyeX,$c.EyeY)
+foreach ($slider in ($headAngles+$eyeAngles)) { $slider.Add_ValueChanged({ Room-Aim }) }
+$c.HeadReset.Add_Click({ Room-Center $headAngles })
+$c.EyeReset.Add_Click({ Room-Center $eyeAngles })
+$c.AimToggle.Add_Click({
+    $open=$c.AimPanel.Visibility -ne 'Visible'
+    $c.AimPanel.Visibility=if ($open) { 'Visible' } else { 'Collapsed' }
+    Room-Highlight $c.AimToggle $open
+})
+$c.AimClose.Add_Click({ $c.AimPanel.Visibility='Collapsed'; Room-Highlight $c.AimToggle $false })
+$c.Photo.Add_Click({ Room-Send 'photo' })
+function Room-Wrap([double]$value) { (($value+180)%360+360)%360-180 }
+function Room-Turn([double]$yaw,[double]$tilt) {
+    if (!$s.together) { $s.pitch=[math]::Max(-87.,[math]::Min(82.,$s.pitch+$tilt)) }
+    if ($yaw) { $c.Angle.Value=Room-Wrap ($c.Angle.Value+$yaw) }
+    else { Room-Orbit }
+}
+$c.Angle.Add_ValueChanged({
+    $angle=$c.Angle.Value
+    if ($s.together) { $s.heading=Room-Wrap ($s.heading+$angle-$s.previousAngle) }
+    $s.previousAngle=$angle
+    Room-Orbit
+})
+$c.Front.Add_Click({
+    $s.pitch=$s.heading=$s.previousAngle=0.
+    $c.Angle.Value=0
+    $s.panX=$s.panY=0.
+    foreach ($d in $s.details.Values) { $d.zoom=1. }
+    Room-Zoom 1
+})
+$c.ResetSize.Add_Click({
+    $s.panX=$s.panY=0.
+    Room-Zoom 1
+})
+$c.Zoom.Add_Click({
+    if ($s.zoom -ge 3) { $s.panX=$s.panY=0.; Room-Zoom 1 } else { Room-Zoom ($s.zoom+1) }
+})
+$c.View.Add_MouseWheel({
+    param($sender,$event)
+    $pt=$event.GetPosition($c.Model)
+    Room-Zoom ($s.zoom+[math]::Sign($event.Delta)*.25) (($pt.X-287)/756) ((378-$pt.Y)/756)
+})
+$c.View.Add_MouseDown({
+    param($sender,$event)
+    [void]$sender.Focus()
+    $s.drag=$event.GetPosition($sender)
+    $s.panning=$event.ChangedButton -eq 'Right'
+    $s.startX=$s.panX
+    $s.startY=$s.panY
+    [void]$sender.CaptureMouse()
+})
+$c.View.Add_MouseMove({
+    param($sender,$event)
+    if (!$sender.IsMouseCaptured) { return }
+    $pt=$event.GetPosition($sender)
+    $dx=$pt.X-$s.drag.X
+    if ($s.panning) {
+        $scale=[math]::Max(1.,[math]::Min($sender.ActualHeight,$sender.ActualWidth*756/574)*$s.zoom)
+        $s.panX=[math]::Max(-2.,[math]::Min(2.,$s.startX-$dx/$scale))
+        $s.panY=[math]::Max(-2.,[math]::Min(2.,$s.startY+($pt.Y-$s.drag.Y)/$scale))
+        Room-Orbit
+    } else {
+        $delta=$dx*360/[math]::Max(1.,$sender.ActualWidth)
+        $tilt=($pt.Y-$s.drag.Y)*160/[math]::Max(1.,$sender.ActualHeight)
+        $s.drag=$pt
+        Room-Turn (-$delta) $tilt
+    }
+})
+$c.View.Add_MouseUp({ $c.View.ReleaseMouseCapture() })
+$room.Add_Deactivated({ $c.View.ReleaseMouseCapture() })
+$c.CoRotate.Add_Click({
+    $s.together = !$s.together
+    Room-Highlight $c.CoRotate $s.together
+})
+
+# Only the latest requested frame crosses the shared-memory boundary.
+# Drive the clock from elapsed time, even if EEVEE misses a display tick.
+$playClock = [Windows.Threading.DispatcherTimer]::new()
+$playClock.Interval = [TimeSpan]::FromMilliseconds(60)
+function Room-Frame([int]$sample, [bool]$displayOnly=$false) {
+    $s.adjusting=$true
+    try { $c.Moment.Value=$sample } finally { $s.adjusting=$false }
+    $prefix=if ($sample -ge $s.sourceFrames) { (Tr 'RoomBridge')+' ' } else { '' }
+    $c.FrameLabel.Text=$prefix+($sample+1)+' / '+$s.count
+    if ($s.live -and !$displayOnly) { $s.stream.Seek($sample) }
+}
+function Room-Playback([bool]$enabled) {
+    $playClock.Stop()
+    if ($s.stream) { $s.stream.Stop() }
+    $s.playing=$enabled -and $s.live -and $s.count -gt 1
+    $c.Play.IsEnabled=$s.live
+    if ($s.playing) {
+        $c.PlayIcon.Visibility='Collapsed'
+        $c.PauseIcon.Visibility='Visible'
+        $c.Play.ToolTip=Tr 'RoomPause'
+        $s.stream.Play([int]$c.Moment.Value,$s.count,$s.rate)
+        $playClock.Start()
+    } else {
+        $c.PlayIcon.Visibility='Visible'
+        $c.PauseIcon.Visibility='Collapsed'
+        $c.Play.ToolTip=Tr 'RoomPlay'
+    }
+    [Windows.Automation.AutomationProperties]::SetName($c.Play, $c.Play.ToolTip)
+}
+function Room-NewClip {
+    if ($s.stream) { $s.stream.Stop() }
+    $s.playing=$true
+    $c.Transport.IsEnabled=$false
+    Room-Frame 0
+    Room-Queue
+}
+function Room-Pause {
+    $capture=$playClock.IsEnabled -and $s.live
+    Room-Playback $false
+    if ($capture) { Room-Frame $s.stream.Displayed }
+}
+function Room-Step([int]$delta) {
+    Room-Pause
+    Room-Frame (([int]$c.Moment.Value+$delta+$s.count)%$s.count)
+    if (!$s.live) { Room-Queue }
+}
+$c.Play.Add_Click({ if ($s.playing) { Room-Pause } else { Room-Playback $true } })
+$c.BackFrame.Add_Click({ Room-Step -1 })
+$c.ForwardFrame.Add_Click({ Room-Step 1 })
+$c.Moment.Add_PreviewMouseLeftButtonDown({ Room-Pause })
+$c.Moment.Add_ValueChanged({
+    if (!$s.adjusting) {
+        Room-Playback $false
+        Room-Frame ([int]$c.Moment.Value)
+        if (!$s.live) { Room-Queue }
+    }
+})
+$playClock.Add_Tick({
+    # Reflect the frame actually presented. Never seek from the UI timer.
+    if ($s.live -and $s.stream.Displayed -ne $c.Moment.Value) { Room-Frame $s.stream.Displayed $true }
+})
 function Room-Catalog {
     $s.info = $rosterJson.DeserializeObject([IO.File]::ReadAllText((Join-Path $folder 'catalog.json')))
     $s.byKey.Clear()
@@ -284,12 +612,14 @@ function Room-Catalog {
             $s.byVariant[('{0}|{1}|{2}' -f $t.key, $t.color, $t.material)] = $t
             if (!$s.byKey.ContainsKey($t.key) -or (!$t.color -and !$t.material)) { $s.byKey[$t.key] = $t }
         }
-        [void]$s.groups[$t.slot].Add($t)
+        if ($t.slot -eq 'sockR') { continue }
+        if ($t.slot -eq 'sockL') { [void]$s.groups.Sock.Add($t) }
+        else { [void]$s.groups[$t.slot].Add($t) }
         if ($t.mod -and $t.slot -notlike 'sock*') { [void]$s.groups.MOD.Add($t) }
     }
 }
 function Room-Init {
-    foreach ($key in 'upper','lower','hat','gloves','shoes','sockL','sockR','underwear_upper','underwear','top','glasses','facewear','earL','earR','ring','back','tail','MOD','hair') {
+    foreach ($key in 'upper','lower','hat','gloves','shoes','Sock','underwear','top','glasses','facewear','earL','earR','ring','back','tail','MOD','hair') {
         $s.groups[$key] = [Collections.ArrayList]::new()
         if ($key -eq 'hair') { continue }
         $b = Room-Button (Tr ('Room'+$key)) $key
@@ -297,7 +627,20 @@ function Room-Init {
         $b.Add_Click({param($button,$event) Room-Tab $button.Tag})
         [void]$c.Tabs.Children.Add($b)
     }
+    foreach ($slot in 'Sock','sockL','sockR') {
+        $title = if ($slot -eq 'Sock') {Tr 'RoomBoth'} else {Tr ('Room'+$slot)}
+        $b = Room-Button $title $slot
+        $b.Add_Click({
+            param($button,$event)
+            $s.slot=$button.Tag
+            foreach ($child in $c.SockTabs.Children) { Room-Highlight $child ($child.Tag -eq $s.slot) }
+            Room-Edit
+            Room-Tiles
+        })
+        [void]$c.SockTabs.Children.Add($b)
+    }
     Room-Catalog
+    Room-SetupScene
     $c.Extend.IsChecked = $s.info.extend
     $ring = $s.info.current['ring']
     if ($ring.hand) { $s.hand = $ring.hand }
@@ -316,75 +659,26 @@ function Room-Init {
     $c.Finger.ItemsSource = (Tr 'RoomDigits').Split(' ')
     foreach ($title in (Tr 'RoomLights').Split(' ')) {
         $b = Room-Button $title $c.Lights.Children.Count
-        $b.Add_Click({param($button,$event) Room-Light $button.Tag; Room-Queue})
+        $b.Add_Click({param($button,$event) Room-Light $button.Tag})
         [void]$c.Lights.Children.Add($b)
     }
     Room-Light 2
     Room-Tab 'upper'
     $s.busy = ''
-    Room-Queue
+    Room-Send 'preview'
 }
 
-function Room-Zoom($value, $origin) {
-    $s.zoom = [math]::Min(3.0,[math]::Max(1.0,[double]$value))
-    $c.Model.RenderTransformOrigin = $origin
-    $c.Model.RenderTransform = [Windows.Media.ScaleTransform]::new($s.zoom,$s.zoom)
-    $c.Zoom.Content = "$($s.zoom)×"
-}
-$c.Zoom.Add_Click({
-    $z = if ($s.zoom -ge 3) {1} else {$s.zoom+1}
-    Room-Zoom $z ([Windows.Point]::new(.5,.5))
-})
-$c.View.Add_MouseWheel({
-    param($sender,$event)
-    $pt = $event.GetPosition($c.Model)
-    if ($c.Model.ActualHeight -gt 0) {
-        Room-Zoom ($s.zoom+[math]::Sign($event.Delta)*.25) ([Windows.Point]::new(($pt.X/$c.Model.ActualWidth),($pt.Y/$c.Model.ActualHeight)))
-    }
-})
 $c.Prev.Add_Click({ $s.page--; Room-Tiles })
 $c.Next.Add_Click({ $s.page++; Room-Tiles })
 $c.Search.Add_TextChanged({ $s.page=0; Room-Tiles })
-$c.UndoItem.Add_Click({ $s.changes.Remove($s.slot); Room-Refresh })
-$c.ClearItem.Add_Click({ $s.changes[$s.slot]=@{parts_name=''}; Room-Refresh })
-$c.Reset.Add_Click({ $s.changes.Clear(); $c.Extend.IsChecked = $s.info.extend; Room-Refresh })
+$c.UndoItem.Add_Click({ Room-Assign $null; Room-Refresh })
+$c.ClearItem.Add_Click({ Room-Assign @{parts_name=''}; Room-Refresh })
+$c.Reset.Add_Click({ Room-Center ($headAngles+$eyeAngles); $s.changes.Clear(); $c.Extend.IsChecked = $s.info.extend; Room-Refresh })
 $c.Extend.Add_Click({ Room-Queue })
 $c.Finger.Add_SelectionChanged({ Room-Change })
 $c.Hand.Add_SelectionChanged({ Room-Change })
 $c.Sat.Add_ValueChanged({ Room-Change })
 $c.Lum.Add_ValueChanged({ Room-Change })
-$c.Front.Add_Click({ $c.Angle.Value=0 })
-function Room-Orbit {
-    if (!$c.Figure.Content) { return }
-    $radians = $c.Angle.Value * [Math]::PI / 180
-    $x = 3 * [Math]::Sin($radians)
-    $z = 3 * [Math]::Cos($radians)
-    $c.Orbit.Position = [Windows.Media.Media3D.Point3D]::new($x,.135,$z)
-    $c.Orbit.LookDirection = [Windows.Media.Media3D.Vector3D]::new(-$x,-.135,-$z)
-    $c.Still.Visibility = 'Hidden'
-    $c.Turn.Visibility = 'Visible'
-    $c.Model.Opacity = 1
-}
-$c.Angle.Add_ValueChanged({
-    $c.AngleLabel.Text="$($c.Angle.Value)°"
-    if (!$s.pending) { Room-Queue }
-    Room-Orbit
-    $s.due = [DateTime]::UtcNow.AddMilliseconds(100)
-})
-$c.View.Add_MouseLeftButtonDown({
-    param($sender,$event)
-    $s.drag = $event.GetPosition($sender).X
-    $s.startAngle = $c.Angle.Value
-    [void]$sender.CaptureMouse()
-})
-$c.View.Add_MouseMove({
-    param($sender,$event)
-    if ($sender.IsMouseCaptured -and $event.LeftButton -eq 'Pressed') {
-        $delta = [math]::Round(($event.GetPosition($sender).X - $s.drag)*360 / [math]::Max(1,$sender.ActualWidth))
-        $c.Angle.Value = (($s.startAngle - $delta + 180) % 360 + 360) % 360 - 180
-    }
-})
-$c.View.Add_MouseLeftButtonUp({ $c.View.ReleaseMouseCapture() })
 $c.Actions.IsChecked = if ($ui.FromBlend.IsChecked) { $ui.BlendActions.IsChecked } else { $ui.GameActions.IsChecked }
 $c.Open.Add_Click({ Start-Process explorer.exe -ArgumentList ('/select,"'+$s.file+'"') })
 $c.Vrc.Add_Click({ Room-Send 'vrc' })
@@ -401,11 +695,17 @@ $c.Pack.Add_Click({
     } finally { $choose.Dispose() }
 })
 function Room-Send($action, $packPath='') {
-    if ($s.busy -or ($action -in 'vrc','blend' -and (!$s.valid -or $s.pending))) { return }
+    if ($s.busy -or ($action -in 'vrc','blend','photo' -and (!$s.valid -or $s.pending))) { return }
+    if ($action -in 'photo','vrc','blend') { Room-Pause }
     $s.busy = $action
     $s.pending = $false
     Room-Buttons
-    $packet = @{action=$action;changes=$s.changes;extend=[bool]$c.Extend.IsChecked;light=$s.light;angle=[int]$c.Angle.Value;actions=[bool]$c.Actions.IsChecked}
+    $packet = @{action=$action;changes=$s.changes;extend=[bool]$c.Extend.IsChecked;light=$s.light;angle=$c.Angle.Value
+                aim=@($c.HeadYaw.Value,$c.HeadPitch.Value,$c.HeadRoll.Value,$c.EyeX.Value,$c.EyeY.Value)
+                pitch=$s.pitch;heading=$s.heading;hd=($c.PhotoSize.SelectedIndex -eq 1);zoom=$s.zoom;pan=@($s.panX,$s.panY)
+                take=$c.Motion.SelectedItem.Tag;face=$c.Expression.SelectedItem.Tag;mouth=$c.Mouth.SelectedItem.Tag;frame=[int]$c.Moment.Value
+                actions=[bool]$c.Actions.IsChecked}
+    if ($action -eq 'photo') { Room-Status (Tr 'RoomRendering') }
     if ($action -eq 'metadata') {
         $packet.folder = [Uri]::EscapeDataString($packPath)
         Room-Status (Tr 'RoomLoading')
@@ -413,11 +713,13 @@ function Room-Send($action, $packPath='') {
     try {
         $proc.StandardInput.WriteLine($rosterJson.Serialize($packet))
         $proc.StandardInput.Flush()
+        if ($s.stream) { $s.stream.Notify() }
     } catch { Room-Fail $_.Exception.Message }
 }
 function Room-Fail($message) {
+    if ($s.live -and $s.busy -in 'photo','blend','vrc' -and !$proc.HasExited) { Room-Queue }
+    if ($s.busy -notin 'photo','blend','vrc','motions') { $s.valid = $false }
     $s.busy = ''
-    $s.valid = $false
     Room-Status ($message -replace '(?i)(?:0x)?[0-9a-f]{64}',(Tr 'Hidden'))
     Room-Buttons
 }
@@ -434,7 +736,24 @@ function Room-Read($line) {
     }
     if (!$line.StartsWith('BP_ROOM ')) { return }
     $msg = $rosterJson.DeserializeObject($line.Substring(8))
+    if ($msg.type -eq 'fallback') {
+        $s.live=$false
+        $c.Details.Visibility='Collapsed'
+        $c.DetailSwitches.IsEnabled=$false
+        Room-Queue
+        return
+    }
+    if ($msg.type -eq 'error') { Room-Fail $msg.message; return }
     $s.busy = ''
+    if ($msg.type -eq 'motions') {
+        foreach ($entry in $msg.items.GetEnumerator()) {
+            Room-Option $c.Motion $entry.Value $entry.Key
+        }
+        $c.Motion.IsEnabled = $msg.items.Count -gt 0
+        if (!$msg.items.Count) { Room-Status (Tr 'RoomNoMotion') }
+        Room-Buttons
+        return
+    }
     if ($msg.type -eq 'ready') { Room-Init; return }
     if ($msg.type -eq 'metadata') {
         if ($msg.loaded) {
@@ -447,45 +766,52 @@ function Room-Read($line) {
         Room-Buttons
         return
     }
-    if ($msg.type -eq 'error') { Room-Fail $msg.message; return }
-    if ($msg.type -eq 'preview' -and $null -ne $msg.turn -and !$msg.turn) {
-        $c.Figure.Content = $null
-    }
-    if ($msg.type -eq 'preview' -and $msg.turn) {
-        try {
-            $c.Figure.Content = [WardrobeTurn]::Load((Join-Path $folder 'turn.bin'))
-        } catch {
-            $c.Figure.Content = $null
-            Write-Warning $_.Exception.Message
-        }
-    }
+    Room-Complete $msg
+}
+function Room-Complete($msg) {
     if ($s.pending) { return }
     $notes = ''
     if ($msg.warnings.Count) { $notes = '   ·   ' + ((Tr 'Notes') -f $msg.warnings.Count) }
     $tip = (Tr 'RoomHint') + [Environment]::NewLine + ($msg.warnings -join [Environment]::NewLine)
-    if ($msg.type -eq 'preview') {
-        $bitmap = [Windows.Media.Imaging.BitmapImage]::new()
-        $stream = [IO.File]::OpenRead((Join-Path $folder 'preview.png'))
-        try {
-            $bitmap.BeginInit()
-            $bitmap.CacheOption = 'OnLoad'
-            $bitmap.StreamSource = $stream
-            $bitmap.EndInit()
-            $bitmap.Freeze()
-        } finally { $stream.Dispose() }
-        $c.Still.Source = $bitmap
-        $c.Still.Visibility = 'Visible'
-        $c.Turn.Visibility = 'Hidden'
+    if ($msg.type -eq 'photo') {
+        $s.file = Room-SavePicture
+        if ($s.live -and !$msg.live) {
+            $s.live=$false
+            Room-Queue
+        }
+        $c.Open.Visibility = 'Visible'
+        $ui.OpenFolder.IsEnabled = $true
+        Room-Status (((Tr 'RoomDone') -f [IO.Path]::GetFileName($s.file)) + $notes) $tip
+    } elseif ($msg.type -eq 'preview') {
+        if (!$msg.live) {
+            $s.live=$false
+            $c.Still.Source=Room-Image (Join-Path $folder 'preview.png')
+            $c.DetailSwitches.IsEnabled=$false
+            $c.Details.Visibility='Collapsed'
+        } else {
+            $s.anchors=$msg.anchors
+            Room-Details
+        }
+        $s.count=[int]$msg.frames
+        $s.sourceFrames=[int]$msg.sourceFrames
+        $s.rate=[double]$msg.rate
+        $s.adjusting=$true
+        try { $c.Moment.Maximum=$s.count-1 } finally { $s.adjusting=$false }
+        Room-Frame ([int]$c.Moment.Value)
+        $c.Transport.IsEnabled=$s.count -gt 1
+        Room-Playback $s.playing
         $s.hidden = $msg.hidden
         $s.sock = $msg.sock
-        if ($s.slot -in 'sockL','sockR') {
+        if ($s.slot -like 'sock*') {
             Room-Edit
             Room-Tiles
         } else { Room-Conflict }
-        $c.Model.Opacity = 1
         $s.valid = $true
-        Room-Status ((Tr 'RoomHint') + $notes) $tip
+        $hint = if ($s.live) {Tr 'RoomCamera'} else {Tr 'RoomFallback'}
+        Room-Status ($hint + $notes) $tip
+        if (!$s.indexed) { $s.indexed=$true; Room-Send 'motions' }
     } elseif ($msg.type -eq 'saved') {
+        if ($s.live) { Room-Queue }
         $s.file = $msg.path
         $c.Open.Visibility = 'Visible'
         $ui.OpenFolder.IsEnabled = $true
@@ -501,7 +827,8 @@ $clock.Add_Tick({
             $line = $s.read.GetAwaiter().GetResult()
             if ($null -eq $line) {
                 $clock.Stop()
-                if ($s.busy) { Room-Fail (Tr 'RoomClosed') }
+                $s.valid = $s.pending = $false
+                Room-Fail (Tr 'RoomClosed')
                 $c.Controls.IsEnabled = $c.Stage.IsEnabled = $false
                 return
             }
@@ -516,7 +843,7 @@ $clock.Add_Tick({
 })
 $room.Add_Closing({
     param($sender,$event)
-    if ($s.busy -in 'vrc','blend') {
+    if ($s.busy -in 'vrc','blend','photo') {
         $event.Cancel = [Windows.MessageBox]::Show($room,(Tr 'RoomCancel'),'BP Character Studio','YesNo','Warning') -ne 'Yes'
     }
 })
@@ -525,28 +852,43 @@ Room-Status (Tr 'RoomLoading')
 $proc = $null
 [void][IO.Directory]::CreateDirectory($folder)
 try {
+    try {
+        if (!('WardrobeTurn' -as [type])) {
+            Add-Type -Path (Join-Path $studioScripts 'WardrobeTurn.cs') -ReferencedAssemblies System.Core,WindowsBase,PresentationCore
+        }
+        $s.stream=[WardrobeTurn]::new()
+        $c.Still.Source=$s.stream.Image(0)
+        # Blender 4.4's experimental Vulkan backend can crash on repeated
+        # offscreen readback. Keep this choice local to the hidden window.
+        $start.Arguments=$start.Arguments.Replace('--background ', '--gpu-backend opengl -noaudio -p 0 0 320 240 ')
+        $start.WindowStyle='Hidden'
+        $start.EnvironmentVariables['BP_ROOM_VIEW']=$s.stream.Name
+        foreach ($key in 'TEMP','TMP','TMPDIR') { $start.EnvironmentVariables[$key]=$folder }
+        $s.live=$true
+    } catch { Write-Warning $_.Exception.Message }
     $proc = [Diagnostics.Process]::Start($start)
-    if (!('WardrobeTurn' -as [type])) {
-        try {
-            Add-Type -Path (Join-Path $studioScripts 'WardrobeTurn.cs') -ReferencedAssemblies WindowsBase,PresentationCore
-        } catch { Write-Warning $_.Exception.Message }
-    }
     $ui.Key.Clear()
     $s.read = $proc.StandardOutput.ReadLineAsync()
     $s.stderr = $proc.StandardError.ReadToEndAsync()
     $clock.Start()
     [void]$room.ShowDialog()
 } finally {
+    $playClock.Stop()
+    if ($s.stream) { $s.stream.Stop() }
     $clock.Stop()
     if ($proc) {
         if (!$proc.HasExited) {
             $proc.StandardInput.Close()
-            if (!$proc.WaitForExit(1200)) {
-                & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null
+            if ($s.stream) { $s.stream.Notify() }
+            if (!$proc.WaitForExit(2500)) {
+                # Blender may finish exiting between WaitForExit and taskkill.
+                try { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null }
+                catch { if (!$proc.HasExited) { Write-Warning $_.Exception.Message } }
                 [void]$proc.WaitForExit(2000)
             }
         }
         $proc.Dispose()
     }
+    if ($s.stream) { $s.stream.Dispose() }
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
 }

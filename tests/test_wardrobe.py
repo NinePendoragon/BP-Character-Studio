@@ -3,7 +3,7 @@ import json
 import re
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -23,6 +23,50 @@ class WardrobeTest(unittest.TestCase):
 
     def apply(self, changes, base=None):
         return compose(self.original if base is None else base, changes, self.categories, self.allowed)
+
+    def test_changing_inner_set_clears_old_explicit_top_without_mutating_save(self):
+        original = dict(self.original, underwear=item("udp_old"), underwear_upper=item("udu_old"))
+        self.allowed.add(("underwear", "udp_new", 0))
+        updated = self.apply({"underwear": item("udp_new", 5)}, original)
+        self.assertNotIn("underwear_upper", updated)
+        self.assertEqual(updated["underwear"], item("udp_new", 5))
+        self.assertEqual(self.apply({}, original)["underwear_upper"], item("udu_old"))
+
+    def test_teeth_preview_replaces_only_mouth_and_keeps_original_command(self):
+        from wardrobe_pose import expressions, mouth_override
+        _, weights = expressions(0)
+        old = list(weights["Plot"])
+        face = mouth_override(weights, "Plot", "M_shout_03")
+        self.assertEqual(weights[face], [w for w in old if not w["shape"].startswith("M_")]
+                         + [{"shape": "M_shout_03", "value": 100}])
+        self.assertEqual(mouth_override(weights, "Plot", ""), "Plot")
+        self.assertEqual(weights["Plot"], old)
+        self.assertEqual(weights[mouth_override(weights, "", "M_def")], [{"shape": "M_def", "value": 100}])
+        with self.assertRaises(ValueError):
+            mouth_override(weights, "", "missing")
+
+    def test_orthographic_closeup_limits_outline_distance(self):
+        from wardrobe_turn import camera_distance
+        self.assertAlmostEqual(camera_distance(1.6, .3), 1.28)
+        self.assertLess(camera_distance(1.6, .3), camera_distance(1.6, 1.6))
+        self.assertLessEqual(camera_distance(1.6, 10.), 4.81)
+
+    def test_tights_bridge_joins_mismatched_rings_once_without_holes(self):
+        from math import cos, sin, tau
+        from wardrobe_fit import _join_rings, _boundary
+        try:
+            from mathutils import Vector
+        except ImportError:
+            self.skipTest("Blender required")
+        for n in (30, 32):
+            pts = [Vector((cos(i*tau/count), sin(i*tau/count), z))
+                   for count, z in ((n, 1.), (34, 1.1)) for i in range(count)]
+            faces = list(_join_rings(pts, range(n), range(n, len(pts))))
+            self.assertEqual(len(faces), len(pts))
+            self.assertEqual(set(_boundary(pts, faces, .9, 1.2).values()), set(range(len(pts))))
+            for i,j,k in faces:
+                a,b,c = pts[i],pts[j],pts[k]
+                self.assertGreater((b-a).cross(c-a).dot(Vector((a.x,a.y,0))), 0)
 
     def test_single_ear_keeps_other_and_reloads(self):
         a = self.apply({"earL": item("other", 2)})
@@ -69,25 +113,66 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(outfit_sock(a, {"lower": "upper"}, options), item("dress"))
         self.assertIsNone(outfit_sock(a, {}, set()))
 
-    def test_turntable_uses_veil_sp_coverage_only_on_blended_material(self):
+    def test_hand_camera_tracks_back_and_fingers_on_both_sides(self):
+        import numpy as np
+        from wardrobe_turn import hand_frame
+        wrist = np.array([2., -3., 1.])
+        for side, sign in (("L", 1), ("R", -1)):
+            for axes in (np.eye(3), np.array([[0., 1., 0.], [0., 0., 1.], [1., 0., 0.]])):
+                middle = wrist + axes[:, 1]
+                across = sign * axes[:, 0] * .3
+                frame = hand_frame(side, wrist, middle + across, middle, middle - across)
+                np.testing.assert_allclose(frame, axes)
+        with self.assertRaises(ValueError):
+            hand_frame("L", wrist, wrist, wrist, wrist)
+
+    def test_camera_and_frame_channels_are_independent(self):
+        import struct
+        import numpy as np
+        from wardrobe_turn import LiveView, HEADER, MAIN, DETAIL, CAPACITY
+        view = LiveView.__new__(LiveView)
+        view.map = bytearray(CAPACITY)
+        struct.pack_into("<i", view.map, 96, 119)
+        view.pose = Mock(index=47)
+        view.cache = None
+        params = (2, 127., 1., 0., .5, 1., .75, 2.)
+        struct.pack_into("<ii7d", view.map, 0, 4, *params)
+        view.camera()
+        for i in (0, 1, 2, 3, 0):
+            rgba = np.full((756, 574, 4) if not i else (256, 256, 4), i+1, np.uint8)
+            rgba[0, 0] = [23, 17, i+1, 105]
+            view.publish(i, rgba)
+        struct.pack_into("<2d", view.map, 80, -31., 146.)
+        aim = (27., 8., -12., -11., 5.)
+        struct.pack_into("<5f", view.map, 108, *aim)
+        self.assertEqual(view.camera(True), (*params, -31., 146., *aim))
+        self.assertEqual(view.camera(), (*params, -31., 146.))
+        self.assertEqual(struct.unpack_from("<4i", view.map, 64), (2, 1, 1, 1))
+        self.assertEqual(struct.unpack_from("<3i", view.map, 96), (119, 47, 47))
+        self.assertEqual(view.map[HEADER:HEADER+4], bytes([1, 17, 23, 105]))
+        self.assertEqual(view.map[HEADER+MAIN], 1)
+        for i in range(3):
+            self.assertEqual(view.map[HEADER+2*MAIN+(2*i+1)*DETAIL], i+2)
+
+    def test_lip_occlusion_can_stay_visible_without_the_jaw_outline(self):
         from types import SimpleNamespace as NS
-        from wardrobe_turn import _texture
+        import character_outline as outline
 
-        def texture(name, label, values):
-            def read(dst):
-                dst[:] = [x for a in values for x in (1., 1., 1., a)]
-            img = NS(name=name, size=(1, len(values)), pixels=NS(foreach_get=read))
-            return NS(type="TEX_IMAGE", name=name, label=label, image=img)
-
-        nodes = [texture("BP dyed texture", "", [0.]),
-                 texture("SP", "BP Specular mask", [1., .5])]
-        mat = NS(use_nodes=True, node_tree=NS(nodes=nodes))
-        self.assertEqual(_texture(mat, {})[:, 0, 3].tolist(), [255])
-        self.assertEqual(_texture(mat, {"opacity":.5})[:, 0, 3].tolist(), [127])
-        veil = _texture(mat, {"opacity":.5, "punchThrough":True})
-        self.assertEqual(veil[:, 0, 3].tolist(), [63, 127])
-        self.assertEqual(_texture(mat, {}, cutoff=.8)[:, 0, 3].tolist(), [0, 255])
-        self.assertEqual(_texture(mat, {}, cutoff=.5)[:, 0, 3].tolist(), [255, 255])
+        mat = Mock()
+        mat.name = outline.PREFIX + "face"
+        flags = Mock()
+        regions = NS(data=[NS(vector=NS(z=z)) for z in (-2, -1, 0)])
+        mesh = NS(materials=[mat, None],
+                  attributes={outline.NATIVE: flags, "bp_face_regions": regions},
+                  polygons=[NS(vertices=[i], material_index=int(i == 2)) for i in range(3)])
+        obj = Mock(type="MESH", data=mesh)
+        obj.get.return_value = "face"
+        style = ({"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}}, None, None)
+        with patch.object(outline, "style", return_value=style), patch.object(outline, "ink_shader"):
+            outline.mark_surfaces(NS(objects=[obj]), preserve_lips=True)
+            flags.data.foreach_set.assert_called_with("value", [False, True, False])
+            outline.mark_surfaces(NS(objects=[obj]))
+            flags.data.foreach_set.assert_called_with("value", [True, True, False])
 
     def test_independent_sock_ignores_outfit_dye_exclusion(self):
         import numpy as np
@@ -105,15 +190,58 @@ class WardrobeTest(unittest.TestCase):
         _, override = fabric_inks(item("stocking", 0), {}, {}, False, [], False, True, True, {})
         self.assertFalse(override)
 
-    def test_sock_catalogue_separates_worn_pairs_from_independent_sources(self):
-        from wardrobe import sock_kind
-        self.assertEqual(sock_kind("upper", "bdu_drs_001_03", "F100", False), "attached")
+    def test_sock_catalogue_includes_tights_and_one_piece_costumes(self):
+        from wardrobe import JOINED_SOCKS, sock_kind
+        for key in JOINED_SOCKS:
+            slot = "upper" if key.startswith("bdu_") else "lower"
+            self.assertEqual(sock_kind(slot, key, "F200", False), "tights")
+            self.assertEqual(sock_kind(slot, key, "F200", True), "separate")
+        self.assertEqual(sock_kind("upper", "bdu_drs_001_03", "F100", False), "separate")
         self.assertEqual(sock_kind("lower", "bdl_mdn_001_03", "F100", False), "separate")
-        for key in ("bdl_drs_004_06", "bdl_wnt_001_05", "bdl_idd_001_04"):
-            self.assertIsNone(sock_kind("lower", key, "F200", False))
-            self.assertEqual(sock_kind("lower", key, "F200", True), "separate")
-        self.assertIsNone(sock_kind("upper", "bdu_drs_002_02", "F000", False))
+        self.assertIsNone(sock_kind("lower", "bdl_idd_001_04", "F200", False))
         self.assertIsNone(sock_kind("shoes", "sho_socks", "F000", False))
+
+    def test_independent_tights_retain_both_sources_when_reopened(self):
+        left, right = "bdl_wnt_001_02", "bdu_spf_002_03"
+        a = dict(self.original, lower=item("skirt"))
+        allowed = {("sockL", left, 0), ("sockR", right, 0)}
+        pair = compose(a, {"sockL": item(left, 2), "sockR": item(right, 5)}, self.categories, allowed)
+        restored = equipped(json.loads(json.dumps(pair)), self.categories)
+        self.assertEqual((restored["sockL"], restored["sockR"]), (item(left, 2), item(right, 5)))
+        self.assertEqual((pair["upper"], pair["lower"]), (a["upper"], a["lower"]))
+
+    def test_bisected_tights_share_positions_but_can_have_independent_uv_seams(self):
+        try:
+            from mathutils import Vector
+        except ImportError:
+            self.skipTest("Blender required")
+        from wardrobe_fit import _clip_tights
+        halves = []
+        for sign in (-1, 1):
+            verts = [Vector((x, y, 1)) for x, y in ((-1, 0), (1, 0), (1, 1), (-1, 1))]
+            uv = [Vector(((v.x+1)/2, v.y, 0)) for v in verts]
+            faces = _clip_tights([[0, 1, 2], [0, 2, 3]], sign, verts, uv)
+            self.assertEqual(len(faces), 3)
+            self.assertTrue(all(verts[i].x * sign >= 0 for f in faces for i in f))
+            seam = [i for i in range(len(verts)) if verts[i].x == 0]
+            self.assertEqual(len(seam), 3)
+            self.assertTrue(all(uv[i].x == .5 for i in seam))
+            halves.append({tuple(verts[i]) for i in seam})
+        self.assertEqual(halves[0], halves[1])
+
+    def test_orbit_keeps_neutral_foot_axis_stationary_at_all_angles(self):
+        try:
+            from mathutils import Vector
+        except ImportError:
+            self.skipTest("Blender required")
+        from wardrobe_turn import orbit
+        frame = (.17, -.24, .8, 1.8)
+        for angle in (-180, -90, 0, 47, 90, 180):
+            target, axes, span = orbit(frame, angle, 2., (.1, -.2))
+            local = axes.transposed() @ (Vector((frame[0], frame[1], 0.)) - target)
+            self.assertAlmostEqual(local.x, -.18, places=5)
+            self.assertAlmostEqual(local.y, .36 - .8 / (1+.045**2)**.5, places=5)
+            self.assertEqual(span, .9)
 
     def test_stocking_extension_requires_saved_opt_in(self):
         from wardrobe_fit import extend_stockings
@@ -339,17 +467,221 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(data[0, 0, 0], 1)
         self.assertEqual(data[0, 1, 3], 0)
 
+    def test_photo_menu_only_lists_local_player_takes(self):
+        from wardrobe_pose import motion_menu, motion_names
+        paths = ["/Game/Animations/Player/C000/AS_C000_FFF_EMO_laugh.uasset",
+                 "/Game/Animations/Player/F000/AS_F000_FFF_LOC_Wait00_N.uasset",
+                 "/Game/Animations/Player/M000/AS_M000_FFF_EMO_Sit.uasset",
+                 "/Game/Animations/Player/C000/AS_C000_FFF_EMO_laugh_sit.uasset",
+                 "/Game/Animations/Player/C000/../AS_C000_FFF_EMO_other.uasset",
+                 "/Game/Animations/Enemy/F000/AS_F000_FFF_EMO_enemy.uasset"]
+        names = motion_names(paths, "F")
+        self.assertEqual(len(names), 3)
+        self.assertEqual(names["AS_C000_FFF_EMO_laugh"], paths[0][:-7])
+        self.assertEqual(motion_menu(names, 1, 0), {"AS_F000_FFF_LOC_Wait00_N": "站立 1",
+                                                  "AS_C000_FFF_EMO_laugh": "大笑"})
+        self.assertFalse(motion_menu({}, 1, 0))
+
+    def test_pose_samples_and_translations(self):
+        from wardrobe_pose import expressions, sample_frame
+        for speed, values in [(1, [0, 10, 20]), (-1, [20, 10, 0])]:
+            self.assertEqual([sample_frame(21, t, speed) for t in (0, 50, 100)], values)
+        self.assertEqual(sample_frame(1, 100, 1), 0)
+        for t in (-1, 101):
+            with self.assertRaises(ValueError):
+                sample_frame(10, t, 1)
+        for language in range(3):
+            labels, weights = expressions(language)
+            self.assertIn("Smile", labels)
+            self.assertTrue(all(title and weights[key] for key, title in labels.items()))
+
+    def test_animation_closure_preserves_source_and_shortest_rotation(self):
+        import numpy as np
+        from wardrobe_pose import close_loop, blend_faces
+        p = np.array([(0., 0., 0.), (.1, .2, 0.), (.3, .25, 0.)])
+        q = np.array([(1., 0., 0., 0.), (.5, .5, .5, .5), (-.8, .6, 0., 0.)])
+        channels = [("leg", "location", p), ("leg", "rotation_quaternion", q)]
+        result, count = close_loop(channels, 3, 60)
+        self.assertGreater(count, 3)
+        for (_, _, v), (_, _, original) in zip(result, channels):
+            np.testing.assert_array_equal(v[:3], original)
+            self.assertEqual(len(v), count+1)
+        positions, rotations = [v for _, _, v in result]
+        np.testing.assert_allclose(positions[-1], p[0])
+        np.testing.assert_allclose(rotations[-1], -q[0])
+        np.testing.assert_allclose(np.linalg.norm(rotations, axis=1), 1)
+        self.assertTrue(np.all((rotations[2:-1]*rotations[3:]).sum(axis=1) > 0))
+        self.assertEqual(close_loop(result, count+1, 60)[1], count)
+        key = ("jaw", "rotation_quaternion")
+        np.testing.assert_allclose(blend_faces({}, {key: -q[0]}, .5)[key], q[0])
+
+    def test_facial_timing_uses_exact_take_and_respects_reverse_speed(self):
+        from wardrobe_pose import expressions, face_events, PhotoPose
+        _, weights = expressions(0)
+        pose = PhotoPose()
+        pose.rate = 60
+        pose.base = []
+        pose.timeline = face_events("AS_C000_FFF_EMO_IdolDanceEnd", [], weights, 230/60, 1)
+        self.assertEqual(pose.face_at(40), weights["Laugh"])
+        self.assertEqual(pose.face_at(126), weights["Happy"])
+        self.assertEqual(pose.face_at(229), [])
+        other = "AS_M000_FFF_EMO_IdolDanceEnd"
+        self.assertEqual(face_events(other, [], weights, 2, 1), [])
+        self.assertEqual(face_events(other, [("Smile", .5, 1.)], weights, 3., -2.),
+                         [(.75, 1.25, weights["Smile"])])
+
+    def test_loop_buffers_are_exact_and_isolated_from_camera_and_insets(self):
+        from wardrobe_turn import LoopFrames
+        cache = LoopFrames(limit=256)
+        pixels = bytes([53, 72, 209, 255])*100
+        for slot in (0, 1):
+            self.assertIsNone(cache.lookup(slot, (1, 42), 7))
+            cache.remember(slot, 7, pixels)
+            self.assertIsNone(cache.lookup(slot, (1, 42), 7))
+            cache.remember(slot, 7, pixels)
+        self.assertEqual(cache.lookup(0, (1, 42), 7), pixels)
+        self.assertIsNone(cache.lookup(0, (1, 42), 8))
+        self.assertIsNone(cache.lookup(0, (1, 43), 7))
+        self.assertEqual(cache.lookup(1, (1, 42), 7), pixels)
+        for i in range(20):
+            cache.remember(1, i, pixels)
+        self.assertLessEqual(cache.size, cache.limit)
+
+    def test_cached_playback_never_reposes_and_preserves_displayed_sample(self):
+        import struct
+        from wardrobe_pose import PhotoPose
+        from wardrobe_turn import LiveView, LoopFrames, HEADER, MAIN, DETAIL, CAPACITY
+        view = LiveView.__new__(LiveView)
+        view.pose = PhotoPose()
+        view.pose.count = 120
+        view.pose.index = 17
+        view.pose.seek = Mock(side_effect=AssertionError("unexpected pose evaluation"))
+        view.map = bytearray(CAPACITY)
+        view.cache = LoopFrames()
+        view.keys = {}
+        struct.pack_into("<ii7d", view.map, 0, 2, 2, 10., 1., 0., 0., 1., 1., 1.)
+        light = (2, 0.)
+        for slot, key in enumerate(((light, 10., 0., 1., 0., 0., *view.pose.aim), (light, 10., 0., 1., *view.pose.aim),
+                                    (light, 1.), (light, 1.))):
+            for _ in range(2):
+                view.cache.lookup(slot, key, view.pose.image_key(32))
+            view.cache.remember(slot, view.pose.image_key(32),
+                                bytes([slot+1])*(DETAIL if slot else MAIN))
+        for sample in (88, 88, 32):
+            struct.pack_into("<i", view.map, 96, sample)
+            view.draw()
+        self.assertEqual(struct.unpack_from("<4i", view.map, 64), (2, 2, 2, 2))
+        self.assertEqual(struct.unpack_from("<2i", view.map, 100), (32, 88))
+        self.assertEqual(view.map[HEADER], 1)
+        self.assertEqual(view.pose.index, 17)
+        view.pose.action = object()
+        self.assertNotEqual(view.pose.image_key(32), view.pose.image_key(88))
+        self.assertFalse(view.reuse(2, (light, 2.), 32))
+
+    def test_aim_ranges_and_neutral_pose(self):
+        from wardrobe_pose import AIM_LIMITS, CENTER, PhotoPose, aim_values
+        self.assertFalse(PhotoPose().set_aim(None, CENTER))
+        self.assertEqual(aim_values(AIM_LIMITS), AIM_LIMITS)
+        for bad in [(0,)*4, (66, 0, 0, 0, 0), (0, 0, 0, -16, 0), (0, 0, 0, 0, float("nan"))]:
+            with self.assertRaises(ValueError):
+                aim_values(bad)
+
+    def test_export_ignores_transient_motion_and_camera_settings(self):
+        import io
+        import os
+        import wardrobe
+        data = dict(items=[], attached=[], current={}, extend=False)
+        live = Mock(failed=False, targets={})
+        request = dict(changes={}, action="vrc", take="room-only", face="@motion",
+                       mouth="M_shout_03", frame=73, pitch=35, heading=132, zoom=4, aim=[15, 3, 0, -7, 2])
+        live.commands.return_value = io.StringIO(json.dumps(request)+"\n")
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+             patch("wardrobe.read_character", return_value=({}, (1, ""))), \
+             patch("wardrobe.catalogue", return_value=(data, {})), patch("wardrobe.event") as event, \
+             patch("vrc.studio_export.export_package", return_value=("room.unitypackage", [])) as pack, \
+             patch("character.export_character", return_value="model.blend") as export:
+            wardrobe.worker(Path("source.json"), Path(folder), 1, None, 0, live)
+            self.assertEqual(os.environ["BP_GAME_ACTIONS"], "0")
+        self.assertEqual(event.call_args.args[0], "saved")
+        self.assertEqual(export.call_args.kwargs, {"identity": (1, "")})
+        self.assertEqual(export.call_args.args[0], {"studio_extend_socks": False})
+        self.assertEqual(pack.call_args.args, ("model.blend", False))
+        live.reset.assert_called_once()
+
+    def test_photo_worker_reuses_hd_scene_and_keeps_export_independent(self):
+        import io
+        import os
+        import wardrobe
+        data = dict(items=[], attached=[], current={}, extend=False)
+        base = dict(changes={}, light=2, angle=0, pan=[0, 0], zoom=1)
+        requests = [dict(base, action=action) for action in ("preview", "photo", "photo", "blend")]
+        requests[2]["angle"] = 120
+        stream = io.StringIO("".join(json.dumps(row)+"\n" for row in requests))
+        live = Mock(failed=False, targets={})
+        live.commands.return_value = stream
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+             patch("sys.stdin", stream), patch("wardrobe.read_character", return_value=({}, (1, ""))), \
+             patch("wardrobe.catalogue", return_value=(data, {})), patch("wardrobe.event") as event, \
+             patch("wardrobe.preview") as render, \
+             patch("character.export_character", return_value={"bp_room_occupied": "{}"}) as export:
+            wardrobe.worker(Path("source.json"), Path(folder), 1, None, 0, live)
+        self.assertEqual([call.args[0] for call in event.call_args_list],
+                         ["ready", "preview", "photo", "photo", "saved"])
+        self.assertEqual(export.call_count, 3)
+        self.assertEqual(live.bind.call_count, 2)
+        self.assertEqual(live.release_buffers.call_count, 2)
+        self.assertTrue(event.call_args_list[1].kwargs["live"])
+        self.assertEqual([call.args[3] for call in render.call_args_list], [0, 120])
+        self.assertIsNotNone(export.call_args_list[0].kwargs["preview_dyes"])
+        self.assertIsNone(export.call_args_list[1].kwargs["preview_dyes"])
+        self.assertNotIn("room_pose", export.call_args_list[2].kwargs)
+
+    def test_failed_live_view_keeps_eevee_still_at_requested_angle(self):
+        import os
+        import wardrobe
+        data = dict(items=[], attached=[], current={}, extend=False)
+        request = dict(changes={}, light=2, angle=67, pan=[0, 0], zoom=2, action="preview")
+        live = Mock(failed=False, targets={})
+        live.commands.return_value = iter([json.dumps(request)])
+        live.bind.side_effect = RuntimeError("GPU unavailable")
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
+             patch("wardrobe.read_character", return_value=({}, (1, ""))), \
+             patch("wardrobe.catalogue", return_value=(data, {})), patch("wardrobe.event") as event, \
+             patch("traceback.print_exc"), patch("wardrobe.preview") as render, \
+             patch("character.export_character", return_value={"bp_room_occupied": "{}"}) as export:
+            wardrobe.worker(Path("source.json"), Path(folder), 1, None, 0, live)
+        self.assertTrue(live.failed)
+        self.assertFalse(event.call_args.kwargs["live"])
+        render.assert_called_once_with(export.return_value, Path(folder)/"preview.png", 2, 67., zoom=2, pan=[0, 0], frame=None)
+
+    def test_detail_mesh_follows_joint_bindings_instead_of_screen_side(self):
+        from types import SimpleNamespace as NS
+        from wardrobe_turn import hand_regions
+        bones = {}
+        for name, joint in (("a", "R_Ring1_J"), ("b", "Spine_J"), ("c", "L_Hand_J")):
+            bones[name] = NS(constraints=[NS(type="CHILD_OF", target=NS(constraints=[]), subtarget=joint)])
+        rig = NS(pose=NS(bones=bones))
+        obj = NS(modifiers=[NS(type="ARMATURE", object=rig)],
+                 vertex_groups=[NS(name=k, index=i) for i, k in enumerate(bones)],
+                 data=NS(vertices=[NS(index=i, groups=[NS(group=i, weight=1)]) for i in range(3)]))
+        regions = hand_regions(obj)
+        self.assertEqual(regions.tolist(), [2, 0, 1])
+
     def test_resources(self):
         labels = json.loads((ROOT/"studio-text.json").read_text())
         layout = (ROOT/"wardrobe.xaml").read_text()
-        ElementTree.fromstring(layout)
+        root = ElementTree.fromstring(layout)
+        icons = {p.get("{http://schemas.microsoft.com/winfx/2006/xaml}Name")
+                 for p in root.iter("{http://schemas.microsoft.com/winfx/2006/xaml/presentation}Path")
+                 if p.get("Data")}
+        self.assertTrue({"PlayIcon", "PauseIcon"} <= icons)
         script = (ROOT/"wardrobe.ps1").read_text(encoding="utf-8-sig")
         keys = set(re.findall(r"DynamicResource T\.(\w+)", layout))
         keys.update(re.findall(r"\bTr '([^']+)'", script))
         self.assertFalse(keys - labels.keys())
         files = set((ROOT/"release-files.txt").read_text().splitlines())
         self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "wardrobe_fit.py",
-                         "wardrobe_turn.py", "WardrobeTurn.cs"} <= files)
+                         "wardrobe_turn.py", "wardrobe_pose.py", "WardrobeTurn.cs"} <= files)
 
 
 class WardrobeMetadataTest(unittest.TestCase):
@@ -408,8 +740,11 @@ class WardrobeMetadataTest(unittest.TestCase):
                 "F100", {"skirt", "dress"}, {}, language)
             self.assertCountEqual(attached, ["skirt", "dress"])
             socks = [r for r in items if r["slot"].startswith("sock")]
-            self.assertEqual([r["slot"] for r in socks], ["sockL", "sockR"])
-            for row in socks:
+            self.assertCountEqual([(r["key"], r["slot"]) for r in socks],
+                                  [(key, slot) for key in ("skirt", "dress") for slot in ("sockL", "sockR")])
+            self.assertTrue(all(r["badge"] == "RoomSuitSock" and not r["occupies"]
+                                for r in socks if r["key"] == "dress"))
+            for row in (r for r in socks if r["key"] == "skirt"):
                 self.assertEqual((row["key"], row["sourceName"], row["name"], row["icon"], row["occupies"]),
                                  ("skirt", "短裙", badge + " · 短裙", "skirt.png", []))
 
@@ -423,7 +758,8 @@ class WardrobeMetadataTest(unittest.TestCase):
         rows = {(i["key"], i["color"], i["material"]): (i["name"], i["icon"]) for i in items}
         self.assertEqual(rows["b", 0, 0], ("冬装", "winter.png"))
         self.assertEqual(rows["b", 2, 5], ("染色", "red.png"))
-        self.assertEqual(rows["udu_c", 0, 0], ("内搭", "set.png"))
+        self.assertNotIn(("udu_c", 0, 0), rows)
+        self.assertEqual(rows["udp_c", 0, 0], ("内搭", "set.png"))
         self.assertEqual(rows["none", 0, 0], ("帽子 001", ""))
 
 

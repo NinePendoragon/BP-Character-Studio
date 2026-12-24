@@ -11,6 +11,7 @@ body_shape.py
 character.py
 wardrobe.py
 wardrobe_fit.py
+wardrobe_pose.py
 wardrobe_turn.py
 WardrobeTurn.cs
 wardrobe.xaml
@@ -76,6 +77,8 @@ studio-plugins.ps1
 studio-plugin-update.ps1
 plugin-packages/l4d2-hook.ps1
 plugin-packages/chillbp.json
+plugin-packages/bpface.json
+plugin-packages/bpface.zip
 plugin-packages/l4d2.json
 plugin-packages/l4d2.zip
 studio-update.ps1

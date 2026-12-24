@@ -143,7 +143,7 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=(), *, a
     return result
 
 
-def bake(action, rig, source, fps):
+def bake(action, rig, source, fps, *, cyclic=False):
     from mathutils import Matrix, Quaternion, Vector
     import bpy
     from garment_bones import equipped_profile, chain_settings, mounted_profile
@@ -258,7 +258,7 @@ def bake(action, rig, source, fps):
     # A standing loop must not drop accessories from bind pose at every wrap.
     # Pre-roll one cycle, carrying velocity into frame 1 without a duplicate tick.
     from bp_stance import idle_sources
-    standing = action.name in idle_sources("F") + idle_sources("M")
+    standing = cyclic or action.name in idle_sources("F") + idle_sources("M")
     hip_back = standing and "_acc_hpb_" in mesh.lower()
     for step in range(-ticks if standing else 0, ticks+1):
         tick = step + ticks if step < 0 else step
@@ -324,6 +324,22 @@ def bake(action, rig, source, fps):
     created = []
     try:
         for name, rows in keys.items():
+            if cyclic:
+                # Remove residual drift after pre-roll. Keep the simulated
+                # velocity at the seam by tapering a relative rotation.
+                first, last = rows[0][1], rows[-1][1]
+                correction = first @ last.inverted()
+                size = min(len(rows)-1, max(1, round(rate*.18)))
+                for j in range(1, size+1):
+                    t = j/size
+                    index = len(rows)-size-1+j
+                    frame, q = rows[index]
+                    # Quaternion.rotate converts through a matrix and can
+                    # round small endpoint corrections away.
+                    q = first.copy() if j == size else Quaternion().slerp(correction, t*t*(3-2*t)) @ q
+                    if q.dot(rows[index-1][1]) < 0:
+                        q.negate()
+                    rows[index] = frame, q
             path = rig.pose.bones[name].path_from_id("rotation_quaternion")
             for axis in range(4):
                 c = curves.new(path, index=axis)

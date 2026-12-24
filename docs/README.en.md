@@ -4,7 +4,7 @@
 
 Turn a local BLUE PROTOCOL character save into an editable Blender model. Each character gets a separate `.blend` with a mesh, rig, materials and packed textures. You can change outfits, include game animations or create a VRChat PC package.
 
-**[Download v0.1.18 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.18/BP-Character-Studio-v0.1.18.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
+**[Download v0.1.19 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.19/BP-Character-Studio-v0.1.19.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
 
 ## Export your first character
 
@@ -28,6 +28,12 @@ The first export builds a cache. Check the model before adding animations, which
 
 Open **Plugins** in the upper right, select a plugin and click **Apply changes**. You can check installed plugins for updates separately. Uncheck a plugin and apply to remove its program files while keeping settings and generated files.
 
+### BPFaceStudio face tracking
+
+Open the plugin to download [BPFaceStudio by XIAOYAO7412](https://github.com/XIAOYAO7412/BPFaceStudio) or select the original `BPFaceStudio-v0.2.2.unitypackage`. Save the adapted package and import it alongside your avatar into Unity.
+
+Open the try-on scene, select the avatar root and go to **Tools → BP Character Studio → 面捕工作台（衣橱适配版）**. Check the bindings, tick **启用面捕（仅独立副本）** and generate a separate scene. Tracking is off by default. The original scene stays intact. Live signals require compatible hardware or software.
+
 ### ChillBP Launcher
 
 Use your character in the Steam edition of *Chill with You: Lo-Fi Story*. Requires Blender 4.4.x and .NET Framework 4.8. Studio downloads and verifies the launcher from [XIAOYAO7412’s releases](https://github.com/XIAOYAO7412/ChillBP-Launcher/releases) on first install.
@@ -45,6 +51,13 @@ The workshop installs offline. Select the exported model and click **Send to L4D
 ## Wardrobe and mods
 
 - Open **Wardrobe** with one character or a Studio model selected. Search by name or ID, drag to rotate and scroll to zoom. For missing names or icons, select your BPO folder or `data\pack` as the item data source.
+- **Socks** defaults to **Pair** for dressing, dyeing, removing and reverting. Use **L sock** or **R sock** for individual changes. Switching back to Pair keeps the mixed outfit until you select a pair. Search for **Tights** to mix halves from different pairs along the center seam, or **Set socks** to wear socks from a one-piece outfit separately. Choose and dye underwear as a set.
+- Drag the character or the angle slider to rotate with live Blender EEVEE shading. The axis stays centered between the feet in the neutral pose. Right-drag to pan and scroll to zoom. **Reset size** recenters at the default scale and keeps your angle and inset settings. Use ↺ to reset the angle and inset zoom as well. Toggle and zoom the head and hand insets independently. The head turns with the character. Each hand camera stays on the back of the hand. If GPU live view is unavailable, the wardrobe shows stills and disables the insets.
+- Left-drag to orbit and tilt. Enable **Turn together** to keep the view angle relative to the character while turning horizontally. Click again to orbit freely.
+- Use **Head & gaze** to turn, nod or tilt the head and aim both eyes together. Reset head and gaze separately. These adjustments affect only the preview and photos.
+- Select a motion to loop it. **Follow motion** uses the game's expression events and returns to neutral when none is active. You can also override the expression. With no motion selected, a manual expression cycles to neutral and back.
+- Drag the timeline to pause and scrub. Use the two step buttons to move one frame at a time. The counter shows the current frame and total frames. **Blend** indicates added transition frames. Still mode supports manual seeking.
+- Select lighting, a background image or transparency. Only selected takes load from local game files. **Photo PNG** saves the main view to `output/photos`. Quick uses preview textures. HD loads full textures for the first shot. Photo settings stay separate from the original save and model exports. The mouth follows the expression by default. Choose **Open · teeth** to show both rows of teeth while keeping the eyes and brows.
 - Choose **Save .blend** or **Export VRChat**. Wardrobe rebuilds the character from appearance data. The original files are preserved, but edits to mesh geometry, nodes and animations do not transfer.
 - Place compatible replacement `.pak` files in `Paks\~mods`. Enable mods, refresh and export from the save with the matching item equipped. Disable mods and export again to restore the original look.
 

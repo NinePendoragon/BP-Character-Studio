@@ -234,6 +234,18 @@ def upper_shadow_detail(tree, maps, material, vertex_color):
         tree.links.new(ao, product.inputs[0])
         tree.links.new(channels.outputs["Blue"], product.inputs[1])
         ao = product.outputs[0]
+    # Plain tights bake the original skirt's underside into DI. When a
+    # pair is worn alone, keep dynamic lighting and release just that AO.
+    base = maps.get("Base Color")
+    instance = bpy.data.materials.get(material) if "_socks" in material.lower() else None
+    if instance and instance.get("bp_sock_side") and base and base.stem.lower() == "default_white_d":
+        waist = tree.nodes.new("ShaderNodeAttribute")
+        waist.attribute_name = "bp_stocking_waist"
+        visible = tree.nodes.new("ShaderNodeMath")
+        visible.operation = "MAXIMUM"
+        tree.links.new(ao, visible.inputs[0])
+        tree.links.new(waist.outputs["Fac"], visible.inputs[1])
+        ao = visible.outputs[0]
     threshold = material_scalar(material, "AOThreshold", 0.5)
     gate = tree.nodes.new("ShaderNodeMapRange")
     gate.clamp = True
@@ -601,6 +613,9 @@ def apply(export_texture=None, *, skin_mask_space=None):
     costumes.update(m for m in accessories if m.get("bp_embedded_accessory") and "_skin_" not in m.name.lower())
     used = {m for o in bpy.context.scene.objects if o.type == "MESH" and o.get("bp_slot")
             for m in o.data.materials if m}
+    # Image color space belongs to the shared Texture2D. A costume can
+    # reference the same SP as skin and the set below has no fixed order.
+    skin_spaces = {}
     for mat in used:
         name = mat.name
         if "outline" in name.lower():
@@ -644,7 +659,7 @@ def apply(export_texture=None, *, skin_mask_space=None):
                 if role == "Specular mask" and (mat in costumes or "_skin_" in name.lower()):
                     image.alpha_mode = "CHANNEL_PACKED"
                     if skin_mask_space and "_skin_" in name.lower():
-                        image.colorspace_settings.name = skin_mask_space(path)
+                        skin_spaces[image] = skin_mask_space(path)
                     attach_specular(tree, shader, node, name, costume=mat in costumes)
                 node.location = (-600, -300 if role == "Dye mask" else -600)
         if visible_texture is not None:
@@ -658,6 +673,8 @@ def apply(export_texture=None, *, skin_mask_space=None):
                     "Costume", "Armor", "Outer", "CostumeP", "WeaponBlend"}):
                 mat["bp_accessory_family"] = family
                 apply_accessory_effects(mat, shader, family)
+    for image, space in skin_spaces.items():
+        image.colorspace_settings.name = space
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

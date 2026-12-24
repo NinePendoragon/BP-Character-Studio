@@ -37,7 +37,7 @@ def ink_shader(mat, rgb, profile=None):
         connect_displacement(mat, out, geometry, profile)
 
 
-def mark_surfaces(scene):
+def mark_surfaces(scene, *, preserve_lips=False):
     prepared = set()
     for obj in scene.objects:
         slot = obj.get("bp_slot")
@@ -63,7 +63,13 @@ def mark_surfaces(scene):
 
         if native:
             attr = mesh.attributes.get(NATIVE) or mesh.attributes.new(NATIVE, "BOOLEAN", "FACE")
-            attr.data.foreach_set("value", [p.material_index in native for p in mesh.polygons])
+            # The lip hull covers the teeth at rest. It shares a material
+            # with the jaw, so use the original section tags from repair_face.
+            regions = mesh.attributes.get("bp_face_regions") if preserve_lips else None
+            flags = [p.material_index in native and
+                     (regions is None or regions.data[p.vertices[0]].vector.z > -1.5)
+                     for p in mesh.polygons]
+            attr.data.foreach_set("value", flags)
 
 
 def count_outline_faces(mesh):

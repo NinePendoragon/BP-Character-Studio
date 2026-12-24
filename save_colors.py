@@ -91,6 +91,9 @@ def garment_region(slot, material, part_name, mesh="", occupied=()):
     # Use the actual selected mesh as well as the save key (high heels,
     # underwear aliases and alternate body meshes can have different names).
     stems = {part}
+    if slot == "underwear_upper" and part.startswith("udu_"):
+        # The paired top often uses the lower item's material name.
+        stems.add("udp_" + part[4:])
     ref = re.fullmatch(r"sk_ch_[fm]\d{3}_(.+)", mesh.lower())
     if ref:
         stems.add(ref[1])
@@ -421,7 +424,11 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                      vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
                      outfit=outfit)
                 if preview_dyes is not None and recipe and outfit and baked:
-                    preview_dyes.setdefault(sock or slot, []).append((mat, recipe, game_upper))
+                    dye_slot = sock or slot
+                    if slot == "underwear_upper" and a.get("underwear") and part.get("parts_name") == (
+                            "udu_" + a["underwear"].get("parts_name", "")[4:]):
+                        dye_slot = "underwear"
+                    preview_dyes.setdefault(dye_slot, []).append((mat, recipe, game_upper))
                 if not baked:
                     warn(f"{name}：未能烘焙染色贴图")
                 elif source == "GCA cloak red fabric":

@@ -366,7 +366,18 @@ def creation_daylight_enabled(portrait, preview_dyes):
     return portrait is not None or preview_dyes is not None or os.getenv("BP_CREATION_DAYLIGHT") != "0"
 
 
-def export_character(appearance, stem, *, portrait=None, preview_dyes=None, identity=None):
+def export_character(appearance, stem, *, portrait=None, preview_dyes=None, identity=None, room_pose=None):
+    import bpy
+    options = dict(portrait=portrait, preview_dyes=preview_dyes, identity=identity, room_pose=room_pose)
+    if bpy.app.background:
+        return _build_character(appearance, stem, **options)
+    # Resetting a foreground session invalidates the old window context.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+        return _build_character(appearance, stem, **options)
+
+
+def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room_pose):
     import bpy
     from ear_outline import style
     style.cache_clear()
@@ -417,9 +428,10 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
             args.append("-aes="+key)
         run_umodel(args + [asset], cache)
         asset_index.cache_clear()
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if bpy.app.background:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
     from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
-    daylight = creation_daylight_enabled(portrait, preview_dyes)
+    daylight = room_pose is not None or creation_daylight_enabled(portrait, preview_dyes)
     bpy.context.scene["bp_creation_daylight"] = daylight
     preview_sun = create_preview_light(bpy.context.scene) if daylight else None
     master = None
@@ -580,7 +592,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
         print("Missing character slots: " + ", ".join(missing), flush=True)
     from repair_face import apply as rebuild_face
     want_actions = portrait is None and os.environ.get("BP_GAME_ACTIONS") == "1"
-    expression_nodes = [] if want_actions else None
+    expression_nodes = [] if want_actions or room_pose is not None else None
     adjustments, neutral = None, {}
     if rebuilding_face:
         from face_shape import pose_asset, read_poses
@@ -623,7 +635,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
         from wardrobe_fit import dress_legs
         if custom_socks:
             bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
-        old_trim = dress_legs(bpy.context.scene, appearance, cache, exe, pak)
+        old_trim = dress_legs(bpy.context.scene, appearance, cache, exe, pak, inner_replaced=bool(replacement))
     restore_materials(export_texture, skin_mask_space=skin_mask_space)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
@@ -656,8 +668,10 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
-    apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"), daylight=daylight)
-    mark_surfaces(bpy.context.scene)
+    room_preview = room_pose is not None
+    apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"),
+                        daylight=daylight, room_preview=room_preview)
+    mark_surfaces(bpy.context.scene, preserve_lips=room_preview)
     if daylight:
         from toon_lighting import apply_creation_preview
         apply_creation_preview(bpy.context.scene)
@@ -668,7 +682,7 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
     if daylight:
         link_character_shadows(bpy.context.scene, preview_sun, body)
         from face_lighting import install as install_face_lighting
-        install_face_lighting(body)
+        install_face_lighting(body, room_preview=room_preview)
     body["bp_covered_inner_cloth_faces"] = int(covered_cloth)
     if duplicate_legs:
         mask_covered_cloth(body, "bp_duplicate_leg_skin", "下装遮挡重复腿部")
@@ -703,7 +717,12 @@ def export_character(appearance, stem, *, portrait=None, preview_dyes=None, iden
         bpy.context.scene.render.use_high_quality_normals = True
         render_portrait(body, portrait)
         return
-    if preview_dyes is not None:
+    if room_pose is not None:
+        if room_pose.frame is None:
+            from wardrobe_turn import neutral_frame
+            room_pose.frame = neutral_frame(body)
+        room_pose.bind(parts, packages, expression_nodes, adjustments, neutral, appearance)
+    if preview_dyes is not None or room_pose is not None:
         hidden = {target: owner for owner, targets in occupied_by.items() for target in targets}
         if omit_inner_mesh:
             hidden["underwear"] = next(k for k, cp in costume_packages.items() if cp == replacement)

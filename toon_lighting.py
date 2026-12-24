@@ -578,7 +578,7 @@ def _skin_visibility(tree, light, threshold):
     return gate
 
 
-def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
+def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True, room_preview=False):
     from paths import warn
     # Resolve before joining. A layer on another part must never make a
     # colorless part read zero, or switch facial skin to the clothing layer.
@@ -638,7 +638,7 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
                 lip_highlight(tree, shader, lip_gloss)
         detail = tree.nodes.get(DETAIL)
         color = mix.outputs[0]
-        if family == "Skin" and "_skin_" in mat.name.lower():
+        if family == "Skin" and ("_skin_" in mat.name.lower() or mat.name.split(".")[0].endswith("_mouth")):
             detail = _skin_visibility(tree, weight, material_scalar(mat.name, "AOThreshold", .5))
             if detail is not None:
                 # Keep the authored crease visible even inside the shadow palette.
@@ -678,7 +678,20 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
                     mask.operation, mask.use_clamp = "MULTIPLY", True
                     mask.inputs[1].default_value = sign
                     tree.links.new(patches.outputs["Y"], mask.inputs[0])
-                    _shade_patch(tree, mix, mask.outputs[0], label, dark, lit)
+                    coverage = mask.outputs[0]
+                    if room_preview and sign < 0:
+                        # Interpolate the jaw profile across the triangle
+                        # before easing. Keep the tint neutral in both palettes.
+                        fade = tree.nodes.new("ShaderNodeMapRange")
+                        fade.label = "Jaw profile"
+                        fade.interpolation_type = "SMOOTHSTEP"
+                        fade.clamp = True
+                        fade.inputs["From Min"].default_value = .26
+                        fade.inputs["From Max"].default_value = .97
+                        tree.links.new(coverage, fade.inputs["Value"])
+                        coverage = fade.outputs[0]
+                        dark = lit = (.95, .95, .95)
+                    _shade_patch(tree, mix, coverage, label, dark, lit)
         mat["bp_shadow_color_table"] = int(index)
 
 
@@ -687,6 +700,10 @@ def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True):
 DAYLIGHT_CURVES = {
     "Hair": ((.10, .05), (.27, .182), (.34, .297), (.50, .528),
              (.58, .603), (.67, .692), (.80, .745), (1., .86)),
+    # Preserve the mouth atlas midtones. The fabric curve collapses
+    # the cavity to black and makes the tongue as saturated as the lips.
+    "Mouth": ((.05, .014), (.205, .13), (.315, .254), (.35, .323),
+              (.64, .62), (.86, .745), (1., .83)),
     "Skin": ((.12, .10), (.42, .39), (.58, .565), (.68, .639),
              (.87, .72), (1., .81)),
     # The thin lash cards retain more sky fill than dyed fabric. Keep
@@ -739,7 +756,8 @@ def _connect(tree, source, target):
 def _daylight_group(role, *, fabric=False):
     import bpy
 
-    name = "BP 捏脸日光 · " + ("Fabric" if fabric else role)
+    variant = "Fabric" if fabric else role
+    name = "BP 捏脸日光 · " + variant
     if group := bpy.data.node_groups.get(name):
         return group
     group = bpy.data.node_groups.new(name, "ShaderNodeTree")
@@ -768,6 +786,13 @@ def _daylight_group(role, *, fabric=False):
             _connect(group, source, socket)
         return n.outputs[0]
 
+    def product(a, b, x, y):
+        n = new("ShaderNodeMath")
+        n.operation, n.location = "MULTIPLY", (x, y)
+        _connect(group, a, n.inputs[0])
+        _connect(group, b, n.inputs[1])
+        return n.outputs[0]
+
     def pale_mask(source, label, low, high):
         channels = new("ShaderNodeSeparateColor")
         channels.location = (-1680, -390)
@@ -787,7 +812,7 @@ def _daylight_group(role, *, fabric=False):
         link(floor, pale.inputs[0])
         return pale
 
-    curve = "Fabric" if fabric else {"Brow": "Skin", "Ink": "Costume"}.get(role, role)
+    curve = "Fabric" if fabric else {"Brow": "Skin"}.get(role, role)
     color = _curve(group, entry.outputs[0], DAYLIGHT_CURVES[curve], "Daylight response", (-1010, 400))
     if role == "Iris":
         # Grade the dye before illumination. A bright pixel in just one
@@ -803,7 +828,7 @@ def _daylight_group(role, *, fabric=False):
         color = mix("Iris sky fill", (-300, 460), color, (.001, .0035, .0038, 1.), mode="ADD")
     if role in ("Skin", "Costume"):
         # Generated coordinates follow the joined rest mesh through posing.
-        # The same cloth gets cooler and darker from shoulder to hem.
+        # Keep the luminance ramp independent of hue, dye and outfit.
         coords = new("ShaderNodeTexCoord")
         coords.location = (-1260, -20)
         axis = new("ShaderNodeSeparateXYZ")
@@ -817,17 +842,12 @@ def _daylight_group(role, *, fabric=False):
         link(axis.outputs["Z"], height.inputs[0])
         level = height.outputs[0]
         if role == "Skin":
-            low, high = (.78, .82, .90, 1), (1.075, 1.05, 1.03, 1)
+            low, high = .817, 1.054
             shade = (.865, .805, .83, 1)
         else:
-            low, high = (.50, .555, .67, 1), (.99, 1.08, 1.04, 1)
+            low, high = .552, 1.058
             shade = (.57, .57, .695, 1)
-        if fabric:
-            # Only near-white albedo has *all* three channels high. Keep the
-            # authored dye, the cooler hem and the original gain on dark cloth.
-            pale = pale_mask(entry.outputs["Albedo"], "Pale cloth", .49, .82)
-            high = mix("Neutral upper cloth", (-840, -370), high, (1.058,)*3 + (1.,),
-                       pale.outputs[0], "MIX")
+        low, high = (low,)*3 + (1.,), (high,)*3 + (1.,)
         fill = mix("Height tint", (-580, -20), low, high, level, "MIX")
         color = mix("Vertical falloff", (-350, 350), color, fill)
         light = entry.outputs["Light"]
@@ -842,7 +862,7 @@ def _daylight_group(role, *, fabric=False):
             visible.operation, visible.location = "MULTIPLY", (-120, 0)
             link(lift.outputs[0], visible.inputs[0])
             link(light, visible.inputs[1])
-            fill = mix("Sky fill", (110, 20), (.010, .014, .019, 1), color, 1., "DARKEN")
+            fill = mix("Sky fill", (110, 20), (.0135,)*3 + (1.,), color, 1., "DARKEN")
             color = mix("Reflected light", (120, 370), color, fill, visible.outputs[0], "ADD")
         dark = mix("Shadow tint", (350, 350), color, shade)
         if role == "Costume":
@@ -881,26 +901,20 @@ def _daylight_group(role, *, fabric=False):
             link(mask, scale.inputs[0])
             link(amount, scale.inputs[1])
             amount = scale.outputs[0]
-        sky = mix("Cloth sky tint", (1000, -120), (.010, .013, .019, 1.),
-                  (.022, .025, .026, 1.), light, "MIX")
+        sky = mix("Cloth sky tint", (1000, -120), (.013,)*3 + (1.,),
+                  (.0245,)*3 + (1.,), light, "MIX")
         color = mix("Cloth sky fill", (1210, 350), color, sky, amount, "ADD")
 
         # The painted creases deepen in backlight. The unoccluded side
-        # remains cooler and lighter when the sun moves behind the cloth.
-        def product(a, b, x, y):
-            n = new("ShaderNodeMath")
-            n.operation, n.location = "MULTIPLY", (x, y)
-            _connect(group, a, n.inputs[0])
-            _connect(group, b, n.inputs[1])
-            return n.outputs[0]
-
+        # remains lighter when the sun moves behind the cloth.
         mid = product(amount, window(.14, .30, 0., 1., -800), 1050, -530)
         back = product(mid, entry.outputs["Backlight"], 1240, -530)
         crease = product(back, entry.outputs["Occlusion"], 1450, -530)
-        indirect = mix("Fabric ambient", (1450, -80), (.001, .016, .014, 1.), (0., 0., 0., 1.), light, "MIX")
+        ambient = (.013, .013, .013, 1.)
+        indirect = mix("Fabric ambient", (1450, -80), ambient, (0., 0., 0., 1.), light, "MIX")
         color = mix("Cloth indirect light", (1450, 350), color, indirect, mid, "ADD")
-        color = mix("Cool backlight", (1670, 350), color, (.014, .023, .040, 1.), back, "ADD")
-        color = mix("Occluded folds", (1890, 350), color, (.16, .24, .37, 1.), crease)
+        color = mix("Cloth backlight", (1670, 350), color, (.022,)*3 + (1.,), back, "ADD")
+        color = mix("Occluded folds", (1890, 350), color, (.233,)*3 + (1.,), crease)
     if role == "Hair":
         # DI already mixes the two palettes in sun. In shade both inputs
         # coincide, so retain the painted strokes as a relative attenuation.
@@ -978,9 +992,9 @@ def _daylight_group(role, *, fabric=False):
     rgb.location = (-210, -430)
     link(white.outputs[0], rgb.inputs[0])
     light = _curve(group, rgb.outputs[0], IRRADIANCE, "Scene illumination", (80, -410))
-    if fabric:
-        # The blue sky and the per-channel response can turn white fabric
-        # cyan on undersides. Preserve luminance and strongly colored lights.
+    if role in ("Skin", "Costume"):
+        # Balance the diffuse probe, never the authored palette. Dye value
+        # cannot distinguish a sky cast from a colored lamp.
         hsv = new("ShaderNodeSeparateColor")
         hsv.mode, hsv.location = "HSV", (450, -1000)
         link(light, hsv.inputs[0])
@@ -992,11 +1006,10 @@ def _daylight_group(role, *, fabric=False):
         neutral.inputs["To Min"].default_value = 1.
         neutral.inputs["To Max"].default_value = 0.
         link(hsv.outputs[1], neutral.inputs[0])
-        balance = product(pale.outputs[0], neutral.outputs[0], 870, -1000)
         luma = new("ShaderNodeRGBToBW")
         luma.location = (900, -1230)
         link(light, luma.inputs[0])
-        light = mix("White cloth illumination", (1100, -990), light, luma.outputs[0], balance, "MIX")
+        light = mix("Sky balance", (1100, -990), light, luma.outputs[0], neutral.outputs[0], "MIX")
     if role in ("Lash", "Iris"):
         # Read the diffuse probe before its display compression. A soft
         # transition keeps the eye cards stable as the head turns.
@@ -1130,7 +1143,7 @@ def apply_creation_preview(scene):
             if "_brw_" in name:
                 _preview_material(tree, shader, "Brow", shader.inputs["Base Color"])
             elif name.endswith("_mouth"):
-                _preview_material(tree, shader, "Ink", shader.inputs["Base Color"])
+                _preview_material(tree, shader, "Mouth", shader.inputs["Base Color"])
             else:
                 role = "Skin" if "_skin_" in name else "Costume"
                 _preview_material(tree, shader, role, shader.inputs["Base Color"], palette.inputs[0])

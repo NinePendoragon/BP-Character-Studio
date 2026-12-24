@@ -12,6 +12,7 @@
 !/body_shape.py
 !/character.py
 !/character_actions.py
+!/wardrobe_pose.py
 !/bp_stance.py
 !/bp_commands.py
 !/blender-addons/playback.py
@@ -188,6 +189,10 @@
 !/studio-plugins.ps1
 !/plugin-packages/
 !/plugin-packages/chillbp.json
+!/plugin-packages/bpface.json
+!/plugin-packages/bpface.zip
+!/plugin-packages/bpface/
+!/plugin-packages/bpface/*
 !/plugin-packages/l4d2.json
 !/plugin-packages/l4d2.zip
 !/tools/package_l4d2_plugin.py

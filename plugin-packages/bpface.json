@@ -1,0 +1,14 @@
+{
+  "id": "bpface",
+  "version": "0.2.2",
+  "title": "PluginBPFace",
+  "description": "PluginBPFaceHelp",
+  "entry": "BP-Face-Studio.exe",
+  "sha256": "70156002c868e0bf0575e67396a5a8b9162107975c8f9a59310a0764ecc2e90d",
+  "files": {
+    "BP-Face-Studio.exe": "e38b3e6f02732fc672158975c3e405532eea7fd8b90ac48c8d4e6e131238abc8",
+    "Studio.cs": "e243166998365b7b959186b02833db3cc1df0b0858157d2aa9487f199d36caf4",
+    "README.txt": "c03e12e25197db740d978d2aebbbf73ef1458cedc48d8727d3148d40cab8a354",
+    "package.py": "c37e44ab5f7cb33a8565ffaffa1321453e7d6cb96429041b476377c3178286a7"
+  }
+}

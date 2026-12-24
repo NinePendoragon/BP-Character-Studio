@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BP Character Studio  /  Wardrobe" Width="1220" Height="846" MinWidth="970" MinHeight="645"
+        Title="BP Character Studio  /  Wardrobe" Width="1280" Height="900" MinWidth="970" MinHeight="645"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI, Microsoft YaHei UI, Yu Gothic UI"
         Background="#272632" FontSize="14" Foreground="#FAFAFE" UseLayoutRounding="True">
   <Window.Resources>
@@ -42,7 +42,10 @@
         <Button x:Name="Pack" DockPanel.Dock="Right" Content="{DynamicResource T.RoomPack}" ToolTip="{DynamicResource T.RoomPickPack}"/>
         <TextBlock FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Text="{DynamicResource T.RoomName}"/>
       </DockPanel>
-      <WrapPanel x:Name="Tabs" Grid.Row="1"/>
+      <StackPanel Grid.Row="1">
+        <WrapPanel x:Name="Tabs"/>
+        <UniformGrid x:Name="SockTabs" Rows="1" Visibility="Collapsed" Margin="0,4,0,0"/>
+      </StackPanel>
       <DockPanel Grid.Row="2" Margin="2,10,2,7">
         <Button x:Name="ClearItem" DockPanel.Dock="Right" Content="{DynamicResource T.RoomRemove}"/>
         <Button x:Name="UndoItem" DockPanel.Dock="Right" Content="{DynamicResource T.RoomUndo}"/>
@@ -99,40 +102,120 @@
         </StackPanel>
       </StackPanel>
     </Grid>
-    <Grid Grid.Column="1" ClipToBounds="True" x:Name="Stage">
-      <Grid.Background>
-        <RadialGradientBrush GradientOrigin=".43,.32" RadiusX=".86" RadiusY=".86">
-          <GradientStop Color="#FFF7D1"/><GradientStop Color="#DDC2BC" Offset=".75"/><GradientStop Color="#B59FA9" Offset="1"/>
-        </RadialGradientBrush>
-      </Grid.Background>
-      <Border Margin="0,50,0,56" ClipToBounds="True" Background="Transparent" x:Name="View">
-        <Viewbox Stretch="Uniform">
-          <Grid x:Name="Model" Width="574" Height="756" RenderTransformOrigin=".5,.5">
-          <Grid.RenderTransform><ScaleTransform x:Name="Scale" ScaleX="1" ScaleY="1"/></Grid.RenderTransform>
-            <Image x:Name="Still" RenderOptions.BitmapScalingMode="HighQuality"/>
-            <Viewport3D x:Name="Turn" Visibility="Hidden" IsHitTestVisible="False" ClipToBounds="False">
-              <Viewport3D.Camera>
-                <OrthographicCamera x:Name="Orbit" Width="0.759259259" Position="0,0.135,3"
-                                    LookDirection="0,-0.135,-3" UpDirection="0,1,0" NearPlaneDistance=".1" FarPlaneDistance="8"/>
-              </Viewport3D.Camera>
-              <ModelVisual3D x:Name="Figure"/>
-            </Viewport3D>
-          </Grid>
+    <Grid Grid.Column="1" ClipToBounds="True" x:Name="Stage" Background="#201F2B">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <Viewbox x:Name="Lighting" StretchDirection="DownOnly" Margin="6,8">
+        <StackPanel Orientation="Horizontal">
+          <UniformGrid x:Name="Lights" Rows="1"/>
+          <ComboBox x:Name="Backdrop" MinWidth="108" VerticalAlignment="Center" Padding="6,4" Margin="10,0,3,0"/>
+          <Button x:Name="AimToggle" Content="{DynamicResource T.Aim}"/>
+          <Button x:Name="Picture" Content="{DynamicResource T.RoomImage}"/>
+        </StackPanel>
+      </Viewbox>
+      <Grid Grid.Row="1" Margin="8,0">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border ClipToBounds="True" Background="Transparent" x:Name="View" Focusable="True" FocusVisualStyle="{x:Null}" Cursor="Hand" ToolTipService.IsEnabled="False">
+          <Viewbox Stretch="Uniform">
+            <Grid x:Name="Model" Width="574" Height="756" ClipToBounds="True">
+              <Image x:Name="Still" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
+          </Viewbox>
+        </Border>
+        <Viewbox Grid.Column="0" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,8" x:Name="AimPanel" Visibility="Collapsed">
+          <Border Background="#F12D2B38" Padding="14,10" CornerRadius="12">
+            <StackPanel Width="197">
+              <DockPanel Margin="0,0,0,8">
+                <Button x:Name="AimClose" DockPanel.Dock="Right" Content="×" Padding="6,0" FontSize="17"/>
+                <TextBlock Text="{DynamicResource T.Aim}" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#D6F040"/>
+              </DockPanel>
+              <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="{DynamicResource T.HeadYaw}"/>
+                <TextBlock Text="{Binding ElementName=HeadYaw, Path=Value, StringFormat={}{0:0}°}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="HeadYaw" Minimum="-65" Maximum="65" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+              <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="{DynamicResource T.HeadPitch}"/>
+                <TextBlock Text="{Binding ElementName=HeadPitch, Path=Value, StringFormat={}{0:0}°}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="HeadPitch" Minimum="-40" Maximum="40" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+              <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="{DynamicResource T.HeadRoll}"/>
+                <TextBlock Text="{Binding ElementName=HeadRoll, Path=Value, StringFormat={}{0:0}°}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="HeadRoll" Minimum="-35" Maximum="35" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+              <Button x:Name="HeadReset" Content="{DynamicResource T.HeadReset}" Padding="4,3" Margin="0,5,0,6"/>
+              <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="{DynamicResource T.EyeX}"/>
+                <TextBlock Text="{Binding ElementName=EyeX, Path=Value, StringFormat={}{0:0}°}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="EyeX" Minimum="-15" Maximum="15" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+              <DockPanel Margin="0,4,0,0">
+                <TextBlock Text="{DynamicResource T.EyeY}"/>
+                <TextBlock Text="{Binding ElementName=EyeY, Path=Value, StringFormat={}{0:0}°}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="EyeY" Minimum="-10" Maximum="10" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+              <Button x:Name="EyeReset" Content="{DynamicResource T.EyeReset}" Padding="4,3" Margin="0,5,0,6"/>
+              <TextBlock Text="{DynamicResource T.AimNote}" FontSize="12" Foreground="#CCC9DB" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
         </Viewbox>
-      </Border>
-      <Border VerticalAlignment="Top" HorizontalAlignment="Center" Margin="6,12" Background="#E12A2836" CornerRadius="10" Padding="4">
-        <UniformGrid x:Name="Lights" Rows="1"/>
-      </Border>
-      <Border VerticalAlignment="Bottom" Background="#EA292735" Margin="15,10" CornerRadius="10" Padding="6">
-        <DockPanel>
-          <Button x:Name="Zoom" DockPanel.Dock="Right" Content="1×" Padding="9,4"/>
-          <TextBlock x:Name="AngleLabel" DockPanel.Dock="Right" Width="50" TextAlignment="Center" Text="0°" VerticalAlignment="Center"/>
-          <Button x:Name="Front" Content="↺" Padding="10,3" FontSize="16" ToolTip="{DynamicResource T.RoomFront}"/>
-          <Slider x:Name="Angle" Value="0" Minimum="-180" Maximum="180" TickFrequency="1" Margin="10,0,4,0"/>
-        </DockPanel>
+        <Viewbox x:Name="Insets" Grid.Column="1" StretchDirection="DownOnly" VerticalAlignment="Center" MaxWidth="168">
+          <StackPanel x:Name="Details"/>
+        </Viewbox>
+      </Grid>
+      <Border x:Name="CameraBar" Grid.Row="2" Background="#343240" Margin="10,7" CornerRadius="10" Padding="7">
+        <StackPanel>
+          <DockPanel>
+            <Button x:Name="Zoom" DockPanel.Dock="Right" Content="1×" MinWidth="52" Padding="6,3"/>
+            <Button x:Name="ResetSize" DockPanel.Dock="Right" Content="{DynamicResource T.RoomResetSize}" Margin="0,0,5,0" Padding="7,2"/>
+            <TextBlock x:Name="AngleLabel" DockPanel.Dock="Right" Width="45" TextAlignment="Center" Text="0°" VerticalAlignment="Center"/>
+            <Button x:Name="CoRotate" Content="{DynamicResource T.RoomTogether}" ToolTip="{DynamicResource T.RoomTogetherTip}" Padding="8,2" Margin="0,0,5,0"/>
+            <Button x:Name="Front" Content="↺" Padding="10,2" FontSize="16" ToolTip="{DynamicResource T.RoomFront}"/>
+            <Slider x:Name="Angle" Value="0" Minimum="-180" Maximum="180" IsSnapToTickEnabled="False" Margin="8,0,4,0"/>
+          </DockPanel>
+          <Grid Margin="2,4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="1.6*"/>
+              <ColumnDefinition Width="*"/><ColumnDefinition Width="1.1*"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="Motion" Padding="5,4" MaxDropDownHeight="300" IsTextSearchEnabled="True"
+                      TextSearch.TextPath="Content" VirtualizingPanel.IsVirtualizing="True">
+              <ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ComboBox.ItemsPanel>
+            </ComboBox>
+            <ComboBox Grid.Column="1" x:Name="Expression" Margin="4,0,0,0" Padding="5,4" MaxDropDownHeight="300"/>
+            <ComboBox Grid.Column="2" x:Name="Mouth" Margin="4,0,0,0" Padding="4" MaxDropDownHeight="280"/>
+          </Grid>
+          <DockPanel x:Name="Transport" IsEnabled="False" Margin="2,0,2,5">
+            <Button x:Name="Play" ToolTip="{DynamicResource T.RoomPlay}" Width="38" Height="26" Padding="0" Background="#D6F040">
+              <Grid Width="14" Height="14">
+                <Path x:Name="PlayIcon" Fill="#23242B" Data="M 2,0 L 14,7 2,14 Z"/>
+                <Path x:Name="PauseIcon" Fill="#23242B" Data="M 1,0 H 5 V 14 H 1 Z M 9,0 H 13 V 14 H 9 Z" Visibility="Collapsed"/>
+              </Grid>
+            </Button>
+            <Button x:Name="BackFrame" ToolTip="{DynamicResource T.RoomBackFrame}" Margin="4,2" Width="33" Padding="0">
+              <Path Width="12" Height="12" Fill="White" Data="M 0,0 H 2 V 12 H 0 Z M 12,0 L 3,6 12,12 Z"/>
+            </Button>
+            <Button x:Name="ForwardFrame" ToolTip="{DynamicResource T.RoomForwardFrame}" Width="33" Padding="0">
+              <Path Width="12" Height="12" Fill="White" Data="M 0,0 L 9,6 0,12 Z M 10,0 H 12 V 12 H 10 Z"/>
+            </Button>
+            <TextBlock x:Name="FrameLabel" DockPanel.Dock="Right" MinWidth="84" TextAlignment="Right" VerticalAlignment="Center" Text="1 / 1"/>
+            <Slider x:Name="Moment" Minimum="0" Maximum="0" Value="0" Margin="8,0" TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" VerticalAlignment="Center" ToolTip="{DynamicResource T.RoomTime}"/>
+          </DockPanel>
+          <Viewbox StretchDirection="DownOnly">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="{DynamicResource T.RoomDetail}" Foreground="#C6C3D2" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <StackPanel x:Name="DetailSwitches" Orientation="Horizontal"/>
+              <ComboBox x:Name="PhotoSize" VerticalAlignment="Center" Margin="5,0" Padding="5,4"
+                        ToolTip="{DynamicResource T.RoomSizeHint}"/>
+              <Button x:Name="Photo" Content="{DynamicResource T.RoomPhoto}" Background="#D6F040" Foreground="#23242B" FontWeight="SemiBold"/>
+            </StackPanel>
+          </Viewbox>
+        </StackPanel>
       </Border>
     </Grid>
-    <Border Grid.Row="1" Grid.ColumnSpan="2" Background="#1A1924" Padding="22,10">
+    <Border x:Name="Bottom" Grid.Row="1" Grid.ColumnSpan="2" Background="#1A1924" Padding="22,10">
       <StackPanel>
         <DockPanel>
           <Button x:Name="Vrc" DockPanel.Dock="Right" Background="#D6F040" Foreground="#23242B" FontWeight="SemiBold" Padding="16,9" Content="{DynamicResource T.RoomVrc}"/>

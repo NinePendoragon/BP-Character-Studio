@@ -59,33 +59,39 @@ class HairPreviewTests(unittest.TestCase):
         finally:
             bpy.data.materials.remove(mat)
 
-    def test_white_cloth_balance_uses_weakest_dye_channel_and_light_saturation(self):
+    def test_skin_balances_cool_illumination_without_desaturating_the_palette(self):
         from toon_lighting import _daylight_group
 
-        cloth = _daylight_group("Costume", fabric=True)
-        nodes = {n.label: n for n in cloth.nodes}
-        pale = nodes["Pale cloth"]
-        self.assertAlmostEqual(pale.inputs["From Min"].default_value, .49)
-        self.assertAlmostEqual(pale.inputs["From Max"].default_value, .82)
-        floor = pale.inputs[0].links[0].from_node
-        pair = floor.inputs[0].links[0].from_node
-        self.assertEqual((pair.operation, floor.operation), ("MINIMUM", "MINIMUM"))
-        channels = [i.links[0].from_socket for i in (*pair.inputs[:2], floor.inputs[1])]
-        self.assertEqual([x.name for x in channels], ["Red", "Green", "Blue"])
-        self.assertTrue(all(x.node.inputs[0].links[0].from_socket.name == "Albedo" for x in channels))
-        top = nodes["Height tint"].inputs[2].links[0].from_node
-        self.assertEqual(top.inputs[0].links[0].from_node, pale)
-        self.assertEqual(len(set(top.inputs[2].default_value[:3])), 1)
+        nodes = {n.label: n for n in _daylight_group("Skin").nodes}
         sky = nodes["Scene light"].inputs[2].links[0].from_node
-        self.assertEqual(sky.inputs[2].links[0].from_node.type, "RGBTOBW")
-        gate = sky.inputs[0].links[0].from_node
-        self.assertEqual(gate.operation, "MULTIPLY")
-        self.assertEqual(gate.inputs[0].links[0].from_node, pale)
-        neutral = gate.inputs[1].links[0].from_node
-        saturation = neutral.inputs[0].links[0].from_socket
-        self.assertEqual(saturation.node.mode, "HSV")
-        self.assertEqual(saturation, saturation.node.outputs[1])
+        self.assertEqual(sky, nodes["Sky balance"])
+        light = nodes["Scene illumination"]
+        self.assertEqual(sky.inputs[1].links[0].from_node, light)
+        luma = sky.inputs[2].links[0].from_node
+        self.assertEqual(luma.type, "RGBTOBW")
+        self.assertEqual(luma.inputs[0].links[0].from_node, light)
+        neutral = sky.inputs[0].links[0].from_node
+        self.assertEqual(neutral, nodes["Neutral sky"])
         self.assertAlmostEqual(neutral.inputs["To Max"].default_value, 0.)
+
+    def test_balance_is_independent_of_dye_detail_and_body_region(self):
+        from toon_lighting import _daylight_group
+
+        for role, fabric in (("Skin", False), ("Costume", False), ("Costume", True)):
+            nodes = {n.label: n for n in _daylight_group(role, fabric=fabric).nodes}
+            sky = nodes["Scene light"].inputs[2].links[0].from_node
+            self.assertEqual(sky, nodes["Sky balance"])
+            self.assertEqual(sky.inputs[0].links[0].from_node, nodes["Neutral sky"])
+            saturation = nodes["Neutral sky"].inputs[0].links[0].from_socket
+            self.assertEqual(saturation.node.mode, "HSV")
+            self.assertEqual(saturation, saturation.node.outputs[1])
+            self.assertEqual(saturation.node.inputs[0].links[0].from_node, nodes["Scene illumination"])
+            for label in ("Height tint", "Sky fill", "Cloth sky tint", "Fabric ambient",
+                          "Cloth backlight", "Occluded folds"):
+                if label in nodes:
+                    for socket in nodes[label].inputs[1:3]:
+                        if not socket.is_linked:
+                            self.assertEqual(len(set(socket.default_value[:3])), 1, label)
 
     def test_warm_key_follows_lamp_data_without_script_execution(self):
         import bpy
@@ -314,8 +320,32 @@ class HairPreviewTests(unittest.TestCase):
                                              ["Red", "Blue"])
                         finally:
                             bpy.data.node_groups.remove(tree)
+                mat = bpy.data.materials.new("sample_socks")
+                mat["bp_sock_side"] = "sockL"
+                mat.use_nodes = True
+                try:
+                    with patch("toon_lighting.avatar_family", return_value="Stockings"), \
+                            patch("materials.material_scalar", return_value=.5):
+                        upper_shadow_detail(mat.node_tree, {"Packed detail": path,
+                                            "Base Color": Path("Default_white_D.tga")}, mat.name, "Col")
+                    mask = mat.node_tree.nodes[DETAIL].inputs[0].links[0].from_node
+                    self.assertEqual(mask.operation, "MAXIMUM")
+                    self.assertEqual(mask.inputs[1].links[0].from_node.attribute_name, "bp_stocking_waist")
+                finally:
+                    bpy.data.materials.remove(mat)
             finally:
                 bpy.data.images.remove(loaded)
+
+    def test_mouth_keeps_tongue_midtones_and_dark_cavity_separate_from_cloth(self):
+        from toon_lighting import _daylight_group
+        mouth = _daylight_group("Mouth")
+        self.assertNotEqual(mouth, _daylight_group("Costume"))
+        curve = next(n for n in mouth.nodes if n.label == "Daylight response")
+        sample = lambda x: curve.mapping.evaluate(curve.mapping.curves[3], x)
+        self.assertTrue(.009 < sample(.05) < .024)
+        self.assertTrue(.11 < sample(.205) < .15)
+        self.assertTrue(.30 < sample(.35) < .35)
+        self.assertTrue(.72 < sample(.86) < .78)
 
     def test_cloth_sky_fill_is_independent_of_legacy_and_skin_groups(self):
         from toon_lighting import _daylight_group
@@ -327,18 +357,18 @@ class HairPreviewTests(unittest.TestCase):
         for group in (legacy, _daylight_group("Skin"), _daylight_group("Hair")):
             self.assertFalse(any(n.label == "Cloth sky fill" for n in group.nodes))
         nodes = {n.label: n for n in cloth.nodes}
-        chain = ("Cloth sky fill", "Cloth indirect light", "Cool backlight", "Occluded folds", "Scene light")
+        chain = ("Cloth sky fill", "Cloth indirect light", "Cloth backlight", "Occluded folds", "Scene light")
         for before, after in zip(chain, chain[1:]):
             self.assertEqual(nodes[after].inputs[1].links[0].from_node, nodes[before])
         crease = nodes["Occluded folds"].inputs[0].links[0].from_node
         self.assertEqual(crease.inputs[1].links[0].from_socket.name, "Occlusion")
-        back = nodes["Cool backlight"].inputs[0].links[0].from_node
+        back = nodes["Cloth backlight"].inputs[0].links[0].from_node
         self.assertEqual(crease.inputs[0].links[0].from_node, back)
         self.assertEqual(back.inputs[1].links[0].from_socket.name, "Backlight")
         tint = nodes["Cloth sky tint"]
         self.assertEqual(tint.inputs[0].links[0].from_socket.name, "Light")
-        np.testing.assert_allclose(tint.inputs[1].default_value[:3], (.010, .013, .019))
-        np.testing.assert_allclose(tint.inputs[2].default_value[:3], (.022, .025, .026))
+        np.testing.assert_allclose(tint.inputs[1].default_value[:3], (.013,)*3)
+        np.testing.assert_allclose(tint.inputs[2].default_value[:3], (.0245,)*3)
         limits = [(n.inputs["From Min"].default_value, n.inputs["From Max"].default_value,
                    n.inputs["To Min"].default_value, n.inputs["To Max"].default_value)
                   for n in cloth.nodes if n.type == "MAP_RANGE" and n.interpolation_type == "SMOOTHSTEP"
@@ -491,8 +521,10 @@ class ShadowTableTests(unittest.TestCase):
         for name, special, palette, role in (
             ("M_CH_skin_F000_fac_000.002", "", True, "Skin"),
             ("M_CH_F000_bdu_test", "", True, "Costume"),
+            ("M_CH_F000_udp_vst_001_01.001", "", True, "Costume"),
+            ("M_CH_F000_udu_vst_001_01", "", True, "Costume"),
             ("M_CH_cmn_brw_000.001", "", True, "Brow"),
-            ("M_CH_F000_mouth.002", "", True, "Ink"),
+            ("M_CH_F000_mouth.002", "", True, "Mouth"),
             ("Iris", "BP iris diffuse", False, "Iris"),
             ("Lashes", "Filtered eyelash coverage", False, "Lash"),
             ("Pony", "Hair palette under scene lighting", False, "Hair"),
@@ -517,7 +549,7 @@ class ShadowTableTests(unittest.TestCase):
                 mesh = MagicMock(type="MESH")
                 mesh.data.materials = [mat, mat]
                 with patch("toon_lighting._preview_material") as output:
-                    output.side_effect = lambda *args: setattr(tree.nodes, "active", shader)
+                    output.side_effect = lambda *args, **kwargs: setattr(tree.nodes, "active", shader)
                     apply_creation_preview(SimpleNamespace(objects=[mesh]))
                     if role is None:
                         output.assert_not_called()
@@ -526,6 +558,7 @@ class ShadowTableTests(unittest.TestCase):
                         self.assertEqual(output.call_args.args[2], role)
                         if role in {"Skin", "Costume"}:
                             self.assertIs(output.call_args.args[4], mix.inputs[0])
+                            self.assertNotIn("inner", output.call_args.kwargs)
                     self.assertIs(tree.nodes.active, tex)
 
     def test_lookup_knots_and_achromatic_value_offset(self):
@@ -603,6 +636,33 @@ class ShadowTableTests(unittest.TestCase):
                              (sky.outputs[0], visible.inputs[1]), (visible.outputs[0], background.inputs["Color"])):
             tree.links.new.assert_any_call(source, dest)
         self.assertEqual(background.inputs["Strength"].default_value, .8)
+
+    def test_shared_specular_texture_keeps_cooked_space_regardless_of_material_order(self):
+        import materials
+        from types import SimpleNamespace
+
+        # Assign skin to each of the two set entries in turn. Both nodes
+        # receive the very same image through Blender's check_existing.
+        first, second = MagicMock(), MagicMock()
+        image = MagicMock()
+        obj = MagicMock(type="MESH")
+        obj.get.return_value = "shoes"
+        obj.data.materials = [first, second]
+        api = MagicMock()
+        api.context.scene.objects = [obj]
+        api.data.images.load.return_value = image
+        for skin, sock in ((first, second), (second, first)):
+            skin.name, sock.name = "M_CH_skin_F000_bdl_000", "M_CH_F000_sho_socks"
+            for mat in (skin, sock):
+                mat.node_tree.nodes = [MagicMock(type="BSDF_PRINCIPLED"),
+                                       SimpleNamespace(type="TEX_IMAGE", image=image)]
+            with patch.dict("sys.modules", bpy=api), patch("materials.attach_specular"), \
+                 patch("materials.material_chain", return_value=()), \
+                 patch("materials.textures", return_value={"Specular mask": "shared.tga"}), \
+                 patch("toon_lighting.avatar_family", return_value="Skin"):
+                for expected in ("sRGB", "Non-Color"):
+                    materials.apply(skin_mask_space=lambda path: expected)
+                    self.assertEqual(image.colorspace_settings.name, expected)
 
     def test_skin_mask_honors_package_srgb_and_the_texture_default(self):
         from tempfile import TemporaryDirectory

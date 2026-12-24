@@ -299,8 +299,7 @@ def sock_sources(exe, cache, pak, sex):
     return keys
 
 
-# Original female meshes whose stocking triangles span both hips. MODs
-# are checked against their actual topology when selected.
+# Catalogue badges for original tights. Actual cuts use mesh geometry.
 JOINED_SOCKS = {
     "bdl_drs_004_03", "bdl_drs_004_06", "bdl_wnt_001_02", "bdl_wnt_001_05",
     "bdu_spf_002_03", "bdu_spf_002_06", "bdu_mnt_000_00",
@@ -310,9 +309,14 @@ NO_SOCK_SURFACE = {"bdl_idd_001_04"}
 
 
 def sock_kind(slot, key, variant, modified):
-    if not modified and variant.startswith("F") and key in JOINED_SOCKS | NO_SOCK_SURFACE:
+    if slot not in ("upper", "lower"):
         return None
-    return {"upper": "attached", "lower": "separate"}.get(slot)
+    if not modified and variant.startswith("F"):
+        if key in NO_SOCK_SURFACE:
+            return None
+        if key in JOINED_SOCKS:
+            return "tights"
+    return "separate"
 
 
 def equipped(a, categories):
@@ -372,20 +376,26 @@ def wardrobe_items(packages, categories, metadata, variant, stockings, owners, l
                 name = labels["RoomNone"][language]
         garment = dict(key=key, name=name, icon=icon or base_icon, color=dye, material=mat,
                        mod=" / ".join(mods), occupies=occupied)
+        if slot == "underwear_upper":
+            # Only whole sets are user-selectable. The upper CP is resolved
+            # when the torso is visible, including its matching material ID.
+            continue
+        if slot == "underwear":
+            upper = keys.get("udu_" + key[4:])
+            if upper:
+                garment["mod"] = " / ".join(dict.fromkeys([*mods, *mod_owners(packages[upper], owners)]))
         if slot == "ear":
             items.extend(dict(garment, slot="ear"+side) for side in SIDES)
         else:
             items.append(dict(garment, slot=slot))
         if slot in ("upper", "lower") and cp.casefold().removeprefix("cp_ch_") in stockings and not mat and not dye:
-            # Worn one-piece stockings stay dye-only. Independent pairs
-            # display the source garment without equipping the garment itself.
             kind = sock_kind(slot, key, variant, mods)
             if kind:
                 attached.append(key)
-            if kind == "separate":
+                badge = "RoomTights" if kind == "tights" else "RoomSuitSock" if slot == "upper" else "RoomSock"
                 for side in SIDES:
-                    items.append(dict(garment, slot="sock"+side, occupies=[], sourceName=name,
-                                      name=labels["RoomSock"][language] + " · " + name))
+                    items.append(dict(garment, slot="sock"+side, occupies=[], sourceName=name, badge=badge,
+                                      name=labels[badge][language] + " · " + name))
     return items, attached
 
 
@@ -465,6 +475,10 @@ def compose(original, changes, categories, allowed):
             a[slot] = dict(a[slot], parts_name=key)
         else:
             a[slot] = part
+    if "underwear" in changes:
+        # Discard stale overrides from older split selections. base_layers
+        # derives the top from the set only when the outfit needs its torso.
+        a.pop("underwear_upper", None)
     if not updates:
         return a
     # Preserve unrelated accessories, including their slot numbers and cloth chains.
@@ -531,10 +545,28 @@ LIGHTS = ((.56, (.50, .70, 1.36)), (.81, (1., .78, 1.06)), (1., (1., 1., 1.)),
           (.98, (1.15, .81, .75)), (.89, (.65, 1.02, 1.36)))
 
 
-def preview(body, dest, light, angle):
-    import bpy
+def set_light(scene, light, heading=0):
     import math
-    from mathutils import Vector
+    import bpy
+    power, rgb = LIGHTS[light]
+    # Work in character space. Co-rotating the actor and camera is the
+    # inverse rotation of the stage sun, with no need to reskin the mesh.
+    for lamp in scene.objects:
+        if lamp.type == "LIGHT" and lamp.data.type == "SUN":
+            lamp.data.energy = 4.5 * power
+            if "bp_room_yaw" not in lamp:
+                lamp["bp_room_yaw"] = lamp.rotation_euler.z
+            lamp.rotation_euler.z = lamp["bp_room_yaw"] - math.radians(heading)
+    settings = scene.view_settings
+    settings.use_curve_mapping = light != 2
+    if light != 2:
+        settings.curve_mapping.white_level = tuple(1/(v*power) for v in rgb)
+        settings.curve_mapping.update()
+
+
+def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0):
+    import bpy
+    from wardrobe_turn import camera_distance, neutral_frame, orbit
     scene = bpy.context.scene
     if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
         scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
@@ -544,31 +576,21 @@ def preview(body, dest, light, angle):
         scene.collection.objects.link(camera)
         scene.camera = camera
     camera.data.type = "ORTHO"
-    visible = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    points = [visible.matrix_world @ Vector(p) for p in visible.bound_box]
-    center = sum(points, Vector()) / len(points)
-    height = max(v.z for v in points)-min(v.z for v in points)
-    if height <= 0:
-        raise ValueError("角色高度无效")
-    camera.data.ortho_scale = height * 1.12
-    rad = math.radians(angle)
-    camera.location = center + Vector((math.sin(rad), -math.cos(rad), .045)) * (height * 3)
-    camera.rotation_euler = (center-camera.location).to_track_quat('-Z','Y').to_euler()
-    power, rgb = LIGHTS[light]
-    for sun in bpy.data.lights:
-        if sun.type == "SUN":
-            sun.energy = 4.5 * power
-    settings = scene.view_settings
-    settings.use_curve_mapping = light != 2
-    if light != 2:
-        settings.curve_mapping.white_level = tuple(1/(v*power) for v in rgb)
-        settings.curve_mapping.update()
+    if not (.5 <= zoom <= 5 and all(-2 <= v <= 2 for v in pan) and -180 <= angle <= 180
+            and -180 <= heading <= 180 and -87 <= pitch <= 82):
+        raise ValueError("相机参数超出范围")
+    frame = frame or neutral_frame(body)
+    target, axes, span = orbit(frame, angle - heading, zoom, pan, pitch)
+    camera.data.ortho_scale = span
+    camera.matrix_world = axes.to_4x4()
+    camera.location = target + axes.col[2] * camera_distance(frame[3], span)
+    set_light(scene, light, heading)
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGBA'
     scene.render.film_transparent = True
     scene.render.resolution_percentage = 100
-    scene.render.resolution_x, scene.render.resolution_y = 574, 756
-    scene.eevee.taa_render_samples = 4
+    scene.render.resolution_x, scene.render.resolution_y = 574 * scale, 756 * scale
+    scene.eevee.taa_render_samples = {1: 4, 2: 8, 3: 16}[scale]
     scene.render.use_high_quality_normals = True
     scene.render.filepath = str(dest)
     if 'FINISHED' not in bpy.ops.render.render(write_still=True):
@@ -611,13 +633,24 @@ def dye_changes(before, after):
     return changes
 
 
-def worker(source, folder, index, digest, language):
+def window_context():
+    from contextlib import nullcontext
+    if not os.environ.get("BP_ROOM_VIEW"):
+        return nullcontext()
+    import bpy
+    return bpy.context.temp_override(window=bpy.context.window_manager.windows[0])
+
+
+def worker(source, folder, index, digest, language, live=None):
     import character
     import traceback
     from paths import STUDIO_HOME, quality_notes
     from studio_progress import progress
     os.environ.update(BP_ACCESSORIES="1", BP_EXPORT_VRC="0", BP_GAME_ACTIONS="0")
     from save_colors import refresh_fabric
+    from wardrobe_pose import PhotoPose, expressions, motion_index, MOUTH_NAMES
+    faces, weights = expressions(language)
+    motions, packages = {}, {}
     recipes = {}
     original, identity = read_character(source, index, digest)
 
@@ -628,18 +661,29 @@ def worker(source, folder, index, digest, language):
         allowed = {(i["slot"], i["key"], i["material"]) for i in data["items"]}
         allowed.update(("sock"+side, key, 0) for side in SIDES for key in data["attached"])
         allowed.update((k, v["parts_name"], v.get("parts_material_id", 0)) for k, v in data["current"].items())
+        data["faces"] = faces
+        data["mouths"] = {key: names[language] for key, names in MOUTH_NAMES.items()}
         (folder/"catalog.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
         return data, categories, allowed
 
     info, categories, allowed = load_catalog()
     event("ready")
-    last, body = None, None
-    for line in sys.stdin:
+    last, body, full_quality = None, None, False
+    frame = None  # Shared across costume rebuilds, poses and HD photos for this character.
+    for line in live.commands() if live else sys.stdin:
         try:
             request = json.loads(line)
             action = request["action"]
             if action == "close":
                 return
+            if action == "motions":
+                try:
+                    motions, packages = motion_index(original.get("gender"), language)
+                except (OSError, ValueError):
+                    traceback.print_exc()
+                    motions, packages = {}, {}
+                event("motions", items=motions)
+                continue
             if action == "metadata":
                 from urllib.parse import unquote
                 updated = load_catalog(unquote(request["folder"]))
@@ -652,34 +696,73 @@ def worker(source, folder, index, digest, language):
             appearance["studio_extend_socks"] = request.get("extend", info["extend"]) is True
             base = source.stem.split("-wardrobe")[0].split("-outline")[0]
             stem = re.sub(r"[^\w-]", "_", base[:24]).rstrip("-") + "-wardrobe"
-            if action == "preview":
+            if action in ("preview", "photo"):
                 os.environ["BP_GAME_ACTIONS"] = "0"
-                rebuilt = appearance != last
+                take, face = request.get("take", ""), request.get("face", "")
+                if (take and take not in motions) or (face and face != "@motion" and face not in faces):
+                    raise ValueError("动作或表情不在当前列表")
+                mouth = request.get("mouth", "")
+                if mouth and mouth not in MOUTH_NAMES:
+                    raise ValueError("未知的嘴型")
+                state = (packages[take] if take else "", face, mouth)
+                camera = {k: float(request[k]) for k in ("pitch", "heading") if k in request}
+                photo = action == "photo"
+                hd = photo and request.get("hd", True)
+                # Keep the full-resolution scene between shutter presses, including
+                # camera changes and new poses. Dye recipes only belong to fast previews.
+                rebuilt = appearance != last or (hd and not full_quality)
                 if rebuilt:
                     changed = dye_changes(last, appearance)
                     last = None
-                    if refresh_fabric(appearance, changed, recipes):
+                    if not hd and refresh_fabric(appearance, changed, recipes):
                         print("Updated dye images:", sorted(changed), flush=True)
                     else:
                         recipes.clear()
-                        body = character.export_character(appearance, stem, preview_dyes=recipes)
+                        if live:
+                            live.reset()
+                        full_quality = hd
+                        pose = PhotoPose()
+                        pose.frame = frame
+                        body = character.export_character(appearance, stem, room_pose=pose,
+                                                          preview_dyes=None if hd else recipes)
+                        frame = pose.frame
                     last = appearance
-                progress("生成角色头像")
-                preview(body, folder/"preview.png", int(request["light"]), float(request["angle"]))
-                turntable = None
-                if rebuilt:
-                    try:
-                        from wardrobe_turn import write_turntable
-                        write_turntable(body, folder/"turn.bin")
-                        turntable = True
-                    except Exception:
-                        turntable = False
-                        traceback.print_exc()  # The full preview remains available.
-                hidden = json.loads(body["bp_room_occupied"])
-                event("preview", turn=turntable, warnings=sorted(quality_notes), hidden=hidden,
-                      sock=outfit_sock(appearance, hidden, allowed))
+                with window_context():
+                    posed = pose.configure(body, state, weights, int(request.get("frame", 0)))
+                    if "aim" in request:
+                        posed = pose.set_aim(body, request["aim"]) or posed
+                progress("RoomRendering" if action != "preview" else "生成角色头像")
+                with window_context():
+                    if photo:
+                        # Blender 4.4 invalidates viewport GPU state during
+                        # still renders. Keep the scene and discard its buffers.
+                        if live:
+                            live.release_buffers()
+                            live.keys.pop("light", None)
+                        preview(body, folder/"photo.png", int(request["light"]), float(request["angle"]),
+                                zoom=request["zoom"], pan=request["pan"], scale=3 if hd else 2, frame=frame, **camera)
+                    if live and not live.failed and (rebuilt or posed or live.body is None):
+                        try:
+                            live.pose = pose
+                            live.bind(body, frame)
+                        except Exception:
+                            traceback.print_exc()
+                            live.failed = True
+                    if not photo and (not live or live.failed):
+                        preview(body, folder/"preview.png", int(request["light"]), float(request["angle"]),
+                                zoom=request.get("zoom", 1), pan=request.get("pan", (0, 0)), frame=frame, **camera)
+                if photo:
+                    event("photo", live=bool(live and not live.failed), warnings=sorted(quality_notes))
+                else:
+                    hidden = json.loads(body["bp_room_occupied"])
+                    event("preview", live=bool(live and not live.failed),
+                          frames=pose.count, rate=pose.rate, sourceFrames=pose.source_count,
+                          anchors=list(live.targets) if live else [], warnings=sorted(quality_notes),
+                          hidden=hidden, sock=outfit_sock(appearance, hidden, allowed))
             elif action in ("blend", "vrc"):
                 last, body = None, None
+                if live:
+                    live.reset()
                 recipes.clear()
                 actions = request.get("actions") is True
                 os.environ["BP_GAME_ACTIONS"] = "1" if actions else "0"
@@ -687,7 +770,8 @@ def worker(source, folder, index, digest, language):
                 notes = sorted(quality_notes)
                 if action == "vrc":
                     from vrc.studio_export import export_package
-                    model, extra = export_package(model, actions, output=STUDIO_HOME/"output")
+                    with window_context():
+                        model, extra = export_package(model, actions, output=STUDIO_HOME/"output")
                     notes.extend(extra)
                 event("saved", path=str(model), warnings=notes)
             else:
@@ -705,7 +789,20 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8", errors="backslashreplace", line_buffering=True)
     try:
         src, folder, index, digest, language = sys.argv[sys.argv.index("--")+1:]
-        worker(Path(src).resolve(), Path(folder).resolve(), int(index), digest or None, int(language))
+        live = None
+        if os.environ.get("BP_ROOM_VIEW"):
+            from wardrobe_turn import LiveView, hide_window
+            hide_window()
+            live = LiveView(os.environ["BP_ROOM_VIEW"])
+        try:
+            worker(Path(src).resolve(), Path(folder).resolve(), int(index), digest or None, int(language), live)
+        finally:
+            if live:
+                live.close()
+                import bpy
+                with window_context():
+                    bpy.context.preferences.edit.undo_steps = 0
+                    bpy.ops.wm.quit_blender()
     except Exception as exc:
         traceback.print_exc()
         event("error", message=str(exc))
