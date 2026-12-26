@@ -73,16 +73,12 @@ def surface_palette(tree, mask, ramp, mapping, inks, shadows, switches, patterne
         delta = math_node("SUBTRACT", "Height relative to gradient", pos.outputs["Z"], center, -1440, 960)
         fraction = math_node("DIVIDE", "Saved gradient range", delta, span, -1240, 960)
         v = math_node("ADD", "Gradient V", fraction, 0.5, -1040, 960)
-        uv = node("ShaderNodeCombineXYZ", "Game gradient coordinates")
-        uv.location = (-640, 620)
-        uv.inputs["X"].default_value = 0.5
         if patterned:
             # The original glTF X,Z plane corresponds to Blender X,-Y.
             forward = math_node("MULTIPLY", "Bind forward", pos.outputs["Y"], -1, -1440, 400)
             angle = math_node("ARCTAN2", "Angle around head", pos.outputs["X"], forward, -1240, 480)
             turn = math_node("MULTIPLY_ADD", "Angle to wrapped U", angle, mapping.angle_scale, -1040, 480)
             turn.node.inputs[2].default_value = mapping.angle_bias
-            tree.links.new(turn, uv.inputs["X"])
             # Wrap U at the back of the head, extend the end texels in V.
             limit = node("ShaderNodeClamp", "Gradient end texels")
             limit.location = (-840, 960)
@@ -91,16 +87,42 @@ def surface_palette(tree, mask, ramp, mapping, inks, shadows, switches, patterne
             limit.inputs["Max"].default_value = 1 - half
             tree.links.new(v, limit.inputs["Value"])
             v = limit.outputs[0]
-        tree.links.new(v, uv.inputs["Y"])
-        curve = node("ShaderNodeTexImage", "Game gradient curve")
-        curve.location = (-450, 620)
-        curve.image = ramp
-        curve.extension = "REPEAT" if patterned else "EXTEND"
-        curve.interpolation = "Linear"
-        tree.links.new(uv.outputs[0], curve.inputs["Vector"])
+
+        def sample(u, y):
+            uv = node("ShaderNodeCombineXYZ", "Game gradient coordinates")
+            uv.location = (-640, y)
+            if u is None:
+                uv.inputs["X"].default_value = 0.5
+            else:
+                tree.links.new(u, uv.inputs["X"])
+            tree.links.new(v, uv.inputs["Y"])
+            curve = node("ShaderNodeTexImage", "Game gradient curve")
+            curve.location = (-450, y)
+            curve.image = ramp
+            curve.extension = "REPEAT" if patterned else "EXTEND"
+            curve.interpolation = "Linear"
+            tree.links.new(uv.outputs[0], curve.inputs["Vector"])
+            return curve.outputs["Color"]
+
+        color = sample(turn if patterned else None, 620)
+        if patterned and mapping.repeat % 1 == 0:
+            # atan2 jumps by a full turn at the nape. Even with REPEAT,
+            # implicit derivatives there select a blurred mip for a pixel pair.
+            # Move the cut to the front for the rear sample. Select *after*
+            # filtering so neither sample uses derivatives across its own cut.
+            negative = math_node("LESS_THAN", "Negative hair angle", angle, 0, -1240, 220)
+            shift = math_node("MULTIPLY", "Whole pattern periods", negative, mapping.repeat, -1040, 220)
+            rear = math_node("SUBTRACT", "Continuous rear U", turn, shift, -840, 220)
+            behind = math_node("GREATER_THAN", "Back of head", pos.outputs["Y"], 0, -640, -80)
+            select = node("ShaderNodeMixRGB", "Hair pattern hemisphere")
+            select.location = (-100, 620)
+            tree.links.new(behind, select.inputs[0])
+            tree.links.new(color, select.inputs[1])
+            tree.links.new(sample(rear, 220), select.inputs[2])
+            color = select.outputs[0]
         red = node("ShaderNodeSeparateColor", "Gradient red")
-        red.location = (-150, 620)
-        tree.links.new(curve.outputs["Color"], red.inputs[0])
+        red.location = (100, 620)
+        tree.links.new(color, red.inputs[0])
     ids = node("ShaderNodeTexImage", "Hair ID mask")
     ids.image = mask
     channels = node("ShaderNodeSeparateColor", "Authored hair regions")

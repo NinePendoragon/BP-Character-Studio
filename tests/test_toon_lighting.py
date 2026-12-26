@@ -11,6 +11,40 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
 class HairPreviewTests(unittest.TestCase):
+    def test_pattern_filters_each_hemisphere_before_selecting_the_color(self):
+        import bpy
+        from hair_gradient import HairGradient
+        from hair_shader import surface_palette
+
+        ramp = bpy.data.images.new("Hair test pattern", width=32, height=32)
+        self.addCleanup(bpy.data.images.remove, ramp)
+        colors = [(1, 1, 1)] * 4
+        for patterned, repeat in ((False, 4), (True, 1), (True, 2), (True, 4), (True, 1.5)):
+            with self.subTest(patterned=patterned, repeat=repeat):
+                tree = bpy.data.node_groups.new("Hair test", "ShaderNodeTree")
+                self.addCleanup(bpy.data.node_groups.remove, tree)
+                mapping = HairGradient(170, 15, repeat=repeat, offset=.125)
+                surface_palette(tree, ramp, ramp, mapping, colors, colors, (0,)*4, patterned)
+                textures = [n for n in tree.nodes if n.label == "Game gradient curve"]
+                if not patterned or repeat % 1:
+                    self.assertEqual(len(textures), 1)
+                    continue
+                self.assertEqual(len(textures), 2)
+                red = next(n for n in tree.nodes if n.label == "Gradient red")
+                mix = red.inputs[0].links[0].from_node
+                self.assertEqual(mix.inputs[0].links[0].from_node.operation, "GREATER_THAN")
+                for i, texture in enumerate(textures, 1):
+                    self.assertEqual(mix.inputs[i].links[0].from_node, texture)
+                    self.assertEqual(texture.extension, "REPEAT")
+                front, rear = [n.inputs["Vector"].links[0].from_node for n in textures]
+                self.assertEqual(front.inputs["Y"].links[0].from_socket, rear.inputs["Y"].links[0].from_socket)
+                unwrap = rear.inputs["X"].links[0].from_node
+                self.assertEqual(unwrap.operation, "SUBTRACT")
+                self.assertEqual(unwrap.inputs[0].links[0].from_socket, front.inputs["X"].links[0].from_socket)
+                shift = unwrap.inputs[1].links[0].from_node
+                self.assertEqual(shift.inputs[1].default_value, repeat)
+                self.assertEqual(shift.inputs[0].links[0].from_node.operation, "LESS_THAN")
+
     def test_iris_preview_keeps_authored_glint_and_pupil_contrast(self):
         import bpy
         from toon_lighting import _preview_material
@@ -77,7 +111,7 @@ class HairPreviewTests(unittest.TestCase):
     def test_balance_is_independent_of_dye_detail_and_body_region(self):
         from toon_lighting import _daylight_group
 
-        for role, fabric in (("Skin", False), ("Costume", False), ("Costume", True)):
+        for role, fabric in (("Skin", False), ("Costume", False), ("Costume", True), ("Hair", False)):
             nodes = {n.label: n for n in _daylight_group(role, fabric=fabric).nodes}
             sky = nodes["Scene light"].inputs[2].links[0].from_node
             self.assertEqual(sky, nodes["Sky balance"])
@@ -113,6 +147,39 @@ class HairPreviewTests(unittest.TestCase):
         finally:
             bpy.data.node_groups.remove(group)
             bpy.data.lights.remove(sun)
+
+    def test_room_sun_matches_export_driver_at_each_heading(self):
+        import bpy
+        from toon_lighting import ROOM_SUN, _sun_direction
+        from wardrobe import turn_sun
+
+        scene = bpy.data.scenes.new("Room yaw")
+        light = bpy.data.lights.new("Room key", "SUN")
+        lamp = bpy.data.objects.new("Room key", light)
+        scene.collection.objects.link(lamp)
+        lamp.rotation_euler = (.74, 0., 1.17)
+        room = bpy.data.node_groups.new("Room light", "ShaderNodeTree")
+        saved = bpy.data.node_groups.new("Export light", "ShaderNodeTree")
+        try:
+            driver = _sun_direction(scene, saved, lamp, False)
+            self.assertEqual(driver.node.type, "VECTOR_ROTATE")
+            self.assertEqual(len(saved.animation_data.drivers), 3)
+            self.assertNotIn(ROOM_SUN, scene)
+            vector = _sun_direction(scene, room, lamp, True)
+            self.assertEqual(vector.node.attribute_type, "VIEW_LAYER")
+            self.assertEqual(vector.node.attribute_name, ROOM_SUN)
+            self.assertIsNone(room.animation_data)
+            initial = tuple(scene[ROOM_SUN])
+            for yaw in (90, -179, 180, -61, 0):
+                turn_sun(scene, yaw)
+                np.testing.assert_allclose(scene[ROOM_SUN], lamp.rotation_euler.to_matrix().col[2], atol=1e-6)
+            np.testing.assert_allclose(scene[ROOM_SUN], initial, atol=1e-6)
+        finally:
+            for group in (room, saved):
+                bpy.data.node_groups.remove(group)
+            bpy.data.objects.remove(lamp, do_unlink=True)
+            bpy.data.lights.remove(light)
+            bpy.data.scenes.remove(scene)
 
     def test_hair_transition_keeps_center_in_daylight_and_warm_fill(self):
         import bpy

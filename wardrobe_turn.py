@@ -126,6 +126,18 @@ def neutral_frame(body):
     return origin.x, origin.y, (min(heights) + max(heights)) / 2, height * 1.12
 
 
+def turn_angles(angle, heading):
+    """Return local camera azimuth and actor yaw for the creation-map sun.
+
+    A normal drag shows the same side as the old orbit, by turning the actor
+    the opposite way under the fixed sun. A locked drag turns both actor
+    and camera by heading. Work in actor space to leave the pose untouched.
+    """
+    view = (angle - heading + 180.) % 360. - 180.
+    yaw = (heading - view + 180.) % 360. - 180.
+    return view, yaw
+
+
 def orbit(frame, angle, zoom, pan, pitch=0):
     """Use the same fixed vertical axis and screen-space pan for viewport and PNG."""
     from mathutils import Vector
@@ -340,8 +352,8 @@ class LiveView:
         if not w and not h:
             w, h = FORMATS[""]
         self.framing = check_frame(w, h)
-        angle -= heading
-        lighting = light, heading
+        angle, yaw = turn_angles(angle, heading)
+        lighting = light, yaw
         aim = tuple(aim)
         sample = 0
         if self.pose:
@@ -371,14 +383,20 @@ class LiveView:
                 self.deformations += 1
                 self.targets = anchors(ctx.scene, self.size / 1.12)
             space = area.spaces.active
-            if self.keys.get("light") != lighting:
-                from wardrobe import set_light
-                set_light(ctx.scene, light, heading)
+            previous = self.keys.get("light")
+            if previous is None:
                 space.overlay.show_overlays = False
                 space.shading.type = "RENDERED"
                 space.shading.use_scene_lights_render = True
                 space.shading.use_scene_world_render = True
                 space.shading.use_compositor = 'ALWAYS'
+            if previous != lighting:
+                from wardrobe import set_light, turn_sun
+                if previous is None or previous[0] != light:
+                    set_light(ctx.scene, light, yaw)
+                else:
+                    # Even reassigning the same energy dirties the key drivers.
+                    turn_sun(ctx.scene, yaw)
                 ctx.view_layer.update()
                 self.keys["light"] = lighting
             details = {}

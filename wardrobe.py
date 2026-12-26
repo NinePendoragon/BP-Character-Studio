@@ -549,18 +549,30 @@ LIGHTS = ((.56, (.50, .70, 1.36)), (.81, (1., .78, 1.06)), (1., (1., 1., 1.)),
           (.98, (1.15, .81, .75)), (.89, (.65, 1.02, 1.36)))
 
 
-def set_light(scene, light, heading=0):
+def turn_sun(scene, yaw):
     import math
-    import bpy
+    from toon_lighting import ROOM_SUN
+    # Rotate the sun in actor space. The linked stage lamp shares its
+    # parent's transform and must not receive the same rotation twice.
+    for lamp in scene.objects:
+        if lamp.type == "LIGHT" and lamp.data.type == "SUN":
+            if lamp.parent is not None and lamp.parent.data == lamp.data:
+                continue
+            if "bp_room_yaw" not in lamp:
+                lamp["bp_room_yaw"] = lamp.rotation_euler.z
+            lamp.rotation_euler.z = lamp["bp_room_yaw"] - math.radians(yaw)
+            if ROOM_SUN in scene:
+                scene[ROOM_SUN] = list(lamp.rotation_euler.to_matrix().col[2])
+                # Custom properties alone do not refresh the evaluated scene.
+                scene.update_tag()
+
+
+def set_light(scene, light, yaw=0):
     power, rgb = LIGHTS[light]
-    # Work in character space. Co-rotating the actor and camera is the
-    # inverse rotation of the stage sun, with no need to reskin the mesh.
+    turn_sun(scene, yaw)
     for lamp in scene.objects:
         if lamp.type == "LIGHT" and lamp.data.type == "SUN":
             lamp.data.energy = 4.5 * power
-            if "bp_room_yaw" not in lamp:
-                lamp["bp_room_yaw"] = lamp.rotation_euler.z
-            lamp.rotation_euler.z = lamp["bp_room_yaw"] - math.radians(heading)
     settings = scene.view_settings
     settings.use_curve_mapping = light != 2
     if light != 2:
@@ -571,7 +583,7 @@ def set_light(scene, light, heading=0):
 def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0,
             aspect="", resolution=None):
     import bpy
-    from wardrobe_turn import camera_distance, neutral_frame, orbit, photo_dimensions
+    from wardrobe_turn import camera_distance, neutral_frame, orbit, photo_dimensions, turn_angles
     scene = bpy.context.scene
     if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
         scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
@@ -588,11 +600,12 @@ def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None
             and -180 <= heading <= 180 and -87 <= pitch <= 82):
         raise ValueError("相机参数超出范围")
     frame = frame or neutral_frame(body)
-    target, axes, span = orbit(frame, angle - heading, zoom, pan, pitch)
+    view, yaw = turn_angles(angle, heading)
+    target, axes, span = orbit(frame, view, zoom, pan, pitch)
     camera.data.ortho_scale = span
     camera.matrix_world = axes.to_4x4()
     camera.location = target + axes.col[2] * camera_distance(frame[3], span)
-    set_light(scene, light, heading)
+    set_light(scene, light, yaw)
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGBA'
     scene.render.film_transparent = True

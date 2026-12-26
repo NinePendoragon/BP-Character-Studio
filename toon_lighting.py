@@ -20,6 +20,7 @@ TABLES = (
 TOON_THRESHOLD = .30
 SKIN_LIGHT_HEIGHT = .50
 KEY_GROUP = "BP 主光明暗"
+ROOM_SUN = "bp_room_sun"
 DETAIL = "BP garment shadow visibility"
 AVATAR_PARENT = re.compile(r"^Parent = [^']+'/Game/Character/Material/MI_CH_Avatar(\w+)\.", re.M)
 SURFACES = {"Skin", "Face", "Costume", "CostumeP", "Armor", "ArmorOuter", "Outer", "OuterP", "Stockings"}
@@ -100,7 +101,37 @@ def _warm_key(tree, sun):
     return op("MULTIPLY", warmth.outputs[0], op("MINIMUM", peak, 1.))
 
 
-def create_preview_light(scene):
+def _sun_direction(scene, group, lamp, room_preview):
+    if room_preview:
+        # A transform driver invalidates every material using this group
+        # (including its facial copy) on every drag. EEVEE can read a single
+        # scene vector per view without updating the material node trees.
+        scene[ROOM_SUN] = list(lamp.rotation_euler.to_matrix().col[2])
+        attr = group.nodes.new("ShaderNodeAttribute")
+        attr.attribute_type = "VIEW_LAYER"
+        attr.attribute_name = ROOM_SUN
+        return attr.outputs["Vector"]
+
+    # Saved files must follow arbitrary edits to the sun in Blender.
+    angles = group.nodes.new("ShaderNodeCombineXYZ")
+    for socket, axis in zip(angles.inputs, "XYZ"):
+        driver = socket.driver_add("default_value").driver
+        driver.type = "AVERAGE"
+        var = driver.variables.new()
+        var.type = "TRANSFORMS"
+        target = var.targets[0]
+        target.id = lamp
+        target.transform_type = "ROT_" + axis
+        target.transform_space = "WORLD_SPACE"
+        target.rotation_mode = "XYZ"
+    direction = group.nodes.new("ShaderNodeVectorRotate")
+    direction.rotation_type = "EULER_XYZ"
+    direction.inputs["Vector"].default_value = (0, 0, 1)
+    group.links.new(angles.outputs[0], direction.inputs["Rotation"])
+    return direction.outputs[0]
+
+
+def create_preview_light(scene, *, room_preview=False):
     """Use the serialized sun transform and colors from CharaCreateMap_SKY."""
     import bpy
     from mathutils import Vector
@@ -140,26 +171,12 @@ def create_preview_light(scene):
     group.interface.new_socket(name="Warm Key", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Fabric Backlight", in_out="OUTPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket(name="Skin Backlight", in_out="OUTPUT", socket_type="NodeSocketFloat")
-    angles = group.nodes.new("ShaderNodeCombineXYZ")
-    for socket, axis in zip(angles.inputs, "XYZ"):
-        driver = socket.driver_add("default_value").driver
-        driver.type = "AVERAGE"
-        var = driver.variables.new()
-        var.type = "TRANSFORMS"
-        target = var.targets[0]
-        target.id = lamp
-        target.transform_type = "ROT_" + axis
-        target.transform_space = "WORLD_SPACE"
-        target.rotation_mode = "XYZ"
-    direction = group.nodes.new("ShaderNodeVectorRotate")
-    direction.rotation_type = "EULER_XYZ"
-    direction.inputs["Vector"].default_value = (0, 0, 1)
-    group.links.new(angles.outputs[0], direction.inputs["Rotation"])
+    direction = _sun_direction(scene, group, lamp, room_preview)
     dot = group.nodes.new("ShaderNodeVectorMath")
     dot.operation = "DOT_PRODUCT"
     geometry = group.nodes.new("ShaderNodeNewGeometry")
     group.links.new(geometry.outputs["Normal"], dot.inputs[0])
-    group.links.new(direction.outputs[0], dot.inputs[1])
+    group.links.new(direction, dot.inputs[1])
     # Side locks catch a little more sky along their silhouette. The
     # reflected band follows the view while the main boundary follows the sun.
     facing = group.nodes.new("ShaderNodeVectorMath")
@@ -183,7 +200,7 @@ def create_preview_light(scene):
     group.links.new(wrap.outputs[0], hair.inputs[1])
 
     output = group.nodes.new("NodeGroupOutput")
-    wrapped, back = _fabric_direction(group, geometry, direction.outputs[0], dot.outputs["Value"])
+    wrapped, back = _fabric_direction(group, geometry, direction, dot.outputs["Value"])
     group.links.new(back, output.inputs["Fabric Backlight"])
     red = group.interface.new_socket(name="Vertex Red", in_out="INPUT", socket_type="NodeSocketFloat")
     red.default_value, red.min_value, red.max_value = 1., 0., 1.
@@ -197,7 +214,7 @@ def create_preview_light(scene):
     scale = group.nodes.new("ShaderNodeVectorMath")
     scale.label = "Skin light height"
     scale.operation = "MULTIPLY"
-    group.links.new(direction.outputs[0], scale.inputs[0])
+    group.links.new(direction, scale.inputs[0])
     scale.inputs[1].default_value = (1., 1., SKIN_LIGHT_HEIGHT)
     unit = group.nodes.new("ShaderNodeVectorMath")
     unit.operation = "NORMALIZE"
@@ -259,7 +276,7 @@ def create_preview_light(scene):
                   "Fabric Light": fabric}.get(name, surface)
         group.links.new(signal, band.inputs["Value"])
         group.links.new(band.outputs[0], output.inputs[name])
-    group.links.new(direction.outputs[0], output.inputs["Direction"])
+    group.links.new(direction, output.inputs["Direction"])
     group.links.new(warmth, output.inputs["Warm Key"])
     return lamp
 
@@ -992,7 +1009,7 @@ def _daylight_group(role, *, fabric=False):
     rgb.location = (-210, -430)
     link(white.outputs[0], rgb.inputs[0])
     light = _curve(group, rgb.outputs[0], IRRADIANCE, "Scene illumination", (80, -410))
-    if role in ("Skin", "Costume"):
+    if role in ("Skin", "Costume", "Hair"):
         # Balance the diffuse probe, never the authored palette. Dye value
         # cannot distinguish a sky cast from a colored lamp.
         hsv = new("ShaderNodeSeparateColor")

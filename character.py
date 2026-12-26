@@ -454,9 +454,10 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     if bpy.app.background:
         bpy.ops.wm.read_factory_settings(use_empty=True)
     from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
-    daylight = room_pose is not None or creation_daylight_enabled(portrait, preview_dyes)
+    room_preview = room_pose is not None
+    daylight = room_preview or creation_daylight_enabled(portrait, preview_dyes)
     bpy.context.scene["bp_creation_daylight"] = daylight
-    preview_sun = create_preview_light(bpy.context.scene) if daylight else None
+    preview_sun = create_preview_light(bpy.context.scene, room_preview=room_preview) if daylight else None
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
@@ -694,7 +695,6 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     from character_outline import mark_surfaces, add_outline_switch, count_outline_faces
     from body_post import WEIGHTS as BODY_OUTLINE_UV, composite_body, mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
-    room_preview = room_pose is not None
     apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"),
                         daylight=daylight, room_preview=room_preview)
     mark_surfaces(bpy.context.scene, preserve_lips=room_preview)

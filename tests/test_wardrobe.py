@@ -45,6 +45,43 @@ class WardrobeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mouth_override(weights, "", "missing")
 
+    def test_turn_in_fixed_sun_and_lock_at_current_view(self):
+        from wardrobe_turn import turn_angles
+        self.assertEqual(turn_angles(0, 0), (0, 0))
+        self.assertEqual(turn_angles(120, 0), (120, -120))
+        self.assertEqual(turn_angles(-90, 0), (-90, 90))
+        # Lock at 120 degrees, turn both another 90 across the wrap,
+        # then unlock and turn the character back by 30 degrees.
+        self.assertEqual(turn_angles(-150, 90), (120, -30))
+        self.assertEqual(turn_angles(-180, 90), (90, 0))
+        self.assertEqual(turn_angles(180, 90), turn_angles(-180, 90))
+
+    def test_turn_sun_once_without_drift_or_double_rotating_linked_stage(self):
+        import math
+        from types import SimpleNamespace
+        from wardrobe import set_light
+
+        class Sun(dict):
+            type = "LIGHT"
+
+            def __init__(self, angle, parent=None):
+                self.parent = parent
+                self.data = parent.data if parent is not None else SimpleNamespace(type="SUN")
+                self.rotation_euler = SimpleNamespace(z=angle)
+
+        main = Sun(.47)
+        stage = Sun(0., main)
+        class Scene(dict):
+            objects = [stage, main]
+            view_settings = SimpleNamespace()
+
+        scene = Scene()
+        for yaw in (-90, -90, 180, 0):
+            set_light(scene, 2, yaw)
+            self.assertAlmostEqual(main.rotation_euler.z, .47 - math.radians(yaw))
+            self.assertEqual(stage.rotation_euler.z, 0)
+            self.assertFalse(scene.view_settings.use_curve_mapping)
+
     def test_photo_formats_fit_the_live_buffer_and_match_their_labels(self):
         from wardrobe_turn import FORMATS, MAIN
         self.assertEqual(FORMATS[""], (574, 756))
@@ -835,7 +872,7 @@ class WardrobeTest(unittest.TestCase):
         view.cache = LoopFrames()
         view.keys = {}
         struct.pack_into("<ii7d", view.map, 0, 2, 2, 10., 1., 0., 0., 1., 1., 1.)
-        light = (2, 0.)
+        light = (2, -10.)
         for slot, key in enumerate(((light, 10., 0., 1., 0., 0., *view.pose.aim, view.framing), (light, 10., 0., 1., *view.pose.aim),
                                     (light, 1.), (light, 1.))):
             for _ in range(2):
