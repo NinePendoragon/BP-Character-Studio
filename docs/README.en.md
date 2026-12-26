@@ -6,7 +6,7 @@ Turn a local BLUE PROTOCOL character save into an editable Blender model. Each c
 
 **[Download v0.1.22 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
 
-**[Try the v1.0.0-beta.2 beta](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.2)** Extract the entire ZIP into a new folder to keep your stable installation. Stable releases skip beta updates.
+**[Try the v1.0.0-beta.3 beta](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.3)** Extract the entire ZIP into a new folder to keep your stable installation. Stable releases skip beta updates.
 
 ## Export your first character
 

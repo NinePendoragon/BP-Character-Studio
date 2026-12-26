@@ -1,4 +1,4 @@
-BP Character Studio v1.0.0-beta.2 · Windows x64 · 测试版
+BP Character Studio v1.0.0-beta.3 · Windows x64 · 测试版
 
 请完整解压到新文件夹，保留当前稳定版。需要返回稳定版时，请关闭测试版，再从原目录启动。
 
