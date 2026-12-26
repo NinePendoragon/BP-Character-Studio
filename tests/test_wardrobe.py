@@ -220,7 +220,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_tights_bridge_joins_mismatched_rings_once_without_holes(self):
         from math import cos, sin, tau
-        from wardrobe_fit import _join_rings, _boundary
+        from bp_fitting.waist import _join_rings, _boundary
         try:
             from mathutils import Vector
         except ImportError:
@@ -505,7 +505,7 @@ class WardrobeTest(unittest.TestCase):
             from mathutils import Vector
         except ImportError:
             self.skipTest("Blender required")
-        from wardrobe_fit import _clip_tights
+        from bp_fitting.surfaces import _clip_tights
         halves = []
         for sign in (-1, 1):
             verts = [Vector((x, y, 1)) for x, y in ((-1, 0), (1, 0), (1, 1), (-1, 1))]

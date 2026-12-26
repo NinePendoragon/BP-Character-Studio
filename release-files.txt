@@ -11,6 +11,9 @@ body_shape.py
 character.py
 wardrobe.py
 wardrobe_fit.py
+bp_fitting/__init__.py
+bp_fitting/surfaces.py
+bp_fitting/waist.py
 npc_costumes.py
 wardrobe_pose.py
 wardrobe_turn.py

@@ -79,6 +79,10 @@ class StudioGuiTests(unittest.TestCase):
         files = (ROOT / 'release-files.txt').read_text(encoding='utf-8').splitlines()
         self.assertTrue({'studio-text.json', 'studio_portrait.py', 'LICENSE', 'NOTICE.txt',
                          'src/launcher.c'} <= set(files))
+        package = ROOT / 'bp_fitting'
+        self.assertIn('bp_fitting/__init__.py', files)
+        for path in package.rglob('*.py'):
+            self.assertIn(path.relative_to(ROOT).as_posix(), files)
         self.assertIn('GPL-3.0-only', (ROOT / 'NOTICE.txt').read_text(encoding='utf-8'))
         self.assertFalse(any(f.startswith(('.c/', 'character-cache/', 'output/')) for f in files))
 
