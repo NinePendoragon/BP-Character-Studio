@@ -10,7 +10,6 @@
 !/requirements-dev.txt
 !/pyproject.toml
 !/src/
-!/BP-Character-Studio.exe
 !/README.txt
 !/character.py
 !/bp_assets/

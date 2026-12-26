@@ -68,6 +68,27 @@ class PluginPackages(unittest.TestCase):
                 with self.subTest(name=name, offset=offset), self.assertRaises(ValueError):
                     check_launcher(reference, changed)
 
+    def test_standard_package_builds_launcher_and_discards_intermediate_files(self):
+        import tempfile
+        from unittest.mock import patch
+        from tools import package_release
+
+        def compile_fixture(root, directory):
+            self.assertEqual(root, ROOT)
+            (Path(directory) / package_release.LAUNCHER).write_bytes(b'from source')
+            (Path(directory) / 'launcher.obj').write_bytes(b'not distributed')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(package_release, 'build_launcher', compile_fixture):
+                archive = package_release.package(ROOT, Path(tmp))
+            with ZipFile(archive) as packaged:
+                self.assertEqual(packaged.read('bp-character-studio/' + package_release.LAUNCHER), b'from source')
+                self.assertFalse(any(name.endswith('.obj') for name in packaged.namelist()))
+            with patch.object(package_release, 'build_launcher', side_effect=RuntimeError('compile failed')):
+                with self.assertRaises(RuntimeError):
+                    package_release.package(ROOT, Path(tmp))
+            self.assertEqual(list(Path(tmp).iterdir()), [archive])
+
     def test_portable_candidate_uses_only_named_build_outputs(self):
         import shutil
         import tempfile

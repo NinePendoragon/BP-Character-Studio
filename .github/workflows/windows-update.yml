@@ -33,14 +33,13 @@ jobs:
       - name: Rebuild BPFace and L4D2 and compare with bundled packages
         shell: powershell
         run: python tools/build_plugins.py "$env:RUNNER_TEMP\StudioPluginBuild"
-      - name: Build portable package
-        run: python tools/package_release.py
-      - name: Build a separate x64 launcher from source
+      - name: Build portable package and separate x64 launcher from source
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
           if not defined VS_PATH exit /b 1
           call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python tools/package_release.py || exit /b 1
           cl /nologo /O1 /utf-8 /GS- /Fo"%RUNNER_TEMP%\studio-launcher.obj" src\launcher.c /link /subsystem:windows /entry:studio_start /out:"%RUNNER_TEMP%\StudioPluginBuild\BP-Character-Studio.exe" kernel32.lib shell32.lib user32.lib
       - name: Package a separate portable candidate with all three rebuilt launchers
         shell: powershell
