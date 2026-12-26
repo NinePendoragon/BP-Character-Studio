@@ -1,4 +1,4 @@
-BP Character Studio v0.1.21 · Windows x64
+BP Character Studio v0.1.22 · Windows x64
 
 快速开始
 1. 完整解压 ZIP，运行 BP-Character-Studio.exe。右上角可切换简体中文、日语和英语。

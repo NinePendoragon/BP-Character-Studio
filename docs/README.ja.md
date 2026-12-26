@@ -4,7 +4,7 @@
 
 『BLUE PROTOCOL』のローカルセーブから、Blender で編集できるキャラクターモデルを書き出します。メッシュ、アーマチュア、マテリアル、テクスチャはキャラクターごとに 1 つの `.blend` にまとまります。衣装や色を変えたり、ゲームのモーションを追加したり、PC 版 VRChat 用の試着パッケージを作成したりできます。
 
-**[Windows x64 安定版 v0.1.21 をダウンロード](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.21/BP-Character-Studio-v0.1.21.zip)** · [更新履歴](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [プラグイン](#プラグイン) · [困ったときは](#困ったときは)
+**[Windows x64 安定版 v0.1.22 をダウンロード](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [更新履歴](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [プラグイン](#プラグイン) · [困ったときは](#困ったときは)
 
 ## 初めてのエクスポート
 

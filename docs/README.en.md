@@ -4,7 +4,7 @@
 
 Turn a local BLUE PROTOCOL character save into an editable Blender model. Each character gets a separate `.blend` with a mesh, rig, materials and packed textures. You can change outfits, include game animations or create a VRChat PC package.
 
-**[Download v0.1.21 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.21/BP-Character-Studio-v0.1.21.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
+**[Download v0.1.22 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
 
 ## Export your first character
 

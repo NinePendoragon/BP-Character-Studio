@@ -4,7 +4,7 @@
 
 把《蓝色协议》的本地角色存档导出为可编辑的 Blender 模型。每个角色都有独立的 `.blend` 文件，包含网格、骨架、材质和贴图。你可以在导出前试衣、染色，也可以加入游戏动作，或生成 VRChat PC 试穿包。
 
-**[下载 Windows x64 稳定版 v0.1.21](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.21/BP-Character-Studio-v0.1.21.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
+**[下载 Windows x64 稳定版 v0.1.22](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
 
 ## 第一次导出
 
