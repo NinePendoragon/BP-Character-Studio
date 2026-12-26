@@ -1,0 +1,24 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="路径设置"
+ Width="660" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+ Background="#F3F6FB" Foreground="#182840" FontFamily="Segoe UI, Microsoft YaHei UI, Yu Gothic UI" FontSize="14" UseLayoutRounding="True">
+ <DockPanel>
+  <Border DockPanel.Dock="Bottom" Background="White" Padding="24,12" BorderThickness="0,1,0,0" BorderBrush="#DCE4F1">
+   <DockPanel>
+    <Button Name="SavePaths" DockPanel.Dock="Right" IsDefault="True" Content="保存" Background="#265ADC" BorderBrush="#265ADC" Foreground="White" FontWeight="SemiBold"/>
+    <Button Name="CancelPaths" DockPanel.Dock="Right" Content="取消" IsCancel="True"/>
+    <TextBlock Name="PathHint" Text="界面和命令行共用这些路径。" Foreground="#536885" VerticalAlignment="Center" TextWrapping="Wrap"/>
+   </DockPanel>
+  </Border>
+  <Border Margin="24,12" Padding="20,12" CornerRadius="9" Background="White" BorderThickness="1" BorderBrush="#DCE4F1">
+   <StackPanel>
+    <TextBlock Text="本机路径" FontWeight="SemiBold" FontSize="17"/>
+    <Label Target="{Binding ElementName=BlenderPath}" Content="Blender 4.4 可执行文件" Margin="0,6,0,0"/>
+    <DockPanel><Button Name="FindBlender" Content="选择文件" DockPanel.Dock="Right"/><TextBox Name="BlenderPath"/></DockPanel>
+    <Label Target="{Binding ElementName=GamePath}" Content="求生之路 2 根目录（包含 bin 和 sdk_content）" Margin="0,10,0,0"/>
+    <DockPanel><Button Name="FindGame" Content="选择目录" DockPanel.Dock="Right"/><TextBox Name="GamePath"/></DockPanel>
+    <Label Target="{Binding ElementName=PaksPath}" Content="蓝色协议 Content\Paks 目录（仅生成模型时可留空）" Margin="0,10,0,0"/>
+    <DockPanel><Button Name="FindPaks" Content="选择目录" DockPanel.Dock="Right"/><TextBox Name="PaksPath"/></DockPanel>
+   </StackPanel>
+  </Border>
+ </DockPanel>
+</Window>

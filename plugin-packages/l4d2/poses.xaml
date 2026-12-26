@@ -1,0 +1,27 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Title="姿势检查" Width="1140" Height="656" MinWidth="640" MinHeight="460"
+ WindowStartupLocation="CenterOwner" Background="#F3F6FB" Foreground="#182840"
+ FontFamily="Segoe UI, Microsoft YaHei UI, Yu Gothic UI" FontSize="14">
+ <Border Background="White" BorderBrush="#DCE4F1" BorderThickness="1" CornerRadius="9" Margin="24,12" Padding="20,12">
+ <Grid>
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,12">
+   <TextBlock Name="Usage" DockPanel.Dock="Right" Foreground="#2758C2" VerticalAlignment="Center"/>
+   <TextBlock Name="PoseTitle" FontSize="17" FontWeight="SemiBold"/>
+  </DockPanel>
+  <Border Grid.Row="1" Background="#596573"><Image Name="PoseImage" Stretch="Uniform"/></Border>
+  <UniformGrid Grid.Row="2" Rows="1" Margin="0,8">
+   <TextBlock Text="跨步" HorizontalAlignment="Center"/>
+   <TextBlock Text="下蹲" HorizontalAlignment="Center"/>
+   <TextBlock Text="前伸" HorizontalAlignment="Center"/>
+   <TextBlock Text="屈肘抬膝" HorizontalAlignment="Center"/>
+  </UniformGrid>
+  <TextBlock Grid.Row="3" Name="PoseAdvice" TextWrapping="Wrap" Margin="0,4,0,6"/>
+  <TextBlock Grid.Row="4" Foreground="#536885" FontSize="13" TextWrapping="Wrap"
+   Text="离线模拟姿势，检查上衣与胸前皮肤、袖子与胸前、手臂及下半身、下装与腿部的几何交叉。接缝和内层也会计入，实际动作与光照以游戏为准。"/>
+ </Grid>
+ </Border>
+</Window>

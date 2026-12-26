@@ -28,8 +28,13 @@ def package(source):
     files['NOTICE.txt'] += ('\nBP Character Studio plugin integration, 2026-12-16. '
                             'Modified studio.ps1 to accept an optional model and Blender path.\n'
                             f'Upstream {source.name} SHA-256 {digest}\n').encode()
-    target = DEST / 'l4d2.zip'
-    DEST.mkdir(exist_ok=True)
+    write_bundle(files, version, DEST)
+
+
+def write_bundle(files, version, dest):
+    entry = 'BP-L4D2-Studio.exe'
+    target = dest / 'l4d2.zip'
+    dest.mkdir(exist_ok=True, parents=True)
     with ZipFile(target, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
         for name, data in files.items():
             info = ZipInfo(name)
@@ -38,7 +43,20 @@ def package(source):
     manifest = dict(id='l4d2', version=version, title='PluginL4D2', description='PluginL4D2Help',
                     entry=entry, sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                     files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
-    target.with_suffix('.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    target.with_suffix('.json').write_bytes((json.dumps(manifest, indent=2) + '\n').encode('utf-8'))
+
+
+def rebuild(exe, dest):
+    # Use the reviewed inventory, never recursively package a developer's folder.
+    spec = json.loads((DEST / 'l4d2.json').read_bytes())
+    root = (DEST / 'l4d2').resolve()
+    files = {}
+    for name in spec['files']:
+        path = (root / name).resolve()
+        if path.relative_to(root).as_posix() != name:
+            raise ValueError(f'Invalid L4D2 entry: {name}')
+        files[name] = (exe if name == spec['entry'] else path).read_bytes()
+    write_bundle(files, spec['version'], dest)
 
 
 if __name__ == '__main__':

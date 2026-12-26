@@ -52,6 +52,14 @@ class PluginPackages(unittest.TestCase):
             for name in ('Studio.cs', 'README.txt', 'package.py'):
                 self.assertEqual(archive.read(name), (folder / name).read_bytes(), name)
 
+    def test_l4d2_sources_match_every_distributed_file(self):
+        folder = ROOT / 'plugin-packages/l4d2'
+        spec = json.loads(folder.with_suffix('.json').read_bytes())
+        with ZipFile(folder.with_suffix('.zip')) as archive:
+            for name in spec['files']:
+                if name != spec['entry']:
+                    self.assertEqual((folder / name).read_bytes(), archive.read(name), name)
+
     def test_workshop_is_portable_and_source_included(self):
         with ZipFile(ROOT / 'plugin-packages/l4d2.zip') as archive:
             names = set(archive.namelist())
