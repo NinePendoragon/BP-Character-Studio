@@ -12,9 +12,6 @@ import numpy as np
 if not __package__:
     scripts = Path(__file__).resolve().parent
     sys.path.insert(0, str(scripts.parent))
-    if "--unity-import" in sys.argv:
-        # The legacy Unity preview stages ear_post and gltf_arrays beside this script.
-        sys.path.insert(1, str(scripts))
 
 from vrc.atlas_bake import bake
 from vrc.atlas_mesh import (finish_atlas_mesh, native_eye_material, native_hair, outline_parameters,
@@ -186,7 +183,7 @@ def main(destination=None, command_pack=False):
             bpy.ops.wm.save_as_mainfile(filepath=str(stage / "Rig.blend"), copy=True)
         else:
             from vrc.cloth_export import footwear_points, move_cloth_sections
-            from assemble import facial_placeholders, remove_facial_placeholders
+            from bp_character.assemble import facial_placeholders, remove_facial_placeholders
             shell = separate_outline(obj, stage)
             # Older Studio files still contain the origin marker. Detect it
             # before material merging, then keep the existing atlas layout.
@@ -203,7 +200,7 @@ def main(destination=None, command_pack=False):
                 import zlib
                 from vrc.native_face import FaceSurface, face_mapping
                 from vrc.face_poses import prepare
-                from gltf_arrays import brow_ink_uvs
+                from bp_assets.gltf_arrays import brow_ink_uvs
                 glb = zlib.decompress(base64.b85decode(bpy.data.texts[scene["bp_native_face_skin"]].as_string()))
                 surface = FaceSurface(glb)
                 if shell is not None:

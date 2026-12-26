@@ -1,5 +1,5 @@
 """Read indexed dye presets from cooked UE4 tagged CharaParts ColorList arrays."""
-from paths import asset_index, run_umodel, unique_asset, warn
+from bp_assets.paths import asset_index, run_umodel, unique_asset, warn
 from pathlib import Path
 import math
 import re
@@ -35,7 +35,7 @@ def numbered_name(names, index, number):
 
 
 def _asset_fields(asset):
-    from player_parts import properties
+    from bp_assets.player_parts import properties
     header = asset.read_bytes()
     names = names_from_header(header)
     fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
@@ -43,7 +43,7 @@ def _asset_fields(asset):
 
 
 def _struct_rows(names, data):
-    from player_parts import name_at, properties
+    from bp_assets.player_parts import name_at, properties
     count, = struct.unpack_from("<i", data)
     if count == 0:
         return
@@ -95,7 +95,7 @@ def read_presets(asset):
 
 def _variant_ref(names, fields, field, index):
     """Select a soft object by saved material ID, including empty entries."""
-    from player_parts import name_at
+    from bp_assets.player_parts import name_at
     if field not in fields or not index:
         return None
     if not isinstance(index, int):
@@ -115,7 +115,7 @@ def _variant_ref(names, fields, field, index):
 
 
 def _color_list(header, names, fields, material_id):
-    from body_shape import import_name
+    from bp_character.body_shape import import_name
     alternate = _variant_ref(names, fields, "MaterialColorListAsset", material_id)
     if alternate:
         return Path(alternate).name
@@ -127,7 +127,7 @@ def _color_list(header, names, fields, material_id):
 
 
 def _material_paths(asset):
-    from body_shape import import_name
+    from bp_character.body_shape import import_name
     header, names, fields = _asset_fields(asset)
     data = fields["Materials"][1]
     count, = struct.unpack_from("<i", data)

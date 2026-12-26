@@ -1,9 +1,9 @@
 """Build facial layers from the game's makeup database and separate color tables."""
-from paths import material_asset, unique_asset, warn
+from bp_assets.paths import material_asset, unique_asset, warn
 import colorsys
 import re
 import struct
-from part_presets import fname, names_from_header
+from bp_assets.part_presets import fname, names_from_header
 
 
 SLOTS = (("makeup_condition", "Condition"), ("makeup_paint1", "Paint1"),
@@ -118,8 +118,8 @@ def apply(appearance, cache, export, exe, pak):
     rows = palette("EyeColorTable") if active - {"makeup_condition"} else []
     scar_rows = palette("ScarColorTable") if "makeup_condition" in active else []
     from bp_character.makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
-    from materials import material_scalar
-    from part_presets import extract
+    from bp_lighting.materials import material_scalar
+    from bp_assets.part_presets import extract
     table = {}
     asset = extract(["DT_MakeupDB"], cache/"part-presets", exe, pak).get("DT_MakeupDB")
     if asset:
@@ -147,7 +147,7 @@ def apply(appearance, cache, export, exe, pak):
         return {}
     applied = {}
     scene = bpy.context.scene
-    from assemble import head_rig
+    from bp_character.assemble import head_rig
     body = head_rig(scene)
     pivot = (body.matrix_world @ body.data.bones["Head_J"].matrix_local).translation
     faces = [obj for obj in scene.objects if obj.type == "MESH" and

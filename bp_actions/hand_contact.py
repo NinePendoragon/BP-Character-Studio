@@ -4,10 +4,10 @@ import struct
 
 import numpy as np
 
-from face_shape import rotation
-from game_motion import continuous, inverse, notify_states, product
-from part_presets import fname, names_from_header
-from player_parts import name_at, properties
+from bp_character.face_shape import rotation
+from bp_actions.game_motion import continuous, inverse, notify_states, product
+from bp_assets.part_presets import fname, names_from_header
+from bp_assets.player_parts import name_at, properties
 
 
 def contact_windows(path):

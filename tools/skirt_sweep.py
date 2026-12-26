@@ -18,7 +18,7 @@ from bp_garments.garment_binding import distinct_clothing, resolve_sections
 from bp_garments.garment_collision import collision_shapes
 from bp_garments.garment_limits import install_cloth
 from bp_garments.garment_drape import bake_preview
-from garment_motion import check_saved_cloth_motion, equipped_collisions
+from bp_garments.garment_motion import check_saved_cloth_motion, equipped_collisions
 
 def rows(file):
     if not file.is_file():

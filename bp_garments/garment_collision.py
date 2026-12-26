@@ -5,9 +5,9 @@ import struct
 
 import numpy as np
 from bp_fitting.accessory_fit import B, U
-from face_surface import frames
-from part_presets import fname, names_from_header
-from player_parts import name_at, properties
+from bp_character.face_surface import frames
+from bp_assets.part_presets import fname, names_from_header
+from bp_assets.player_parts import name_at, properties
 
 
 def capsule(length,r0,r1):

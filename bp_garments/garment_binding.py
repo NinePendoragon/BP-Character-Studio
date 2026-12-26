@@ -2,7 +2,7 @@
 from collections import Counter
 import struct
 import numpy as np
-from face_surface import array
+from bp_character.face_surface import array
 
 RECORD = np.dtype([("position","<f4",4),("normal","<f4",4),("tangent","<f4",4),
                    ("indices","<u2",4),("weight","<f4"),("padding","<u4")])

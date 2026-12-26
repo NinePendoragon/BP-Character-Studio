@@ -13,11 +13,11 @@ class HairGradientTests(unittest.TestCase):
         parent = "ParameterInfo = { Name=HairPatternOffset }\nParameterValue = -0.125"
         instance = ("ParameterInfo = { Name=HairPatternRepeat }\nParameterValue = 2\n"
                     "ParameterInfo = { Name=BundleHairGradationHeightOffset }\nParameterValue = -2.5")
-        with patch("materials.material_chain", return_value=[instance, parent, master]) as chain:
+        with patch("bp_lighting.materials.material_chain", return_value=[instance, parent, master]) as chain:
             mapping = HairGradient.from_material("bundle.001", 167, 19.5)
             self.assertEqual(mapping, HairGradient(167, 19.5, -2.5, 2, -.125))
             chain.assert_called_with("bundle.001")
-        with patch("materials.material_chain", return_value=[]):
+        with patch("bp_lighting.materials.material_chain", return_value=[]):
             self.assertEqual(HairGradient.from_material("main", 170, 15), HairGradient(170, 15))
 
     def test_pattern_repeats_clockwise_with_phase_applied_after_scaling(self):
@@ -52,8 +52,8 @@ class HairGradientTests(unittest.TestCase):
         arrays = [np.array([[0., 1.6, .1], [0., 1.6, .1], [0., 1.8, .1], [0., 1.8, .1]]),
                   np.array([[-.75, 1.], [-.25, 1.], [-.25, 0.], [-.75, 0.]]),
                   np.array([0, 1, 2, 0, 2, 3])]
-        with patch("face_surface.load", return_value=(doc, None)), patch(
-                "face_surface.array", side_effect=lambda d, b, i: arrays[i]):
+        with patch("bp_character.face_surface.load", return_value=(doc, None)), patch(
+                "bp_character.face_surface.array", side_effect=lambda d, b, i: arrays[i]):
             baked = height_ramp("mesh", "hair", 8, 4, HairGradient(170, 10), np.array([[0.], [1.]]))
         np.testing.assert_allclose(baked[:2, 1:7], 1, atol=1e-6)
         np.testing.assert_allclose(baked[2:], 0, atol=1e-6)

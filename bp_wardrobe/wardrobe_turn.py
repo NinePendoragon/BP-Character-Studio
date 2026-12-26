@@ -166,7 +166,7 @@ def projection(w, h, size, span):
 
 def anchors(scene, height):
     from mathutils import Vector, Matrix
-    from assemble import head_rig
+    from bp_character.assemble import head_rig
     master = head_rig(scene)
     head = master.pose.bones["Head_J"]
     rest = master.matrix_world @ head.bone.matrix_local
@@ -373,7 +373,7 @@ class LiveView:
         self.draw()
         # Shared words 136 and 140 are the UI's preparation request and
         # Blender's playback cadence hint. They do not touch the frame pages.
-        from wardrobe_pose import is_photo_gait
+        from bp_wardrobe.wardrobe_pose import is_photo_gait
         gait = bool(self.cache and self.pose.action and self.pose.count <= 64
                     and is_photo_gait(self.pose.state[0]))
         struct.pack_into("<i", self.map, 140, int(gait))
@@ -382,7 +382,7 @@ class LiveView:
 
     def prepare_loop(self, gait):
         """Prepare short gaits in full and only the loop boundary of long takes."""
-        from studio_progress import progress
+        from bp_character.studio_progress import progress
         count = self.pose.count
         stride = max(1, round(self.pose.rate / 30))
         sequence = range(0, count, stride)

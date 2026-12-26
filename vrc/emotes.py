@@ -177,7 +177,7 @@ def fold_finger_helpers(sampled, rest, bones):
 def fit_growth_palms(sampled, rest, bones, count):
     """Keep the two facing palms on their own sides during Growth's closing beat."""
     from mathutils import Matrix, Quaternion, Vector
-    from hand_contact import arm_turns
+    from bp_actions.hand_contact import arm_turns
 
     sides = ("L", "R")
     chains = [[side + "_" + part + "_J" for part in ("Arm", "ForeArm", "Wrist")] for side in sides]

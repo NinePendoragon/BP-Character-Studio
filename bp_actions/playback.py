@@ -4,8 +4,8 @@ import math
 import bpy
 import numpy as np
 
-from bp_stance import standing_order
-from paths import warn
+from bp_actions.stance import standing_order
+from bp_assets.paths import warn
 
 
 def check_playback(controls, report, family):

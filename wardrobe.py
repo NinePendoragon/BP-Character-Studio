@@ -21,7 +21,7 @@ from bp_wardrobe.metadata import ICON_FOLDERS, ITEM_TABLE, item_icon, local_item
 
 def compose(original, changes, categories, allowed):
     """Rebuild from the immutable original on every request, including resets."""
-    from player_parts import ACCESSORY_SLOTS
+    from bp_assets.player_parts import ACCESSORY_SLOTS
     a = deepcopy(original)
     updates = {}
     for slot, spec in changes.items():
@@ -106,7 +106,7 @@ def finger_anchor(part, original):
 
 def read_character(source, index, digest):
     if source.suffix.lower() == ".json":
-        from save_input import character_records
+        from bp_assets.save_input import character_records
         rows = character_records(source, digest)
         if not 1 <= index <= len(rows):
             raise ValueError("请选择单个角色")
@@ -129,7 +129,7 @@ LIGHTS = ((.56, (.50, .70, 1.36)), (.81, (1., .78, 1.06)), (1., (1., 1., 1.)),
 
 def turn_sun(scene, yaw):
     import math
-    from toon_lighting import ROOM_SUN
+    from bp_lighting.toon_lighting import ROOM_SUN
     # Rotate the sun in actor space. The linked stage lamp shares its
     # parent's transform and must not receive the same rotation twice.
     for lamp in scene.objects:
@@ -161,7 +161,7 @@ def set_light(scene, light, yaw=0):
 def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0,
             aspect="", resolution=None):
     import bpy
-    from wardrobe_turn import camera_distance, neutral_frame, orbit, photo_dimensions, turn_angles
+    from bp_wardrobe.wardrobe_turn import camera_distance, neutral_frame, orbit, photo_dimensions, turn_angles
     scene = bpy.context.scene
     if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
         scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
@@ -244,12 +244,12 @@ def window_context():
 def worker(source, folder, index, digest, language, live=None):
     import character
     import traceback
-    from paths import STUDIO_HOME, quality_notes
-    from studio_progress import progress
+    from bp_assets.paths import STUDIO_HOME, quality_notes
+    from bp_character.studio_progress import progress
     os.environ.update(BP_ACCESSORIES="1", BP_EXPORT_VRC="0", BP_GAME_ACTIONS="0")
-    from save_colors import refresh_fabric
-    from wardrobe_pose import PhotoPose, expressions, motion_index, MOUTH_NAMES
-    from wardrobe_turn import FORMATS
+    from bp_lighting.save_colors import refresh_fabric
+    from bp_wardrobe.wardrobe_pose import PhotoPose, expressions, motion_index, MOUTH_NAMES
+    from bp_wardrobe.wardrobe_turn import FORMATS
     faces, weights = expressions(language)
     motions, packages = {}, {}
     recipes = {}
@@ -396,7 +396,7 @@ if __name__ == "__main__":
         src, folder, index, digest, language = sys.argv[sys.argv.index("--")+1:]
         live = None
         if os.environ.get("BP_ROOM_VIEW"):
-            from wardrobe_turn import LiveView, hide_window
+            from bp_wardrobe.wardrobe_turn import LiveView, hide_window
             hide_window()
             live = LiveView(os.environ["BP_ROOM_VIEW"])
         try:

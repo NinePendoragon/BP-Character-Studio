@@ -188,7 +188,7 @@ class BodyOutlineTests(unittest.TestCase):
         import bpy
         import tempfile
         from pathlib import Path
-        from blender_nodes import scene_compositor, set_modifier_input
+        from bp_lighting.blender_nodes import scene_compositor, set_modifier_input
         from bp_character.body_post import bind_face_coverage, bind_material, composite_body
         from bp_character.character_outline import add_outline_switch
 
@@ -254,7 +254,7 @@ class BodyOutlineTests(unittest.TestCase):
         import bpy
         import tempfile
         from pathlib import Path
-        from blender_nodes import scene_compositor, set_modifier_input
+        from bp_lighting.blender_nodes import scene_compositor, set_modifier_input
         from bp_character.body_post import bind_material, composite_body
         from bp_character.character_outline import add_outline_switch
 
@@ -342,7 +342,7 @@ class BodyOutlineTests(unittest.TestCase):
         from pathlib import Path
         from bp_character.body_post import ALBEDO, CONTROL, NORMAL, composite_body
         composite_body(scene, layer)
-        from blender_nodes import scene_compositor
+        from bp_lighting.blender_nodes import scene_compositor
         tree = scene_compositor(scene)
         group = next(n for n in tree.nodes if n.type == "GROUP")
         self.addCleanup(bpy.data.node_groups.remove, group.node_tree, do_unlink=True)
@@ -382,7 +382,7 @@ class CharacterControlTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("Requires Blender")
-        from blender_nodes import set_modifier_input
+        from bp_lighting.blender_nodes import set_modifier_input
         from bp_character.body_post import bind_material
         from bp_character.character_outline import add_outline_switch
         from vrc.surface_ink import ink_material
@@ -438,7 +438,7 @@ class CharacterControlTests(unittest.TestCase):
             self.skipTest("Requires Blender")
         import math
         from bp_character.character_outline import add_outline_switch
-        from blender_nodes import modifier_input_path, set_modifier_input
+        from bp_lighting.blender_nodes import modifier_input_path, set_modifier_input
 
         mesh = bpy.data.meshes.new("Control test")
         self.addCleanup(bpy.data.meshes.remove, mesh)

@@ -33,7 +33,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(self.apply({}, original)["underwear_upper"], item("udu_old"))
 
     def test_teeth_preview_replaces_only_mouth_and_keeps_original_command(self):
-        from wardrobe_pose import expressions, mouth_override
+        from bp_wardrobe.wardrobe_pose import expressions, mouth_override
         _, weights = expressions(0)
         old = list(weights["Plot"])
         face = mouth_override(weights, "Plot", "M_shout_03")
@@ -46,7 +46,7 @@ class WardrobeTest(unittest.TestCase):
             mouth_override(weights, "", "missing")
 
     def test_turn_in_fixed_sun_and_lock_at_current_view(self):
-        from wardrobe_turn import turn_angles
+        from bp_wardrobe.wardrobe_turn import turn_angles
         self.assertEqual(turn_angles(0, 0), (0, 0))
         self.assertEqual(turn_angles(120, 0), (120, -120))
         self.assertEqual(turn_angles(-90, 0), (-90, 90))
@@ -83,7 +83,7 @@ class WardrobeTest(unittest.TestCase):
             self.assertFalse(scene.view_settings.use_curve_mapping)
 
     def test_photo_formats_fit_the_live_buffer_and_match_their_labels(self):
-        from wardrobe_turn import FORMATS, MAIN
+        from bp_wardrobe.wardrobe_turn import FORMATS, MAIN
         self.assertEqual(FORMATS[""], (574, 756))
         for label, (w, h) in FORMATS.items():
             self.assertLessEqual(w*h*4, MAIN)
@@ -94,7 +94,7 @@ class WardrobeTest(unittest.TestCase):
             self.assertEqual(FORMATS[label], FORMATS[":".join(label.split(":")[::-1])][::-1])
 
     def test_photo_resolution_is_independent_of_quality_and_preview_buffer(self):
-        from wardrobe_turn import FORMATS, photo_dimensions
+        from bp_wardrobe.wardrobe_turn import FORMATS, photo_dimensions
         for name, (w, h) in FORMATS.items():
             for scale in (2, 3):
                 self.assertEqual(photo_dimensions(name, scale), (w*scale, h*scale))
@@ -107,7 +107,7 @@ class WardrobeTest(unittest.TestCase):
                 self.assertEqual(photo_dimensions(frame, quality, size), tuple(size))
 
     def test_photo_dimensions_reject_overflow_nonintegers_and_wrong_ratio(self):
-        from wardrobe_turn import photo_dimensions
+        from bp_wardrobe.wardrobe_turn import photo_dimensions
         for aspect in ("unknown", [0, 0], [900, 900], [1280, 100], [1.5, 7], [512], [True, 128]):
             with self.subTest(aspect=aspect), self.assertRaises(ValueError):
                 photo_dimensions(aspect, 1)
@@ -121,7 +121,7 @@ class WardrobeTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Blender required")
         import numpy as np
-        from wardrobe_turn import FORMATS, projection
+        from bp_wardrobe.wardrobe_turn import FORMATS, projection
         data = bpy.data.cameras.new("Projection test")
         camera = bpy.data.objects.new(data.name, data)
         try:
@@ -140,7 +140,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_photo_gait_keeps_bob_and_does_not_modify_cached_source(self):
         import numpy as np
-        from wardrobe_pose import photo_tracks
+        from bp_wardrobe.wardrobe_pose import photo_tracks
         xyz = np.array([[.1, 0, 0], [.3, .05, .9], [.2, 0, 1.85]])
         tracks = {"Root_J": (xyz, object()), "Hip_J": (xyz.copy(), None)}
         for family in ("C", "F", "M"):
@@ -161,7 +161,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_gait_boundary_preserves_stride_and_quaternion_signs(self):
         import numpy as np
-        from wardrobe_pose import gait_cycle
+        from bp_wardrobe.wardrobe_pose import gait_cycle
         # The left and right neighbours of zero are -1 and +1. The two
         # endpoint keys in the source take are deliberately out of step.
         loc = np.array([[.3], [1.], [2.], [-2.], [-1.], [-.2]])
@@ -178,7 +178,7 @@ class WardrobeTest(unittest.TestCase):
     def test_playback_preparation_is_hidden_bounded_and_interruptible(self):
         import struct
         from types import SimpleNamespace
-        from wardrobe_turn import LiveView, CAPACITY
+        from bp_wardrobe.wardrobe_turn import LiveView, CAPACITY
         view = LiveView.__new__(LiveView)
         view.map = bytearray(CAPACITY)
         view.pose = SimpleNamespace(index=0, count=60, rate=60)
@@ -209,18 +209,18 @@ class WardrobeTest(unittest.TestCase):
         struct.pack_into("<i", view.map, 96, 0)
         view.pose.count = 257
         drawn.clear()
-        with patch("wardrobe_turn.time.monotonic", side_effect=[0., 1.3]):
+        with patch("bp_wardrobe.wardrobe_turn.time.monotonic", side_effect=[0., 1.3]):
             view.prepare_loop(False)
         boundary = [250, 252, 254, 256, 2, 4, 6]
         self.assertEqual(drawn, boundary)
         drawn.clear()
-        with patch("wardrobe_turn.time.monotonic", return_value=0.):
+        with patch("bp_wardrobe.wardrobe_turn.time.monotonic", return_value=0.):
             view.prepare_loop(False)
         self.assertEqual(drawn, boundary + [8, 248, 10, 246, 12, 244, 14, 242, 16, 240, 18, 238])
         self.assertEqual(struct.unpack_from("<i", view.map, 64)[0], 0)
 
     def test_orthographic_closeup_limits_outline_distance(self):
-        from wardrobe_turn import camera_distance
+        from bp_wardrobe.wardrobe_turn import camera_distance
         self.assertAlmostEqual(camera_distance(1.6, .3), 1.28)
         self.assertLess(camera_distance(1.6, .3), camera_distance(1.6, 1.6))
         self.assertLessEqual(camera_distance(1.6, 10.), 4.81)
@@ -289,7 +289,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_hand_camera_tracks_back_and_fingers_on_both_sides(self):
         import numpy as np
-        from wardrobe_turn import hand_frame
+        from bp_wardrobe.wardrobe_turn import hand_frame
         wrist = np.array([2., -3., 1.])
         for side, sign in (("L", 1), ("R", -1)):
             for axes in (np.eye(3), np.array([[0., 1., 0.], [0., 0., 1.], [1., 0., 0.]])):
@@ -303,7 +303,7 @@ class WardrobeTest(unittest.TestCase):
     def test_camera_and_frame_channels_are_independent(self):
         import struct
         import numpy as np
-        from wardrobe_turn import LiveView, HEADER, MAIN, DETAIL, CAPACITY
+        from bp_wardrobe.wardrobe_turn import LiveView, HEADER, MAIN, DETAIL, CAPACITY
         view = LiveView.__new__(LiveView)
         view.map = bytearray(CAPACITY)
         struct.pack_into("<i", view.map, 96, 119)
@@ -351,7 +351,7 @@ class WardrobeTest(unittest.TestCase):
     def test_independent_sock_ignores_outfit_dye_exclusion(self):
         import numpy as np
         from bp_lighting.dye_textures import fabric_albedo, upper_albedo
-        from save_colors import fabric_inks
+        from bp_lighting.save_colors import fabric_inks
         fabric = np.array([[[.8, .8, .8, .75]]])
         mask = np.zeros_like(fabric)
         inks, override = fabric_inks(item("stocking", 1), {}, {}, False, [], False, True, True, {})
@@ -376,7 +376,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertIsNone(sock_kind("shoes", "sho_socks", "F000", False))
 
     def test_shortening_a_hip_shell_restores_inner_layer_only_for_separate_socks(self):
-        from wardrobe_fit import detached_tights
+        from bp_fitting.wardrobe_fit import detached_tights
         for slot, key in (("upper", "bdu_spf_002_03"), ("upper", "bdu_spf_002_06"),
                           ("lower", "bdl_wnt_001_05"), ("lower", "bdl_drs_004_03")):
             base = {slot: item(key), "gender": 1, "underwear": item("udp_vst_001_01", 2)}
@@ -396,7 +396,7 @@ class WardrobeTest(unittest.TestCase):
         from math import sin, cos, tau
         from types import SimpleNamespace as NS
         from collections import namedtuple
-        from wardrobe_fit import _trim_faces
+        from bp_fitting.wardrobe_fit import _trim_faces
         Point = namedtuple("Point", "x y z")
         points = [Point(-.1 + .06*cos(tau*i/24), .06*sin(tau*i/24), z)
                   for z in (.68, .74) for i in range(24)]
@@ -425,7 +425,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_both_boots_must_overlap_the_tights_before_shortening_bare_legs(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _boot_cut, _trim_faces
+        from bp_fitting.wardrobe_fit import _boot_cut, _trim_faces
         from collections import namedtuple
         Point = namedtuple("Point", "x y z")
         points = [Point(x, 0, z) for x in (-.1, .1) for z in (.01, .41, .35, .72)]
@@ -443,7 +443,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_replacement_requires_weights_and_bones_for_all_used_vertices(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _can_bind
+        from bp_fitting.wardrobe_fit import _can_bind
         arm = NS(data=NS(bones={"ankle", "toe"}))
         data = NS(vertices=range(4), normals=range(4),
                   weights=[[("ankle", 1.)], [("toe", 1.)], [("toe", 1.)], []])
@@ -455,7 +455,7 @@ class WardrobeTest(unittest.TestCase):
     def test_single_tights_follow_the_inner_opening_around_either_thigh(self):
         from math import cos, sin, tau
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _leg_opening
+        from bp_fitting.wardrobe_fit import _leg_opening
         for sign in (1, -1):
             rim = [(sign * (.09 + .06*cos(i*tau/18)), .08*sin(i*tau/18), .96 + .04*cos(i*tau/18))
                    for i in range(18)]
@@ -472,7 +472,7 @@ class WardrobeTest(unittest.TestCase):
             from mathutils import Vector
         except ImportError:
             self.skipTest("Blender required")
-        from wardrobe_fit import LegSurface, _split_opening
+        from bp_fitting.wardrobe_fit import LegSurface, _split_opening
         vertices = [Vector((x,0,z)) for z in (0,1) for x in (0,1)]
         data = LegSurface("", None, [[0,1,2],[2,1,3]], vertices, vertices.copy(),
                           [Vector((0,-1,0))]*4, vertices.copy(),
@@ -504,7 +504,7 @@ class WardrobeTest(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("Blender required")
-        from wardrobe_fit import _bisect_crotch
+        from bp_fitting.wardrobe_fit import _bisect_crotch
         mesh = bpy.data.meshes.new("Tights centre")
         obj = bpy.data.objects.new("Tights centre", mesh)
         try:
@@ -527,7 +527,7 @@ class WardrobeTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Blender required")
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _relax_waist
+        from bp_fitting.wardrobe_fit import _relax_waist
         points = [Vector((x, 0, z)) for x, z in ((0, .96), (0, .961), (-.03, .95), (.07, .95))]
         data = NS(vertices=points, faces=[[2, 0, 1], [0, 3, 1]], normals=[Vector((0, -1, 0))]*4)
         _relax_waist(data)
@@ -558,7 +558,7 @@ class WardrobeTest(unittest.TestCase):
             from mathutils import Vector
         except ImportError:
             self.skipTest("Blender required")
-        from wardrobe_turn import orbit
+        from bp_wardrobe.wardrobe_turn import orbit
         frame = (.17, -.24, .8, 1.8)
         for angle in (-180, -90, 0, 47, 90, 180):
             target, axes, span = orbit(frame, angle, 2., (.1, -.2))
@@ -568,7 +568,7 @@ class WardrobeTest(unittest.TestCase):
             self.assertEqual(span, .9)
 
     def test_stocking_extension_requires_saved_opt_in(self):
-        from wardrobe_fit import extend_stockings
+        from bp_fitting.wardrobe_fit import extend_stockings
         for value in (None, False, "false", 1, "true"):
             self.assertFalse(extend_stockings({"studio_extend_socks": value}))
         self.assertFalse(extend_stockings(self.original))
@@ -578,7 +578,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_transferred_hem_keeps_both_triangles_of_a_ring_together(self):
         from types import SimpleNamespace
-        from wardrobe_fit import _within_hem
+        from bp_fitting.wardrobe_fit import _within_hem
         a = SimpleNamespace(z=.636)
         b = SimpleNamespace(z=.673)
         for top, expected in ((.6537, False), (.656, True)):
@@ -587,7 +587,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_only_transverse_uv_splits_require_plain_cuff_transfer(self):
         from types import SimpleNamespace
-        from wardrobe_fit import _split_cuff
+        from bp_fitting.wardrobe_fit import _split_cuff
 
         class V(tuple):
             z = property(lambda self: self[2])
@@ -607,7 +607,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_short_sock_replaces_the_old_raised_thigh_hem_before_local_fitting(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _cuff_patch
+        from bp_fitting.wardrobe_fit import _cuff_patch
         sock, skin = NS(top=.493), NS()
         owner = NS(find_armature=lambda: True)
         with patch("bp_fitting.cuffs._split_cuff", return_value=True), \
@@ -631,7 +631,7 @@ class WardrobeTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Requires Blender")
         from types import SimpleNamespace as NS
-        from wardrobe_fit import LegSurface, _match_cuff, _split_cuff
+        from bp_fitting.wardrobe_fit import LegSurface, _match_cuff, _split_cuff
 
         # One coarse strip on the leg, three on the sock and one above
         # the cuff. The stripe shares positions but has its own UV island.
@@ -689,7 +689,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_short_sock_patch_can_replace_all_visible_faces_above_a_boot(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import dress_legs
+        from bp_fitting.wardrobe_fit import dress_legs
 
         obj = Mock(type="MESH")
         obj.get.side_effect = {"bp_slot": "upper"}.get
@@ -702,17 +702,17 @@ class WardrobeTest(unittest.TestCase):
         mesh.attributes.get.return_value.data = [NS(value=False)]
         app = {"studio_socks": {"sockL": item("bdl_drs_004_07")}}
         sock = NS(joined=False, material="short", top=.493)
-        with patch.dict("sys.modules", bpy=Mock()), patch("wardrobe_fit.donor"), \
-                patch("wardrobe_fit.surface", return_value=sock), patch("wardrobe_fit._bisect_crotch"), \
-                patch("wardrobe_fit._sections", return_value={0: "sock"}), \
-                patch("wardrobe_fit._matching_uvs", return_value={}), \
-                patch("wardrobe_fit._cuff_patch", return_value={0}):
+        with patch.dict("sys.modules", bpy=Mock()), patch("bp_fitting.wardrobe_fit.donor"), \
+                patch("bp_fitting.wardrobe_fit.surface", return_value=sock), patch("bp_fitting.wardrobe_fit._bisect_crotch"), \
+                patch("bp_fitting.wardrobe_fit._sections", return_value={0: "sock"}), \
+                patch("bp_fitting.wardrobe_fit._matching_uvs", return_value={}), \
+                patch("bp_fitting.wardrobe_fit._cuff_patch", return_value={0}):
             self.assertEqual(dress_legs(NS(objects=[obj]), app, None, None, None), 1)
             self.assertTrue(mesh.attributes.get.return_value.data[0].value)
 
     def test_hidden_sock_requires_a_real_cut_and_no_exposed_surface_on_that_side(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _sock_hidden
+        from bp_fitting.wardrobe_fit import _sock_hidden
 
         world = [NS(x=.1, z=.72), NS(x=-.1, z=.25)]
         roles = {0: "skin"}
@@ -729,7 +729,7 @@ class WardrobeTest(unittest.TestCase):
     def test_lower_native_stocking_extends_only_on_its_long_side(self):
         from types import SimpleNamespace as NS
         from unittest.mock import Mock
-        from wardrobe_fit import dress_legs
+        from bp_fitting.wardrobe_fit import dress_legs
 
         class Identity:
             def __matmul__(self, point):
@@ -751,10 +751,10 @@ class WardrobeTest(unittest.TestCase):
                   materials=[NS(name="pair"), NS(name="skin")], update=Mock())
         obj = NS(type="MESH", matrix_world=Identity(), data=mesh, get={"bp_slot": "lower"}.get)
         app = {"lower": item("bdl_off_008_03"), "studio_extend_socks": False}
-        with patch.dict("sys.modules", bpy=Mock()), patch("wardrobe_fit._sections", return_value={0:"sock", 1:"skin"}), \
-                patch("wardrobe_fit.donor", return_value="pair"), \
-                patch("wardrobe_fit.surface", return_value=NS(material="pair", top=.816)), \
-                patch("wardrobe_fit._project") as project:
+        with patch.dict("sys.modules", bpy=Mock()), patch("bp_fitting.wardrobe_fit._sections", return_value={0:"sock", 1:"skin"}), \
+                patch("bp_fitting.wardrobe_fit.donor", return_value="pair"), \
+                patch("bp_fitting.wardrobe_fit.surface", return_value=NS(material="pair", top=.816)), \
+                patch("bp_fitting.wardrobe_fit._project") as project:
             dress_legs(NS(objects=[obj]), app, None, None, None)
             self.assertEqual([f.material_index for f in faces], [0, 1, 0, 1])
             app["studio_extend_socks"] = True
@@ -765,7 +765,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_long_stocking_extension_stops_at_the_new_single_tights_cut(self):
         from types import SimpleNamespace as NS
-        from wardrobe_fit import _extend_insert
+        from bp_fitting.wardrobe_fit import _extend_insert
         # Only the opening has skin material. It can touch the centre
         # and extend above the ordinary thigh cutoff on high-cut variants.
         points = [NS(x=x, z=z) for x, z in ((0, .92), (.1, .9), (.13, 1.029), (.1, 1.06))]
@@ -775,7 +775,7 @@ class WardrobeTest(unittest.TestCase):
         mesh.polygons = [NS(index=0, material_index=0, vertices=(0, 2, 3), loop_indices=(0, 1, 2)),
                          NS(index=1, material_index=1, vertices=(0, 1, 2), loop_indices=(3, 4, 5))]
         inserts = [(mesh, {1: "skin"}, points)]
-        with patch("wardrobe_fit._project") as project:
+        with patch("bp_fitting.wardrobe_fit._project") as project:
             _extend_insert(inserts, -1, set(), Mock(), Mock(), tights=True)
             project.assert_not_called()
             _extend_insert(inserts, 1, set(), Mock(), Mock())
@@ -783,7 +783,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual([f.material_index for f in mesh.polygons], [0, 2])
 
     def test_extension_follows_thigh_to_shorts_without_coloring_waist(self):
-        from wardrobe_fit import _leg_panels
+        from bp_fitting.wardrobe_fit import _leg_panels
         a, b = (.05, 0, .755), (.08, 0, .812)
         c, d = (.08, .03, .914), (.12, .04, .967)
         panels = {0: (a, b, c), 1: (b, c, d), 2: (c, d, (.13, .05, 1.063)),
@@ -792,7 +792,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(_leg_panels({}), set())
 
     def test_thigh_insert_requires_matching_leg_edge(self):
-        from wardrobe_fit import _leg_panels
+        from bp_fitting.wardrobe_fit import _leg_panels
         a, b = (.06, .02, .863), (.11, 0, .884)
         panels = {0: (a, b, (.1, .02, .92)), 1: (b, (.1, .02, .92), (.11, 0, 1.014))}
         self.assertEqual(_leg_panels(panels, {a, b}), {0, 1})
@@ -800,7 +800,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(_leg_panels(panels, {(-.06, .02, .863), (-.11, 0, .884)}), set())
 
     def test_hem_extension_only_applies_to_long_stockings(self):
-        from wardrobe_fit import stocking_height
+        from bp_fitting.wardrobe_fit import stocking_height
         self.assertEqual(stocking_height(.508, True), .508)
         self.assertEqual(stocking_height(.755, False), .755)
         self.assertGreaterEqual(stocking_height(.755, True), .8845)
@@ -808,7 +808,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertFalse(dye_changes(self.original, dict(self.original, studio_extend_socks=True)))
 
     def test_wardrobe_foot_variant_respects_each_side(self):
-        from player_parts import Part, stocking_mesh
+        from bp_assets.player_parts import Part, stocking_mesh
         options = ("SK_CH_F000_sho_naked", "SK_CH_F000_sho_socks")
         native = {"upper": Part(("dress",), (), 0, -1, -1, [], uses_socks=True)}
         self.assertIsNone(stocking_mesh(options, native, {"sockL": item(""), "sockR": item("")}))
@@ -850,7 +850,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(data[0, 1, 3], 0)
 
     def test_photo_menu_only_lists_local_player_takes(self):
-        from wardrobe_pose import motion_menu, motion_names
+        from bp_wardrobe.wardrobe_pose import motion_menu, motion_names
         paths = ["/Game/Animations/Player/C000/AS_C000_FFF_EMO_laugh.uasset",
                  "/Game/Animations/Player/F000/AS_F000_FFF_LOC_Wait00_N.uasset",
                  "/Game/Animations/Player/M000/AS_M000_FFF_EMO_Sit.uasset",
@@ -865,7 +865,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertFalse(motion_menu({}, 1, 0))
 
     def test_pose_samples_and_translations(self):
-        from wardrobe_pose import expressions, sample_frame
+        from bp_wardrobe.wardrobe_pose import expressions, sample_frame
         for speed, values in [(1, [0, 10, 20]), (-1, [20, 10, 0])]:
             self.assertEqual([sample_frame(21, t, speed) for t in (0, 50, 100)], values)
         self.assertEqual(sample_frame(1, 100, 1), 0)
@@ -879,7 +879,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_animation_closure_preserves_source_and_shortest_rotation(self):
         import numpy as np
-        from wardrobe_pose import close_loop, blend_faces
+        from bp_wardrobe.wardrobe_pose import close_loop, blend_faces
         p = np.array([(0., 0., 0.), (.1, .2, 0.), (.3, .25, 0.)])
         q = np.array([(1., 0., 0., 0.), (.5, .5, .5, .5), (-.8, .6, 0., 0.)])
         channels = [("leg", "location", p), ("leg", "rotation_quaternion", q)]
@@ -898,7 +898,7 @@ class WardrobeTest(unittest.TestCase):
         np.testing.assert_allclose(blend_faces({}, {key: -q[0]}, .5)[key], q[0])
 
     def test_facial_timing_uses_exact_take_and_respects_reverse_speed(self):
-        from wardrobe_pose import expressions, face_events, PhotoPose
+        from bp_wardrobe.wardrobe_pose import expressions, face_events, PhotoPose
         _, weights = expressions(0)
         pose = PhotoPose()
         pose.rate = 60
@@ -913,7 +913,7 @@ class WardrobeTest(unittest.TestCase):
                          [(.75, 1.25, weights["Smile"])])
 
     def test_loop_buffers_are_exact_and_isolated_from_camera_and_insets(self):
-        from wardrobe_turn import LoopFrames
+        from bp_wardrobe.wardrobe_turn import LoopFrames
         cache = LoopFrames(limit=256)
         pixels = bytes([53, 72, 209, 255])*100
         for slot in (0, 1):
@@ -931,7 +931,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_return_to_previous_camera_reuses_exact_frames_within_shared_limit(self):
         import zlib
-        from wardrobe_turn import LoopFrames
+        from bp_wardrobe.wardrobe_turn import LoopFrames
         pixels = bytes(range(128))
         size = len(zlib.compress(pixels, 1))
         cache = LoopFrames(limit=3 * size)
@@ -961,7 +961,7 @@ class WardrobeTest(unittest.TestCase):
     def test_live_framing_tracks_stride_for_both_raw_and_cached_frames(self):
         import struct
         import numpy as np
-        from wardrobe_turn import LiveView, HEADER, MAIN, CAPACITY
+        from bp_wardrobe.wardrobe_turn import LiveView, HEADER, MAIN, CAPACITY
         view = LiveView.__new__(LiveView)
         view.map = bytearray(CAPACITY)
         for sample, (w, h) in enumerate(((486, 864), (864, 486))):
@@ -980,8 +980,8 @@ class WardrobeTest(unittest.TestCase):
 
     def test_cached_playback_never_reposes_and_preserves_displayed_sample(self):
         import struct
-        from wardrobe_pose import PhotoPose
-        from wardrobe_turn import LiveView, LoopFrames, HEADER, MAIN, DETAIL, CAPACITY
+        from bp_wardrobe.wardrobe_pose import PhotoPose
+        from bp_wardrobe.wardrobe_turn import LiveView, LoopFrames, HEADER, MAIN, DETAIL, CAPACITY
         view = LiveView.__new__(LiveView)
         view.pose = PhotoPose()
         view.pose.count = 120
@@ -1010,7 +1010,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertFalse(view.reuse(2, (light, 2.), 32))
 
     def test_aim_ranges_and_neutral_pose(self):
-        from wardrobe_pose import AIM_LIMITS, CENTER, PhotoPose, aim_values
+        from bp_wardrobe.wardrobe_pose import AIM_LIMITS, CENTER, PhotoPose, aim_values
         self.assertFalse(PhotoPose().set_aim(None, CENTER))
         self.assertEqual(aim_values(AIM_LIMITS), AIM_LIMITS)
         for bad in [(0,)*4, (66, 0, 0, 0, 0), (0, 0, 0, -16, 0), (0, 0, 0, 0, float("nan"))]:
@@ -1093,7 +1093,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_detail_mesh_follows_joint_bindings_instead_of_screen_side(self):
         from types import SimpleNamespace as NS
-        from wardrobe_turn import hand_regions
+        from bp_wardrobe.wardrobe_turn import hand_regions
         bones = {}
         for name, joint in (("a", "R_Ring1_J"), ("b", "Spine_J"), ("c", "L_Hand_J")):
             bones[name] = NS(constraints=[NS(type="CHILD_OF", target=NS(constraints=[]), subtarget=joint)])
@@ -1117,8 +1117,8 @@ class WardrobeTest(unittest.TestCase):
         keys.update(re.findall(r"\bTr '([^']+)'", script))
         self.assertFalse(keys - labels.keys())
         files = set((ROOT/"release-files.txt").read_text().splitlines())
-        self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "wardrobe_fit.py",
-                         "wardrobe_turn.py", "wardrobe_pose.py", "WardrobeTurn.cs"} <= files)
+        self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "bp_fitting/wardrobe_fit.py",
+                         "bp_wardrobe/wardrobe_turn.py", "bp_wardrobe/wardrobe_pose.py", "WardrobeTurn.cs"} <= files)
 
 
 class WardrobeMetadataTest(unittest.TestCase):
@@ -1227,7 +1227,7 @@ class WardrobeMeshTest(unittest.TestCase):
                 self.assertEqual(check(), {"key": "CP"})
                 self.assertEqual(check(), {"key": "CP"})
                 self.assertEqual(scan.call_count, 2)
-                with patch.dict("paths.MODS.owners", {"game/sk_ch_x": "replacement.pak"}):
+                with patch.dict("bp_assets.paths.MODS.owners", {"game/sk_ch_x": "replacement.pak"}):
                     self.assertEqual(check(), {})
                 (root / "game").mkdir()
                 (root / "game/sk_ch_x.gltf").touch()

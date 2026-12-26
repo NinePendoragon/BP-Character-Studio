@@ -2,7 +2,7 @@
 import math
 import struct
 
-from part_presets import fname, names_from_header, numbered_name
+from bp_assets.part_presets import fname, names_from_header, numbered_name
 
 
 def read_groups(asset):
@@ -140,7 +140,7 @@ def bone_scales(groups, sliders):
 
 
 def load_shape(appearance, cache, exe, pak):
-    from part_presets import extract
+    from bp_assets.part_presets import extract
     if "body_type" not in appearance:
         return None
     folder = cache / "body-shape"
@@ -177,7 +177,7 @@ def local_factors(source_rest, blender_rest, factors):
 def apply_shape(body, appearance, parts, cache, exe, pak):
     import bpy
     import json
-    from face_surface import load, frames
+    from bp_character.face_surface import load, frames
     shape = load_shape(appearance, cache, exe, pak)
     if shape is None:
         print("Body shape: no body_type in save; retained source rig", flush=True)

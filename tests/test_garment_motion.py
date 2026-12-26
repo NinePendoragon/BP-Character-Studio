@@ -86,7 +86,7 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_mixed_skin_uses_real_proxy_and_preserves_cooked_weights(self):
         import numpy as np
         from types import SimpleNamespace as NS
-        from garment_motion import cloth_skin
+        from bp_garments.garment_motion import cloth_skin
         from bp_garments.garment_asset import ClothAsset
         class Rig:
             def __init__(self,name):
@@ -128,7 +128,7 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_customized_hip_width_is_the_cloth_rest_shape(self):
         from types import SimpleNamespace
         import numpy as np
-        from garment_motion import fitted_particles
+        from bp_garments.garment_motion import fitted_particles
         from bp_garments.garment_drape import simulate
         xyz = np.array([[0.,0.,0.],[.3,0.,0.],[0.,.1,0.]])
         asset = SimpleNamespace(xyz=xyz.copy(), triangles=np.array([[0,1,2]]),
@@ -256,7 +256,7 @@ class GarmentProvenanceTests(unittest.TestCase):
             self.assertAlmostEqual(sim.evaluated_get(graph).data.vertices[0].co.x,5.1,places=5)
             restore = sim.modifiers.new("restore","NODES")
             restore.node_group = group
-            from blender_nodes import set_modifier_input
+            from bp_lighting.blender_nodes import set_modifier_input
             set_modifier_input(restore, sign, 1.)
             sim.update_tag()
             graph = bpy.context.evaluated_depsgraph_get()
@@ -353,7 +353,7 @@ class CookedKimonoTests(unittest.TestCase):
     def test_current_game_physical_surface(self):
         from pathlib import Path
         from bp_garments.garment_asset import read_clothing
-        from paths import CACHE
+        from bp_assets.paths import CACHE
         path = next((CACHE/"garment-physics").rglob("SK_CH_F000_bdu_jpn_001_04.uasset"), None)
         if path is None:
             self.skipTest("requires local cooked kimono package")
@@ -368,7 +368,7 @@ class CookedKimonoTests(unittest.TestCase):
 
     def test_wrist_chains_reference_game_collision_bones(self):
         from bp_garments.garment_bones import linked_profile
-        from paths import CACHE,unique_asset
+        from bp_assets.paths import CACHE,unique_asset
         if not unique_asset(CACHE/"garment-physics","AB_F000_bdu_jpn_001.uasset"):
             self.skipTest("requires cooked animation blueprint")
         _,profiles,_ = linked_profile("CP_CH_F000_bdu_jpn_001_04","SK_CH_F000_bdu_jpn_001_04")
@@ -430,11 +430,11 @@ class NativeGarmentTests(unittest.TestCase):
     def test_local_lod0_bindings_and_collision_shapes(self):
         import numpy as np
         from collections import Counter
-        from face_surface import load
+        from bp_character.face_surface import load
         from bp_garments.garment_binding import section_bindings
         from bp_garments.garment_collision import collision_shapes
         from bp_garments.garment_asset import read_clothing
-        from paths import CACHE
+        from bp_assets.paths import CACHE
         folder = CACHE / "garment-physics"
         for name,count,influences,static,shapes,hz in (
                 ("SK_CH_F000_bdu_jun_000_01",7614,1,257,8,300),
@@ -472,8 +472,8 @@ class NativeGarmentTests(unittest.TestCase):
     def test_outfits_outside_the_original_two(self):
         from bp_garments.garment_asset import read_clothing
         from bp_garments.garment_binding import helper_sections,section_bindings
-        from face_surface import load
-        from paths import CACHE,unique_asset
+        from bp_character.face_surface import load
+        from bp_assets.paths import CACHE,unique_asset
         for name,count,particles,hz in (("SK_CH_F000_bdu_jpn_001_05",2324,608,150),
                                         ("SK_CH_F000_bdu_drs_001_03",7234,364,200)):
             path = unique_asset(CACHE/"garment-physics",name+".uasset")
@@ -491,9 +491,9 @@ class NativeGarmentTests(unittest.TestCase):
         from bp_garments.garment_asset import read_clothing,read_override
         from bp_garments.garment_binding import helper_sections,section_bindings
         from bp_garments.garment_collision import collision_shapes
-        from face_surface import load
-        from part_presets import extract
-        from paths import CACHE
+        from bp_character.face_surface import load
+        from bp_assets.part_presets import extract
+        from bp_assets.paths import CACHE
         from pathlib import Path
         folder = CACHE / "garment-physics"
         mesh = next(folder.rglob("SK_CH_F000_bdu_wnt_001_05.uasset"),None)

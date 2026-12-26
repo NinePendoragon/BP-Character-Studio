@@ -28,7 +28,7 @@ def human_names():
 
 def reconnect_mod_controls(bones, sources, mapping, mesh, driver):
     """Recover auxiliary branches from pre-fix .blends on the export copy only."""
-    from assemble import mod_root_wrappers
+    from bp_character.assemble import mod_root_wrappers
 
     main = bones.get("Root_J")
     if not main or main.parent:

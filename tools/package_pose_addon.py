@@ -25,12 +25,12 @@ def build(destination=OUTPUT):
                 if cmd.get(phase):
                     labels.setdefault(cmd[phase], cmd["group"] + " · " + cmd["label"] + suffix)
     files = {"catalog.json": json.dumps(tables, ensure_ascii=False, separators=(",", ":")).encode(),
-             "commands.py": (ROOT / "bp_commands.py").read_bytes(),
+             "commands.py": (ROOT / "bp_actions/commands.py").read_bytes(),
              "playback.py": (ROOT / "blender-addons/playback.py").read_bytes(),
              "handles.py": (ROOT / "blender-addons/handles.py").read_bytes(),
              "labels.json": json.dumps(labels, ensure_ascii=False, sort_keys=True).encode(),
              "__init__.py": (ROOT / "blender-addons/bp_pose_studio.py").read_bytes(),
-             "stance.py": (ROOT / "bp_stance.py").read_bytes(),
+             "stance.py": (ROOT / "bp_actions/stance.py").read_bytes(),
              "LICENSE": (ROOT / "LICENSE").read_bytes(), "NOTICE.txt": (ROOT / "NOTICE.txt").read_bytes()}
     with ZipFile(destination, "w") as archive:
         for name, content in files.items():

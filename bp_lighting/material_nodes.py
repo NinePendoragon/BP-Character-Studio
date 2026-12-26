@@ -59,7 +59,7 @@ def upper_matcap(tree, shader, base, maps, material, *, material_scalar):
 def upper_shadow_detail(tree, maps, material, vertex_color, *, material_scalar):
     """Build the material's light mask for both EEVEE and the VRChat atlas."""
     import bpy
-    from toon_lighting import DETAIL, avatar_family
+    from bp_lighting.toon_lighting import DETAIL, avatar_family
     tex = tree.nodes.new("ShaderNodeTexImage")
     tex.image = bpy.data.images.load(str(maps["Packed detail"]), check_existing=True)
     tex.image.colorspace_settings.name = "Non-Color"
@@ -206,7 +206,7 @@ def apply_face_detail(mat, maps, *, ear=None, material_chain):
     packed.image.alpha_mode = "CHANNEL_PACKED"
     packed.image.colorspace_settings.name = "Non-Color"
     if ear is not None:
-        from ear_post import ear_outputs
+        from bp_character.ear_post import ear_outputs
         ear_outputs(mat, ear, packed)
     channels = tree.nodes.new("ShaderNodeSeparateColor")
     tree.links.new(packed.outputs["Color"], channels.inputs[0])

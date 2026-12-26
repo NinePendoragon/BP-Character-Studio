@@ -43,8 +43,8 @@ def trim_ear(objects, side):
 def donor(key, appearance, cache, exe, pak):
     """Resolve the real mesh through the CP, including parts with an unrelated filename."""
     from character import export_mesh_package
-    from player_parts import saved_packages, read_part_table, read_part, MAIN_TABLE
-    from part_presets import extract
+    from bp_assets.player_parts import saved_packages, read_part_table, read_part, MAIN_TABLE
+    from bp_assets.part_presets import extract
     table = extract([MAIN_TABLE], cache/"body-shape", exe, pak)[MAIN_TABLE]
     slot = {"bdu": "upper", "glv": "gloves"}.get(key[:3], "lower")
     cp = saved_packages(read_part_table(table), dict(appearance, **{slot: {"parts_name": key}}), [slot])[slot]
@@ -127,7 +127,7 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False, bare
                detached=None, shoe_mask=0., limb_cuts=None):
     """Replace each selected side from hip through instep, preserving boot cuts and skin weights."""
     import bpy
-    from paths import bind_material, material_asset
+    from bp_assets.paths import bind_material, material_asset
     custom = appearance.get("studio_socks", {})
     if custom.keys() - {"sockL", "sockR"}:
         raise ValueError("袜子槽位无效")

@@ -6,7 +6,7 @@ import numpy as np
 
 from bp_character.face_outline import outline_material
 from bp_character.hair_outline import ACCESSORY_MATERIAL, PROFILE_MATERIALS, WEIGHTS
-from materials import hair_extension, material_chain, material_scalar
+from bp_lighting.materials import hair_extension, material_chain, material_scalar
 
 PREFIX = "BP outline "
 EAR_REGION = "_BP_EAR_REGION"
@@ -64,7 +64,7 @@ def append_vectors(model, binary, values, *, bounds=False, indices=False):
 
 def add_extension_shells(model, mesh, source, binary, export):
     """HairExte uses hair UVs and cannot use the equipment post pass."""
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
 
     name = "M_CH_Outline_har_C000"
     material = None
@@ -81,7 +81,7 @@ def add_extension_shells(model, mesh, source, binary, export):
             style.cache_clear()
             settings = style(name)
         if not settings:
-            from paths import warn
+            from bp_assets.paths import warn
             warn(f"发饰缺少 {name} 参数，无法补全轮廓")
             return
         definition, width, power = settings
@@ -107,7 +107,7 @@ def add_extension_shells(model, mesh, source, binary, export):
 
 def _skin_rim(model, mesh, source):
     """Open skin edges in bind space, ignoring UV and normal splits."""
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
 
     pieces = []
     for prim in mesh["primitives"]:
@@ -125,7 +125,7 @@ def _skin_rim(model, mesh, source):
 
 
 def prepare_shells(model, source, *, head_back=False, static_accessory=False, accessory=False, export=None):
-    from face_surface import array
+    from bp_character.face_surface import array
 
     materials = model["materials"]
     new_materials = {}
@@ -231,7 +231,7 @@ def prepare(model, folder, glove_upper=None, *, head_back=False, accessory=False
     source = (folder / model["buffers"][0]["uri"]).read_bytes()
     original = source
     if glove_upper:
-        from face_surface import load
+        from bp_character.face_surface import load
         from bp_fitting.skin_boundaries import align_glove_ring
         source, vertices, gap = align_glove_ring(load(glove_upper), (model, source))
         if vertices:

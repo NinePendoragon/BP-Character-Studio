@@ -426,7 +426,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     if frame_tree:
         restore = sim.modifiers.new("返回角色坐标系","NODES")
         restore.node_group = frame_tree
-        from blender_nodes import set_modifier_input
+        from bp_lighting.blender_nodes import set_modifier_input
         set_modifier_input(restore, sign, 1.)
     for proxy in (sim,ref):
         proxy.hide_render = True
@@ -452,7 +452,7 @@ def install_cloth(body, asset, slot, rig, skin, existing, label, collider, nativ
     mod = existing or body.modifiers.new(label,"NODES")
     previous_tree = mod.node_group
     previous_proxies = set()
-    from garment_motion import cloth_property
+    from bp_garments.garment_motion import cloth_property
     if previous_tree and (cloth_property(mod, "bp_cloth_mesh")
                           or previous_tree.name.startswith("服装裙摆 · 物理网格位移")):
         for node in previous_tree.nodes:

@@ -176,7 +176,7 @@ def solver_object(tree):
 
 
 def active_cloth_modifiers(body):
-    from garment_motion import cloth_property
+    from bp_garments.garment_motion import cloth_property
     # Armature and other built-in modifiers can reject all ID-property reads.
     return [mod for mod in body.modifiers if mod.type == "NODES" and mod.show_viewport
             and (cloth_property(mod, "bp_clothing_asset") or solver_object(getattr(mod, "node_group", None)))]

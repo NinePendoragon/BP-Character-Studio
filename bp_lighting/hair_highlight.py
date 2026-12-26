@@ -2,7 +2,7 @@
 
 
 def highlight_mask(tree, image, uv_name, material):
-    from materials import material_scalar
+    from bp_lighting.materials import material_scalar
 
     image.colorspace_settings.name = "Non-Color"
     image.alpha_mode = "CHANNEL_PACKED"

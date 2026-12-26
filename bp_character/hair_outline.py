@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import math
 
-from materials import material_scalar
+from bp_lighting.materials import material_scalar
 
 HAIR_MATERIAL = "m_ch_outline_har_c000"
 ACCESSORY_MATERIAL = "m_ch_outline_acc"

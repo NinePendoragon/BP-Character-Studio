@@ -183,7 +183,7 @@ def _bare_toes(scene, owner, roles, world, sign, ref, cache, exe, pak, material)
 def _restore_legs(scene, owner, roles, path, cache, shoe_mask, bottom):
     """Replace the old shell as a unit. Skin UVs stop at the thigh seam."""
     import bpy
-    from paths import bind_material
+    from bp_assets.paths import bind_material
     skin = surface(path, "L", skin=True, whole=True, shoe_mask=shoe_mask)
     faces = [f for f in skin.faces if all(bottom <= skin.vertices[i].z <= HIP for i in f)]
     old = [f.index for f in owner.data.polygons if roles.get(f.material_index) == "sock"]

@@ -13,8 +13,8 @@ import numpy as np
 
 from character import import_part
 from bp_fitting.clothing_fit import covered_stockings, filter_limb_faces, occupied_locations, resolve_limb_coverage
-from gltf_arrays import array
-from part_presets import fname
+from bp_assets.gltf_arrays import array
+from bp_assets.part_presets import fname
 
 
 def fixture(names, alpha, component=5121):
@@ -59,7 +59,7 @@ class LimbCoverageTests(unittest.TestCase):
         data = flag("Gloves", 1) + flag("Shoes", 0) + fname(names, "None")
         tag = (fname(names, "SubLocation") + fname(names, "StructProperty") + struct.pack("<ii", len(data), 0)
                + fname(names, "CharaPartsSubLocation") + bytes(17))
-        with tempfile.TemporaryDirectory() as folder, patch("part_presets.names_from_header", return_value=names):
+        with tempfile.TemporaryDirectory() as folder, patch("bp_assets.part_presets.names_from_header", return_value=names):
             cp = Path(folder) / "outfit.uasset"
             cp.touch()
             cp.with_suffix(".uexp").write_bytes(flag("Lower", 1) + tag + data + fname(names, "None"))
@@ -103,14 +103,14 @@ class LimbCoverageTests(unittest.TestCase):
         self.assertEqual(masks, {"gloves": 0., "shoes": .4})
 
     def test_caravan_boot_is_not_a_removable_sock_decoration(self):
-        from wardrobe_fit import _trim_faces
+        from bp_fitting.wardrobe_fit import _trim_faces
         mesh = SimpleNamespace(materials=[SimpleNamespace(name="M_CH_F000_bdl_mnt_000_00.001")],
                                polygons=[SimpleNamespace(material_index=0)])
         self.assertEqual(_trim_faces(mesh, {0: "trim"}, [], 1, 1.08), set())
 
     def test_closed_boot_and_decoration_use_geometry_even_with_identical_materials(self):
         from collections import namedtuple
-        from wardrobe_fit import _trim_faces
+        from bp_fitting.wardrobe_fit import _trim_faces
         point = namedtuple("Point", "x y z")
         faces = [SimpleNamespace(material_index=0, index=i, vertices=v,
                                  edge_keys=list(zip(v, v[1:] + v[:1])))

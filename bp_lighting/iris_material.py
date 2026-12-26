@@ -3,7 +3,7 @@ import re
 import numpy as np
 
 from bp_lighting.dye_textures import linear_to_srgb
-from materials import material_chain, material_scalar
+from bp_lighting.materials import material_chain, material_scalar
 
 
 def iris_inks(part, rows):

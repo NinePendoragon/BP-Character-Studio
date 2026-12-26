@@ -1,7 +1,7 @@
 """Place rigid and skinned accessories in the source skeleton's joint frame."""
 import struct
 import numpy as np
-from part_presets import extract, fname, names_from_header
+from bp_assets.part_presets import extract, fname, names_from_header
 
 # glTF Y-up -> Blender Z-up, and cooked UE local vectors -> static_mesh.py glTF axes.
 B = np.array([[1,0,0,0],[0,0,-1,0],[0,1,0,0],[0,0,0,1]],float)
@@ -46,8 +46,8 @@ ANCHORS = {
 
 
 def mount(package, location, appearance, cache, exe, pak):
-    from player_parts import body_variant, properties, name_at
-    from body_shape import import_name
+    from bp_assets.player_parts import body_variant, properties, name_at
+    from bp_character.body_shape import import_name
     folder = cache/"part-presets"
     cp = extract([package], folder, exe, pak)[package]
     header = cp.read_bytes()
@@ -80,7 +80,7 @@ def bind_accessory(objects, rig, owner, source, anchor, offset):
     """Place in bind space before body scaling. All geometry goes through Character skin."""
     import bpy
     from mathutils import Matrix
-    from face_surface import frames, load
+    from bp_character.face_surface import frames, load
     names, matrices = frames(*load(source))
     joint = matrices[names.index(anchor)]
     target = Matrix((B @ joint @ offset @ B.T).tolist())

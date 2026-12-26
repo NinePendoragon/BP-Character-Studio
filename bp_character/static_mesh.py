@@ -7,8 +7,8 @@ import tempfile
 
 import numpy as np
 
-from part_presets import extract, names_from_header
-from paths import asset_index, unique_asset
+from bp_assets.part_presets import extract, names_from_header
+from bp_assets.paths import asset_index, unique_asset
 
 
 def lod(data, offset):
@@ -54,7 +54,7 @@ def lod(data, offset):
 def metadata(asset):
     """Resolve UE material *slots* in serialized order, including duplicate and outline slots."""
     from bp_garments.garment_asset import package_exports, override_reference
-    from player_parts import properties
+    from bp_assets.player_parts import properties
     header = asset.read_bytes()
     names = names_from_header(header)
     exports = package_exports(header, names, asset.with_suffix(".uexp").read_bytes())
@@ -219,7 +219,7 @@ def import_static(path):
     import base64
     import bpy
     from bp_character.ear_outline import prepare_shells
-    from paths import warn
+    from bp_assets.paths import warn
     data = path.read_bytes()
     size, = struct.unpack_from("<I", data, 12)
     model = json.loads(data[20:20+size])

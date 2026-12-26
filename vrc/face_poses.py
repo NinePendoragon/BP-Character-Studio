@@ -34,9 +34,9 @@ def menu_label(label):
 
 def prepare(scene):
     from bp_character.eyelid_fit import orbital_layers
-    from face_shape import apply_poses, pose_asset, read_poses
-    from face_surface import build
-    from paths import CACHE, PAK_DIR, umodel
+    from bp_character.face_shape import apply_poses, pose_asset, read_poses
+    from bp_character.face_surface import build
+    from bp_assets.paths import CACHE, PAK_DIR, umodel
 
     parts = json.loads(scene["bp_part_meshes"])
     packages = json.loads(scene["bp_part_packages"])

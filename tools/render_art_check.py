@@ -14,7 +14,7 @@ from mathutils import Vector
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from studio_portrait import eye_landmarks
+from bp_character.studio_portrait import eye_landmarks
 
 
 @contextmanager

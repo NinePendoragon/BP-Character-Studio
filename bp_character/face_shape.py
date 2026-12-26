@@ -4,8 +4,8 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from part_presets import extract, fname, names_from_header, numbered_name
-from player_parts import name_at, properties
+from bp_assets.part_presets import extract, fname, names_from_header, numbered_name
+from bp_assets.player_parts import name_at, properties
 
 
 def pose_asset(part, cache, exe, pak, field="FacialPoseAssetDfm"):

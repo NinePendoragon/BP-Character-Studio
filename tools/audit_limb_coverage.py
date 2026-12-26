@@ -15,9 +15,9 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bp_fitting.clothing_fit import filter_limb_faces, occupied_locations, resolve_limb_coverage
 from bp_garments.garment_binding import tag_render_vertices
-from gltf_arrays import array
-from paths import CACHE
-from player_parts import read_part
+from bp_assets.gltf_arrays import array
+from bp_assets.paths import CACHE
+from bp_assets.player_parts import read_part
 
 
 def embedded(doc, index):

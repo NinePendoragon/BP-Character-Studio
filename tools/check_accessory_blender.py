@@ -17,7 +17,7 @@ if not __package__:
     sys.path.insert(0, str(ROOT))
 from bp_fitting.accessory_fit import mount, bind_accessory
 from character import import_part
-from paths import CACHE, PAK_DIR, mesh_file, quality_notes
+from bp_assets.paths import CACHE, PAK_DIR, mesh_file, quality_notes
 
 
 def verify_outline(obj, expected):

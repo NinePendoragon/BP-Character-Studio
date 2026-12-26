@@ -274,7 +274,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     if shader:
         tree.links.new(node.outputs["Color"],shader.inputs["Base Color"])
     if shader and game_upper:
-        from materials import upper_matcap, upper_shadow_detail
+        from bp_lighting.materials import upper_matcap, upper_shadow_detail
         if "MatCap" in maps and "Specular mask" in maps:
             upper_matcap(tree, shader, node, maps, name)
         if detail is not None:
@@ -283,7 +283,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             upper_shadow_detail(tree, maps, name, vertex_color)
         tree.nodes.active = node
     if shadows is not None and shader:
-        from toon_lighting import key_factor
+        from bp_lighting.toon_lighting import key_factor
         mix = tree.nodes.new("ShaderNodeMixRGB")
         daylight = bpy.context.scene.get("bp_creation_daylight", True)
         if daylight:
@@ -324,7 +324,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             # another surface or a view-dependent highlight in the .blend.
             mix.name = "BP VRChat hair palette"
             if highlight:
-                from materials import material_scalar
+                from bp_lighting.materials import material_scalar
                 atlas = tree.nodes.new("ShaderNodeTexImage")
                 atlas.label = "BP VRChat hair highlight"
                 atlas.image = bpy.data.images.load(str(highlight), check_existing=True)

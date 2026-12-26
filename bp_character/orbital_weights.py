@@ -4,8 +4,8 @@ import numpy as np
 
 
 def reference_joints(model, header, cooked):
-    from part_presets import fname, names_from_header
-    from player_parts import name_at
+    from bp_assets.part_presets import fname, names_from_header
+    from bp_assets.player_parts import name_at
     names = names_from_header(header)
     joints = model["skins"][0]["joints"]
     exported = {model["nodes"][node]["name"]:i for i,node in enumerate(joints)}
@@ -47,7 +47,7 @@ def section_palette(cooked, end, base, first_index, triangle_count, vertices, re
 
 def source_weights(model, binary, cooked, header=None):
     """Match LOD0 by its complete vertex stream before decoding section-local bone IDs."""
-    from face_surface import array
+    from bp_character.face_surface import array
 
     primitives = model["meshes"][0]["primitives"]
     attrs = [p["attributes"] for p in primitives]

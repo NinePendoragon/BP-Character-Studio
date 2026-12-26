@@ -2,9 +2,9 @@
 import re
 import struct
 from dataclasses import dataclass
-from body_shape import import_name
-from part_presets import extract, names_from_header, numbered_name
-from paths import mesh_refs, warn
+from bp_character.body_shape import import_name
+from bp_assets.part_presets import extract, names_from_header, numbered_name
+from bp_assets.paths import mesh_refs, warn
 
 COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"}
 ACCESSORY_TABLE = "DT_CharaPartsAccessoryDB"
@@ -337,7 +337,7 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
         folder.mkdir(parents=True, exist_ok=True)
     needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
                       for s in ("underwear", "underwear_upper"))
-    from wardrobe_fit import detached_tights
+    from bp_fitting.wardrobe_fit import detached_tights
     from bp_wardrobe.catalogue import JOINED_SOCKS
     single = (appearance.get("gender") == 1 and
               sum(part.get("parts_name") in JOINED_SOCKS

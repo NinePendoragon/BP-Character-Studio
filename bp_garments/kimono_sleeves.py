@@ -147,7 +147,7 @@ def bake(action, rig, source, fps, *, cyclic=False):
     from mathutils import Matrix, Quaternion, Vector
     import bpy
     from bp_garments.garment_bones import equipped_profile, chain_settings, mounted_profile
-    from paths import warn
+    from bp_assets.paths import warn
     if source is None or not action.layers or action.frame_end <= action.frame_start:
         return False
     slot = source.get("bp_slot")
@@ -257,7 +257,7 @@ def bake(action, rig, source, fps, *, cyclic=False):
     state, keys, last_root = {}, {}, {}
     # A standing loop must not drop accessories from bind pose at every wrap.
     # Pre-roll one cycle, carrying velocity into frame 1 without a duplicate tick.
-    from bp_stance import idle_sources
+    from bp_actions.stance import idle_sources
     standing = cyclic or action.name in idle_sources("F") + idle_sources("M")
     hip_back = standing and "_acc_hpb_" in mesh.lower()
     for step in range(-ticks if standing else 0, ticks+1):
@@ -358,7 +358,7 @@ def bake(action, rig, source, fps, *, cyclic=False):
 
 
 def bake_equipped(action,rig,scene):
-    from player_parts import SECONDARY_BONE_SLOTS
+    from bp_assets.player_parts import SECONDARY_BONE_SLOTS
     for source in scene.objects:
         if source.type=="ARMATURE" and source.get("bp_slot") in SECONDARY_BONE_SLOTS:
             bake(action,rig,source,scene.render.fps/scene.render.fps_base)

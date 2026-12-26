@@ -465,7 +465,7 @@ def _face_incidence(tree, dot):
 def _face_ink(mesh, face, skin, *, room_preview=False):
     """Drive native jaw and lip ink with a skinned forward vector, not inverted hull normals."""
     import bpy
-    from toon_lighting import KEY_GROUP
+    from bp_lighting.toon_lighting import KEY_GROUP
 
     patches = mesh.attributes.get("bp_face_regions")
     if not patches:
@@ -559,7 +559,7 @@ def _body_normals(mesh, slots):
 
 def install(body, *, room_preview=False):
     """Use skinned directions only on skin. Clothing and hair keep geometry normals."""
-    from toon_lighting import KEY_GROUP
+    from bp_lighting.toon_lighting import KEY_GROUP
     mesh = body.data
     if mesh.attributes.get(INDEX):
         return

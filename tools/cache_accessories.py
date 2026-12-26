@@ -7,9 +7,9 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bp_fitting.accessory_fit import mount
 from character import export_mesh_package, resource_tools
-from part_presets import extract
-from paths import mesh_file, unique_asset
-from player_parts import ACCESSORY_TABLE, read_part_table, read_part
+from bp_assets.part_presets import extract
+from bp_assets.paths import mesh_file, unique_asset
+from bp_assets.player_parts import ACCESSORY_TABLE, read_part_table, read_part
 from bp_character.static_mesh import accessory_package, metadata, convert
 
 

@@ -19,7 +19,8 @@ class ModuleLayoutTests(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 paths = sys.path.copy()
-import character, wardrobe, tail_fit
+import character, wardrobe
+from bp_fitting import tail_fit
 from vrc import studio_export, garment_chains
 from tools import audit_accessories, skirt_meshes
 assert sys.path == paths
@@ -81,6 +82,6 @@ assert sys.path == paths
 import os, sys
 os.environ.update(BP_STUDIO_HOME=os.getcwd(), BP_PAK_DIR=os.path.join(os.getcwd(), "Paks"))
 sys.path.insert(0, os.getcwd())
-from materials import material_chain, material_scalar
+from bp_lighting.materials import material_chain, material_scalar
 assert "bp_lighting.material_nodes" not in sys.modules
 """], check=True, cwd=folder)

@@ -36,9 +36,9 @@ def selection():
 
 def prepare():
     from character import resource_tools, export_mesh_package
-    from part_presets import extract
-    from paths import unique_asset
-    from player_parts import read_part_table, MAIN_TABLE, read_part
+    from bp_assets.part_presets import extract
+    from bp_assets.paths import unique_asset
+    from bp_assets.player_parts import read_part_table, MAIN_TABLE, read_part
     from bp_garments.garment_asset import read_clothing
     exe, cache, pak = resource_tools()[:3]
     db = read_part_table(unique_asset(cache/'body-shape', MAIN_TABLE+'.uasset'))

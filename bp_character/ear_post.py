@@ -65,7 +65,7 @@ def ear_normal_socket(tree, mesh, region):
 def ear_outputs(mat, ear, packed):
     import bpy
     from bp_character.ear_outline import EAR_REGION
-    from materials import material_scalar
+    from bp_lighting.materials import material_scalar
     if ear.data.attributes.get(EAR_REGION) is None:
         return
     tree = mat.node_tree
@@ -145,7 +145,7 @@ def composite_ears(scene, layer, ink):
     """Use projected-normal +/- neighbours, as in the high-quality game pass."""
     if layer.aovs.get(CONTROL) is None:
         return
-    from blender_nodes import compositor, composite_math, composite_mix, composite_shift
+    from bp_lighting.blender_nodes import compositor, composite_math, composite_mix, composite_shift
     from functools import partial
     tree, passes, output = compositor(scene, layer)
     nodes, link = tree.nodes, tree.links.new

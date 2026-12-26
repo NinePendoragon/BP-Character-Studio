@@ -5,9 +5,9 @@ from pathlib import Path
 import re
 import struct
 
-from bp_stance import idle_sources
-from game_motion import translation_modes
-from paths import run_umodel
+from bp_actions.stance import idle_sources
+from bp_actions.game_motion import translation_modes
+from bp_assets.paths import run_umodel
 from vrc.emotes import gait_sources, jump_sources
 
 ASSET_ERRORS = (OSError, ValueError, KeyError, IndexError, struct.error, configparser.Error)
@@ -30,8 +30,8 @@ def game_packages(folder, family, face_type, run, report):
         report["skipped"]["游戏动作索引"] = f"UModel 搜索退出码 {code}"
     # Blend spaces and command states can reference player clips outside the
     # EMO naming convention. Follow their cooked package imports as well.
-    from part_presets import names_from_header
-    from body_shape import import_name
+    from bp_assets.part_presets import names_from_header
+    from bp_character.body_shape import import_name
     refs = set()
     for path in folder.rglob("*.uasset"):
         if path.parent.name.lower() != "emote" or "StateMachine" not in path.parts:
@@ -81,7 +81,7 @@ def motion_tools(exe, cache, pak, report):
         return run_umodel(args + packages_to_open[:1], destination)
 
     from functools import lru_cache
-    from part_presets import extract
+    from bp_assets.part_presets import extract
 
     @lru_cache(maxsize=None)
     def skeletons(name):

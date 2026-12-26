@@ -5,10 +5,10 @@ import bpy
 import json
 import numpy as np
 
-here = Path(__file__).resolve().parent
+here = Path(__file__).resolve().parents[1]
 if __name__ == "__main__" and sys.path[:1] != [str(here)]:
     sys.path.insert(0, str(here))
-from face_surface import build
+from bp_character.face_surface import build
 from bp_character.hair_outline import WEIGHTS
 import tempfile
 
@@ -40,7 +40,7 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
     scene = bpy.context.scene
     appearance = json.loads(scene["bp_appearance"])
     parts = {"eye","line","mouth","nose","brow"}
-    from assemble import head_rig
+    from bp_character.assemble import head_rig
     body = head_rig(scene)
     with tempfile.TemporaryDirectory() as folder:
         save = Path(folder)/"appearance.json"
@@ -75,7 +75,7 @@ def apply(resolved_parts=None, adjustments=None, neutral=None, orbital_packages=
         # and wardrobe filtering. Zero is reserved for non-facial geometry.
         ids = mesh.data.attributes.new("bp_face_vertex_id", "INT", "POINT")
         ids.data.foreach_set("value", np.arange(1, len(points) + 1, dtype=np.int32))
-        from gltf_arrays import brow_ink_uvs
+        from bp_assets.gltf_arrays import brow_ink_uvs
         glb = asset.read_bytes()
         brow = brow_ink_uvs(glb)
         # Share one attribute across all three facial masks. Large avatars can

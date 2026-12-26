@@ -63,8 +63,8 @@ def mask_image(source, threshold):
 
 def apply(appearance):
     import bpy
-    from paths import CACHE, selected_texture
-    from materials import material_scalar, textures
+    from bp_assets.paths import CACHE, selected_texture
+    from bp_lighting.materials import material_scalar, textures
     name = asset_name(appearance)
     saved_path = selected_texture(CACHE, name, "Eyelash") if name else None
     if name and not saved_path:

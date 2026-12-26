@@ -317,7 +317,7 @@ def streams(mesh, slots, atlas, source_width):
         corners = triangles[is_ear[triangles].all(axis=1)]
         xyz = np.empty((len(mesh.vertices),3), np.float32)
         mesh.vertices.foreach_get("co",xyz.ravel())
-        from ear_post import ear_geometry_normals
+        from bp_character.ear_post import ear_geometry_normals
         normals = ear_geometry_normals(xyz, vertices[corners])
         mesh.calc_tangents(uvmap=atlas)
         loops = np.flatnonzero(is_ear)

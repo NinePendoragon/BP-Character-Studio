@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from paths import (CACHE, MODS, PAK_DIR, iris_texture_stem, mesh_refs, selected_texture,
+from bp_assets.paths import (CACHE, MODS, PAK_DIR, iris_texture_stem, mesh_refs, selected_texture,
                    umodel, warn)
 
 
@@ -44,8 +44,8 @@ def mod_mesh(asset):
 def restore_mod_materials(asset, model, export, hidden_helpers=None):
     """Some MODs reference material instances as Material, which UModel drops."""
     import struct
-    from pak_mods import mod_material_candidate, skeletal_materials
-    from part_presets import extract
+    from bp_assets.pak_mods import mod_material_candidate, skeletal_materials
+    from bp_assets.part_presets import extract
     if not MODS.files or not any(mod_material_candidate(m.get("name", ""))
                                  for m in model.get("materials", ())):
         return {}
@@ -70,7 +70,7 @@ def npc_cloth_sections(asset, model, package):
     import struct
     from bp_garments.garment_asset import read_clothing
     from bp_garments.garment_binding import helper_sections
-    from part_presets import extract
+    from bp_assets.part_presets import extract
     if package.lstrip("/").casefold() in MODS.owners:
         return set()
     try:
@@ -88,7 +88,7 @@ def npc_cloth_sections(asset, model, package):
 
 def bind_mod_slots(asset, model, slots, export, hidden_helpers=None):
     """Keep the exact UE reference even when only a UModel diffuse map is usable."""
-    from materials import diffuse_texture
+    from bp_lighting.materials import diffuse_texture
     bindings = {}
     npc_matches = {}
     sections = model["meshes"][0]["primitives"] if hidden_helpers is not None else ()
@@ -164,20 +164,20 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
     import tempfile
     model = json.loads(asset.read_text(encoding="utf-8"))
     from bp_character.ear_outline import prepare
-    from player_parts import COSTUME
+    from bp_assets.player_parts import COSTUME
     hidden_helpers = set()
     if (slot in COSTUME and model.get("accessors") and len(model["meshes"])==1
             and any(m.get("name","").startswith("dummy_material_") for m in model.get("materials",[]))):
         from bp_garments.garment_binding import helper_sections
         from bp_garments.garment_asset import read_clothing
-        from part_presets import extract
-        from paths import CACHE, PAK_DIR, umodel, warn
+        from bp_assets.part_presets import extract
+        from bp_assets.paths import CACHE, PAK_DIR, umodel, warn
         import struct
         folder = CACHE / "garment-physics"
         folder.mkdir(parents=True,exist_ok=True)
         package = extract([asset.stem],folder,umodel(),PAK_DIR).get(asset.stem)
         if package:
-            from pak_mods import disabled_sections
+            from bp_assets.pak_mods import disabled_sections
             try:
                 hidden_helpers = disabled_sections(package, model)
                 if hidden_helpers:

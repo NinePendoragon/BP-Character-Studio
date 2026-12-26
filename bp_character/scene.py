@@ -2,7 +2,7 @@
 import json
 import os
 
-from paths import warn
+from bp_assets.paths import warn
 
 
 def record_parts(scene, parts, packages, material_sets, appearance, *, inner_mesh, identity, missing):
@@ -37,7 +37,7 @@ def configure_outlines(body, body_ink_materials):
         from bp_character.body_post import bind_face_coverage
         bind_face_coverage(body, bpy.context.view_layer)
     add_outline_switch(body, outlines_enabled, turn_root=body.parent)
-    from ear_post import CONTROL, composite_ears
+    from bp_character.ear_post import CONTROL, composite_ears
     ear_pass = bpy.context.view_layer.aovs.get(CONTROL) is not None
     if ear_pass:
         ear_style = style("M_CH_Outline_bd_C000")

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from game_motion import M01_TRANSITIONS, continuous, creation_transition, inverse, product, read_psa, uniform_curves
+from bp_actions.game_motion import M01_TRANSITIONS, continuous, creation_transition, inverse, product, read_psa, uniform_curves
 
 
 def chunk(name, stride, payload):
@@ -30,13 +30,13 @@ class GameMotionTests(unittest.TestCase):
         bones = ["Root_J", "Hip_J", "Head_J"]
         for name in M01_TRANSITIONS:
             path = Path(name + ".uasset")
-            with patch("game_motion._sequence_header", return_value=([], data, 0, 4, props)):
+            with patch("bp_actions.game_motion._sequence_header", return_value=([], data, 0, 4, props)):
                 frames, tracks = creation_transition(path, bones)
             self.assertEqual(frames, 3)
             self.assertEqual(set(tracks), set(bones))
             np.testing.assert_allclose(tracks["Hip_J"][0], [[.1, .3, .2]] * 3)
             np.testing.assert_allclose(tracks["Head_J"][1][1], [0., 2**-.5, 0., -2**-.5])
-            with patch("game_motion._sequence_header", return_value=([], data[:-32], 0, 4, props)):
+            with patch("bp_actions.game_motion._sequence_header", return_value=([], data[:-32], 0, 4, props)):
                 with self.assertRaises((ValueError, struct.error)):
                     creation_transition(path, bones)
         with self.assertRaises(ValueError):
@@ -78,8 +78,8 @@ class GameMotionTests(unittest.TestCase):
         np.testing.assert_allclose(continuous(np.stack((q, -q, q))), [q, q, q])
 
     def test_clap_reaches_socket_only_at_contact_and_preserves_wrist_orientation(self):
-        from hand_contact import bake_contacts
-        from face_shape import rotation
+        from bp_actions.hand_contact import bake_contacts
+        from bp_character.face_shape import rotation
         parents = {"arm": None, "fore": "arm", "wrist": "fore", "grip": "wrist", "target": None}
         offsets = {"arm": (0., 0., 0.), "fore": (.2, .1, 0.),
                    "wrist": (.2, -.1, 0.), "grip": (.04, 0., 0.), "target": (.35, .04, .02)}
@@ -104,8 +104,8 @@ class GameMotionTests(unittest.TestCase):
         np.testing.assert_allclose((worlds["wrist"] @ rest["grip"])[:3, 3], [.35, .05, .02])
 
     def test_unreachable_hand_target_keeps_both_bone_lengths(self):
-        from hand_contact import arm_turns
-        from face_shape import rotation
+        from bp_actions.hand_contact import arm_turns
+        from bp_character.face_shape import rotation
         shoulder, elbow, wrist, goal = np.array([[0., 0., 0.], [.2, .1, 0.],
                                                  [.4, 0., 0.], [0., 2., 0.]])
         upper, fore = arm_turns(shoulder, elbow, wrist, goal)
@@ -114,7 +114,7 @@ class GameMotionTests(unittest.TestCase):
         np.testing.assert_allclose(end, [0., 2*np.linalg.norm(elbow), 0.], atol=1e-8)
 
     def test_key_reduction_uses_notify_times(self):
-        from game_motion import curve_samples
+        from bp_actions.game_motion import curve_samples
         times = np.array([1., 1.25, 2.])
         np.testing.assert_equal(curve_samples(np.array([[0.], [.5], [1.]]), times, 1e-6), [0, 1, 2])
         np.testing.assert_equal(curve_samples(np.array([[0.], [.25], [1.]]), times, 1e-6), [0, 2])
@@ -123,7 +123,7 @@ class GameMotionTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender action slots required")
 class BlenderActionTests(unittest.TestCase):
     def test_retarget_respects_scaled_and_locked_translation(self):
-        from character_actions import skeletal_channels
+        from bp_actions.character_actions import skeletal_channels
 
         rest = np.eye(4)
         rest[0, 3] = 2.
@@ -140,7 +140,7 @@ class BlenderActionTests(unittest.TestCase):
 
     def test_facial_channels_override_only_matching_tracks_at_their_own_times(self):
         import bpy
-        from character_actions import write_action
+        from bp_actions.character_actions import write_action
 
         obj = bpy.data.objects.new("Action test", None)
         self.addCleanup(bpy.data.objects.remove, obj)
@@ -163,7 +163,7 @@ class BlenderActionTests(unittest.TestCase):
 
     def test_bad_channel_leaves_no_partial_action_or_report_entry(self):
         import bpy
-        from character_actions import write_action
+        from bp_actions.character_actions import write_action
 
         obj = bpy.data.objects.new("Invalid action test", None)
         self.addCleanup(bpy.data.objects.remove, obj)
@@ -177,7 +177,7 @@ class BlenderActionTests(unittest.TestCase):
 
     def test_action_comparison_detects_key_time_interpolation_and_target_changes(self):
         import bpy
-        from character_actions import write_action
+        from bp_actions.character_actions import write_action
         from tools.compare_game_actions import action_signature
 
         obj = bpy.data.objects.new("Compare", None)

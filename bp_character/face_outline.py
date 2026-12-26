@@ -4,7 +4,7 @@ import numpy as np
 
 
 def detail_indices(doc, data, primitive, indices, appearance):
-    from face_surface import array
+    from bp_character.face_surface import array
     colors = array(doc, data, primitive["attributes"]["COLOR_0"])
     alpha = colors[:, 3].astype(float)
     if np.issubdtype(colors.dtype, np.integer):

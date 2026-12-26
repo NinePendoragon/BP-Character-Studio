@@ -15,7 +15,7 @@ class HairGradient:
 
     @classmethod
     def from_material(cls, name, height, span):
-        from materials import material_scalar
+        from bp_lighting.materials import material_scalar
         # Resolve the instance (including .001 bindings) before its parents.
         # M_CH_ToonHair defaults apply when an older cache lacks the parent.
         return cls(height, span,
@@ -50,7 +50,7 @@ class HairGradient:
 
 
 def height_ramp(mesh_name, material, width, height, mapping, curve, *, transform=None):
-    from face_surface import load, array
+    from bp_character.face_surface import load, array
     doc, binary = load(mesh_name)
     ramp = np.full((height, width), -1, dtype=np.float32)
     for mesh in doc["meshes"]:

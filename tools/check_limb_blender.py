@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 from character import import_part
-from paths import CACHE, unique_asset
-from player_parts import read_part, properties
-from part_presets import names_from_header
+from bp_assets.paths import CACHE, unique_asset
+from bp_assets.player_parts import read_part, properties
+from bp_assets.part_presets import names_from_header
 from bp_fitting.clothing_fit import bind_shoe_stockings, SHOE_SOCK_SLOT
 
 OUT = ROOT/"output"

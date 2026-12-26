@@ -6,8 +6,8 @@ from mathutils import Matrix
 import numpy as np
 
 from bp_character.eyelid_fit import orbital_layers
-from face_shape import apply_poses, pose_asset, read_poses, rotation
-from game_motion import continuous
+from bp_character.face_shape import apply_poses, pose_asset, read_poses, rotation
+from bp_actions.game_motion import continuous
 
 from .channels import target_bones, write_action
 from .sources import ASSET_ERRORS

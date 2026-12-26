@@ -57,7 +57,7 @@ def exclude_saved_helpers(body, slot, doc, binary, garments):
 
 def equipped_collisions(asset, doc, binary, rigs, parts, load):
     """Shared physics assets can reference calf joints trimmed from a short top."""
-    from face_surface import frames
+    from bp_character.face_surface import frames
     from bp_garments.garment_collision import collision_shapes
     owners, sources, missing, binds = {}, {}, set(), {}
     def resolve(bone):
@@ -81,7 +81,7 @@ def neutral_cloth_transforms(body):
     """Snapshot the customized T-pose before any preview action bends the legs."""
     import bpy
     import numpy as np
-    from player_parts import COSTUME
+    from bp_assets.player_parts import COSTUME
     transforms = {}
     for rig in bpy.context.scene.objects:
         slot = rig.get("bp_slot")
@@ -143,14 +143,14 @@ def cloth_skin(asset, slot, rigs, proxy, neutral=None):
 
 def install(body, *, repair_saved=False, bake_action=False, cloth_shape=None):
     import bpy
-    from paths import CACHE, PAK_DIR, umodel, warn
-    from part_presets import extract
-    from player_parts import COSTUME
+    from bp_assets.paths import CACHE, PAK_DIR, umodel, warn
+    from bp_assets.part_presets import extract
+    from bp_assets.player_parts import COSTUME
     from bp_garments.garment_asset import config_mapping, read_clothing, read_override
     from bp_garments.garment_limits import CLOTH_VERSION, install_cloth
     from bp_garments.garment_binding import distinct_clothing, resolve_sections
     from bp_garments.garment_collision import boot_support
-    from face_surface import load
+    from bp_character.face_surface import load
 
     scene = bpy.context.scene
     controls = scene.objects.get("Character Pose")
@@ -413,7 +413,7 @@ if __name__ == "__main__":
     import bpy
     import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from bp_garments.kimono_sleeves import bake_equipped
     scene = bpy.context.scene
     rig = scene.objects.get("Character Pose")

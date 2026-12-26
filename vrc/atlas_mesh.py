@@ -142,7 +142,7 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
         item["slot"] = placeholder.name
     mesh.polygons.foreach_set("material_index", indices)
     if ink:
-        from blender_nodes import scene_compositor
+        from bp_lighting.blender_nodes import scene_compositor
         scene_tree = scene_compositor(bpy.context.scene)
         ear_mix = next((n for n in scene_tree.nodes if n.label == "耳部 · 游戏屏幕空间勾线"), None) if scene_tree else None
         for mat, item in ink.items():

@@ -4,9 +4,9 @@ from mathutils import Matrix
 import numpy as np
 
 from bp_fitting.accessory_fit import B, U
-from face_shape import rotation
-from face_surface import load
-from game_motion import continuous, curve_samples, inverse, product
+from bp_character.face_shape import rotation
+from bp_character.face_surface import load
+from bp_actions.game_motion import continuous, curve_samples, inverse, product
 
 
 def quaternion(matrix):

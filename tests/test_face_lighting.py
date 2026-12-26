@@ -24,7 +24,7 @@ class JawProfileTests(unittest.TestCase):
 class FaceLightingTests(unittest.TestCase):
     def test_only_isolated_non_native_face_marker_at_origin_is_removed(self):
         import bpy
-        from assemble import facial_placeholders, remove_facial_placeholders
+        from bp_character.assemble import facial_placeholders, remove_facial_placeholders
 
         mesh = bpy.data.meshes.new("Facial marker")
         obj = bpy.data.objects.new("Marker test", mesh)
@@ -280,7 +280,7 @@ class FaceLightingTests(unittest.TestCase):
         import bpy
         import numpy as np
         from bp_lighting.face_lighting import _neck_shadow
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
 
         mat = bpy.data.materials.new("M_CH_skin_F000_bdu_000")
         mat.use_nodes = True
@@ -314,7 +314,7 @@ class FaceLightingTests(unittest.TestCase):
         import bpy
         import numpy as np
         from bp_lighting.face_lighting import _neck_shadow
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
 
         mesh = bpy.data.meshes.new("Split neck")
         materials = []

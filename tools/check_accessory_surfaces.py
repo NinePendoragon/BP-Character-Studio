@@ -13,17 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 from bp_fitting.accessory_fit import bind_accessory, mount
-from assemble import add_pose_controls, join_character
+from bp_character.assemble import add_pose_controls, join_character
 from character import import_part, resource_tools, export_mesh_package
-from character_actions import write_action
+from bp_actions.character_actions import write_action
 from bp_lighting.hair_palette import load_hair_tables
 from bp_garments.kimono_sleeves import bake
-from materials import apply
-from part_presets import _asset_fields, load_part_presets
-from paths import CACHE, bind_material, material_dirs, mesh_file, quality_notes, unique_asset
-from save_colors import apply_colors, load_game_palette
+from bp_lighting.materials import apply
+from bp_assets.part_presets import _asset_fields, load_part_presets
+from bp_assets.paths import CACHE, bind_material, material_dirs, mesh_file, quality_notes, unique_asset
+from bp_lighting.save_colors import apply_colors, load_game_palette
 from bp_character.static_mesh import recover
-from toon_lighting import apply_shadow_tables, create_preview_light
+from bp_lighting.toon_lighting import apply_shadow_tables, create_preview_light
 from vrc.garment_chains import prepare
 
 SLOT = "accessory1"

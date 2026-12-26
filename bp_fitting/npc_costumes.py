@@ -83,8 +83,8 @@ def _mark_socks(mesh, socks):
 
 
 def fit(scene, appearance, slots, masks, cache, exe, pak):
-    from wardrobe_fit import _hide_faces, _leg_object, _fit_ring, _boundary, donor, surface, HIP
-    from paths import bind_material
+    from bp_fitting.wardrobe_fit import _hide_faces, _leg_object, _fit_ring, _boundary, donor, surface, HIP
+    from bp_assets.paths import bind_material
     import bpy
     key = outfit(appearance)
     obj, = [o for o in scene.objects if o.type == "MESH" and o.get("bp_slot") == "upper"

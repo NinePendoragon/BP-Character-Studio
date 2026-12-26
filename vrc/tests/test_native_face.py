@@ -54,7 +54,7 @@ class SkinSpecularTest(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
     def test_native_di_requires_matching_mask_and_supported_threshold(self):
         import bpy
-        from toon_lighting import _skin_visibility
+        from bp_lighting.toon_lighting import _skin_visibility
         from vrc.surface_ink import native_detail
 
         tree = bpy.data.node_groups.new("AvatarSkin visibility", "ShaderNodeTree")
@@ -255,7 +255,7 @@ class NativeFaceTest(unittest.TestCase):
     def test_inner_brow_requires_detached_skin_width_and_matching_bones(self):
         import json
         import struct
-        from gltf_arrays import brow_ink_uvs
+        from bp_assets.gltf_arrays import brow_ink_uvs
 
         data = bytearray()
         doc = {"accessors": [], "bufferViews": [], "skins": [{"joints": [0, 1, 2]}],

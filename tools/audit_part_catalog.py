@@ -7,7 +7,7 @@ from pathlib import Path
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from player_parts import INNER_TABLE, LOCATIONS, MAIN_TABLE, read_part, read_part_table, saved_packages
+from bp_assets.player_parts import INNER_TABLE, LOCATIONS, MAIN_TABLE, read_part, read_part_table, saved_packages
 
 
 def inventory_path(line):

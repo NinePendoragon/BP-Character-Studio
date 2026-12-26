@@ -7,7 +7,7 @@ import numpy as np
 
 class FaceSurface:
     def __init__(self, glb):
-        from gltf_arrays import array
+        from bp_assets.gltf_arrays import array
 
         magic, version, size, length, kind = struct.unpack_from("<4sIII4s", glb)
         if (magic, version, size, kind) != (b"glTF", 2, len(glb), b"JSON"):

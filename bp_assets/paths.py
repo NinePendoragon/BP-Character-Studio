@@ -8,9 +8,9 @@ import json
 import re
 import ntpath
 from pathlib import Path
-from pak_mods import ModSet
+from bp_assets.pak_mods import ModSet
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 STUDIO_HOME = Path(os.environ.get("BP_STUDIO_HOME", ROOT))
 PAK_DIR = Path(os.environ.get("BP_PAK_DIR", STUDIO_HOME.parent / "BLUEPROTOCOL/Content/Paks"))
 

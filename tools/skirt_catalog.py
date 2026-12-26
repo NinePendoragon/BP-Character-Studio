@@ -13,9 +13,9 @@ if not __package__:
 from character import resource_tools
 from bp_garments.garment_asset import read_clothing
 from bp_garments.garment_bones import animation_class
-from part_presets import extract, names_from_header
-from paths import unique_asset
-from player_parts import MAIN_TABLE, read_part_table, read_part
+from bp_assets.part_presets import extract, names_from_header
+from bp_assets.paths import unique_asset
+from bp_assets.player_parts import MAIN_TABLE, read_part_table, read_part
 
 OUT = ROOT / "output"
 WORK = OUT / "skirt-all"

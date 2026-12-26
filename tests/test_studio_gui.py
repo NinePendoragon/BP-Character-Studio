@@ -9,7 +9,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 import character
-from studio_portrait import portrait_path
+from bp_character.studio_portrait import portrait_path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,9 +79,9 @@ class StudioGuiTests(unittest.TestCase):
 
     def test_distribution_includes_source_and_license(self):
         files = (ROOT / 'release-files.txt').read_text(encoding='utf-8').splitlines()
-        self.assertTrue({'studio-text.json', 'studio_portrait.py', 'LICENSE', 'NOTICE.txt',
+        self.assertTrue({'studio-text.json', 'bp_character/studio_portrait.py', 'LICENSE', 'NOTICE.txt',
                          'src/launcher.c'} <= set(files))
-        for package in ('bp_actions', 'bp_fitting', 'bp_lighting', 'bp_character', 'bp_garments', 'bp_wardrobe'):
+        for package in ('bp_actions', 'bp_assets', 'bp_fitting', 'bp_lighting', 'bp_character', 'bp_garments', 'bp_wardrobe'):
             self.assertIn(f'{package}/__init__.py', files)
             for path in (ROOT / package).rglob('*.py'):
                 self.assertIn(path.relative_to(ROOT).as_posix(), files)
@@ -167,9 +167,9 @@ class SavedSceneTests(unittest.TestCase):
         neutral, sources = {"brow": [1]}, {"brow": "Face/B_def"}
         repair.apply.side_effect = lambda *args, **kwargs: args[4].append("pose")
         with tempfile.TemporaryDirectory() as folder, \
-                patch.dict("sys.modules", bpy=blender, repair_face=repair), \
+                patch.dict("sys.modules", {"bpy": blender, "bp_character.repair_face": repair}), \
                 patch("bp_character.eyelid_fit.neutral_poses", return_value=(neutral, sources)), \
-                patch("part_presets.extract", return_value={"Eye": "weights"}), \
+                patch("bp_assets.part_presets.extract", return_value={"Eye": "weights"}), \
                 patch("bp_character.face.warn") as warn:
             result = prepare_face(parts, {}, {}, Path(folder), None, None, rebuild=True,
                                   expression_nodes=nodes, store_native=False)

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 import struct
 
-from part_presets import names_from_header
+from bp_assets.part_presets import names_from_header
 
 
 @dataclass(frozen=True)

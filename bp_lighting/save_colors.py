@@ -4,15 +4,15 @@ import json
 import re
 import struct
 from pathlib import Path
-from paths import iris_texture_stem, ROOT, CACHE, selected_texture, warn
-from materials import clothing_layers, hair_extension, npc_dye_channel, npc_fabric_base, textures
-from part_presets import color_label
+from bp_assets.paths import iris_texture_stem, ROOT, CACHE, selected_texture, warn
+from bp_lighting.materials import clothing_layers, hair_extension, npc_dye_channel, npc_fabric_base, textures
+from bp_assets.part_presets import color_label
 
 PALETTE = json.loads((ROOT / "game-palette.json").read_text())
 
 
 def load_game_palette(cache, exe, pak):
-    from part_presets import extract, fname, names_from_header
+    from bp_assets.part_presets import extract, fname, names_from_header
     folder = cache / "part-presets"
     folder.mkdir(exist_ok=True)
     name = "BP_CharaCreateColorManager"
@@ -240,7 +240,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
     import bpy
     import numpy as np
     from bp_lighting.dye_textures import bake
-    from part_presets import costume_ranges
+    from bp_assets.part_presets import costume_ranges
     ranges = costume_ranges(CACHE)
     meshes = meshes or {}
     occupied_by = occupied_by or {}
@@ -402,7 +402,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 hair_mask = hair and "Dye mask" in maps and (strands or extension)
                 grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask and strands else None
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
-                from materials import has_upper_shader, wedding_skirt
+                from bp_lighting.materials import has_upper_shader, wedding_skirt
                 outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
                 game_upper = outfit and (fixed_base
                                          or (recipe is not None and recipe["npc_channel"] is not None)
@@ -445,7 +445,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 if shader:
                     shader.inputs["Base Color"].default_value = rgb
             if (slot in {"face_surface", "head_back", "face"} or mat in ear_materials) and "_skin_" in lower:
-                from materials import apply_face_detail
+                from bp_lighting.materials import apply_face_detail
                 apply_face_detail(mat, maps, ear=ear_materials.get(mat))
             mat["bp_color_record"] = json.dumps({
                 **details, "source": source, "colors": [[float(value) for value in ink] if ink is not None else None for ink in inks],

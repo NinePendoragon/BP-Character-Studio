@@ -1,9 +1,14 @@
 """Restore exported BP textures after all replacement meshes have been created."""
 from pathlib import Path
 import re
+import sys
 
-HERE = Path(__file__).resolve().parent
-from paths import CACHE, material_asset, unique_asset, warn
+HERE = Path(__file__).resolve().parents[1]
+if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
+    sys.path.insert(0, str(HERE))
+
+
+from bp_assets.paths import CACHE, material_asset, unique_asset, warn
 PARAM = re.compile(r"ParameterInfo\s*=\s*\{\s*Name=([^ }]+)\s*\}\s*ParameterValue\s*=\s*Texture2D'(/Game/[^']+)'")
 ROLES = {"BaseColorTexture": "Base Color", "DiffuseMap": "Diffuse fallback", "IdMask": "Dye mask", "HighlightTexture": "Highlight mask", "SpecularMap": "Specular mask"}
 
@@ -234,8 +239,8 @@ def apply_glasses(mat, lens, fetch_missing):
 
 def skin_mask_colorspace(path, exe, pak):
     """Read Texture2D's sRGB override from the same cooked package as the mask."""
-    from part_presets import extract, names_from_header
-    from player_parts import properties
+    from bp_assets.part_presets import extract, names_from_header
+    from bp_assets.player_parts import properties
     import struct
 
     folder = CACHE / "texture-settings"
@@ -428,7 +433,7 @@ def apply(export_texture=None, *, skin_mask_space=None):
         if visible_texture is not None:
             mat.node_tree.nodes.active = visible_texture
         if mat in accessories or mat in costumes:
-            from toon_lighting import avatar_family
+            from bp_lighting.toon_lighting import avatar_family
             family = avatar_family(name)
             if family == "OuterP":
                 apply_outer_cutout(mat, shader)

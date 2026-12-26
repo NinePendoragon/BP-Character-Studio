@@ -12,16 +12,16 @@ from bp_actions.channels import (body_targets, joint_matrices, local_channels, q
 from bp_actions.facial import POSE_FIELDS, bake_curves, facial_library, pose_channels
 from bp_actions.playback import activate_preview, check_playback
 from bp_actions.sources import ASSET_ERRORS, game_packages, motion_tools
-from bp_commands import facial_anchor
-from game_motion import (M01_TRANSITIONS, creation_transition, facial_events, read_psa,
+from bp_actions.commands import facial_anchor
+from bp_actions.game_motion import (M01_TRANSITIONS, creation_transition, facial_events, read_psa,
                          sequence_curves, sequence_settings)
-from paths import warn
-from studio_progress import progress
+from bp_assets.paths import warn
+from bp_character.studio_progress import progress
 from vrc.emotes import gait_actions, gait_sources, jump_actions, jump_sources
 
 
 def bake_clap(controls, samples, times, fps, speed, path, skeleton, body, grip_axes):
-    from hand_contact import bake_contacts, contact_windows, socket_points
+    from bp_actions.hand_contact import bake_contacts, contact_windows, socket_points
     windows = contact_windows(path)
     if not windows:
         return samples, times, []
@@ -163,7 +163,7 @@ def add_missing_jump(controls, parts, appearance, cache, exe, pak):
     scene = bpy.context.scene
     try:
         # Gloves and shoes can supply the only finger and foot tracks.
-        from player_parts import SECONDARY_BONE_SLOTS
+        from bp_assets.player_parts import SECONDARY_BONE_SLOTS
         refs = {slot: parts[slot] for slot in parts.keys() & SECONDARY_BONE_SLOTS}
         body, axes = body_targets(controls, refs)
         names = [name for name in missing if name not in bpy.data.actions]

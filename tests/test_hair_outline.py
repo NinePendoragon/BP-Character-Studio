@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from bp_character.ear_outline import PREFIX, prepare_shells
-from face_surface import array
+from bp_character.face_surface import array
 from bp_character.hair_outline import WEIGHTS, read_profile
 
 
@@ -159,7 +159,7 @@ class HairOutlineTests(unittest.TestCase):
             return n
         tree.nodes.new.side_effect = make_node
         image = SimpleNamespace(size=(1024, 1024), colorspace_settings=SimpleNamespace())
-        with patch("materials.material_scalar", side_effect=lambda name, key, default: default):
+        with patch("bp_lighting.materials.material_scalar", side_effect=lambda name, key, default: default):
             highlight_mask(tree, image, "UV1", "mid")
         start, end = [n for n in created if n.kind == "ShaderNodeTexImage"]
         self.assertEqual((start.interpolation, end.interpolation), ("Linear", "Linear"))
@@ -184,13 +184,13 @@ class HairOutlineTests(unittest.TestCase):
                                           line[2:-2, 2:-2])
 
     def test_multiline_master_highlight_parameter_and_instance_precedence(self):
-        from materials import material_scalar
+        from bp_lighting.materials import material_scalar
 
         master = "{\n Value = 0.01\n Name = SpecularBaseReflectFraction\n Group = None\n}"
         instance = "ParameterInfo = { Name=SpecularBaseReflectFraction }\nParameterValue = 0.2"
-        with patch("materials.material_chain", return_value=[master]):
+        with patch("bp_lighting.materials.material_chain", return_value=[master]):
             self.assertEqual(material_scalar("hair", "SpecularBaseReflectFraction", None), .01)
-        with patch("materials.material_chain", return_value=[instance, master]):
+        with patch("bp_lighting.materials.material_chain", return_value=[instance, master]):
             self.assertEqual(material_scalar("hair", "SpecularBaseReflectFraction", None), .2)
 
     def test_game_parameters_in_metres(self):

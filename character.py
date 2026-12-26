@@ -8,18 +8,18 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
     sys.path.insert(0, str(HERE))
-from save_input import appearances, character_records
-from studio_progress import progress
+from bp_assets.save_input import appearances, character_records
+from bp_character.studio_progress import progress
 from bp_character.parts import (bind_mod_slots, import_part, mod_mesh, npc_cloth_sections,
                                 prepare_textures, restore_mod_materials, static_accessory)
 from bp_character.scene import configure_outlines, configure_workspace, record_parts, save_model
-from paths import (CACHE, MODS, PAK_DIR, STUDIO_HOME, asset_index, bind_material,
+from bp_assets.paths import (CACHE, MODS, PAK_DIR, STUDIO_HOME, asset_index, bind_material,
                    material_dirs, mesh_file, mesh_refs, quality_notes, run_umodel, umodel, warn)
 
 
 def resolve(a):
     """Shared entry for standalone mesh repair scripts."""
-    from player_parts import resolve_parts
+    from bp_assets.player_parts import resolve_parts
     parts, _ = resolve_parts(a, CACHE, umodel(), PAK_DIR)
     return parts, []
 
@@ -43,7 +43,7 @@ def run(save, character=None, save_digest=None, *, portraits_only=False):
         stem = f"{save.stem}-{index}" if len(rows) > 1 else save.stem
         try:
             if portraits_only:
-                from studio_portrait import portrait_path
+                from bp_character.studio_portrait import portrait_path
                 target = portrait_path(STUDIO_HOME, save_digest, index)
                 export_character(appearance, stem, portrait=target)
                 print(f"BP_STUDIO_PORTRAIT {index}", flush=True)
@@ -62,7 +62,7 @@ def resource_tools():
     cache = CACHE
     cache.mkdir(parents=True, exist_ok=True)
     pak = PAK_DIR
-    from paths import pak_key
+    from bp_assets.paths import pak_key
     key = pak_key(pak.resolve())
     if key:
         os.environ["BP_CHARACTER_KEY"] = key
@@ -112,7 +112,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     mesh_paths = {}
     missing = []
     exe, cache, pak, key = resource_tools()
-    from player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts, torso_slot
+    from bp_assets.player_parts import ACCESSORY_SLOTS, COSTUME, resolve_parts, torso_slot
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
         locations, mounts, part_sources = {}, {}, {}
@@ -146,7 +146,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     original_glove_mask = limb_masks["gloves"]
     if "gloves" in npc_slots and npc_costumes.outfit(appearance) != npc_costumes.FARM:
         original_glove_mask = 0.
-    from wardrobe_fit import detached_tights
+    from bp_fitting.wardrobe_fit import detached_tights
     detached = detached_tights(appearance)
     if (detached and replacement and costume_packages.get(detached) == replacement
             and parts.get(detached) == "SK_CH_F000_" + appearance[detached]["parts_name"]
@@ -169,7 +169,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         asset_index.cache_clear()
     if bpy.app.background:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-    from toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
+    from bp_lighting.toon_lighting import apply_shadow_tables, create_preview_light, link_character_shadows
     room_preview = room_pose is not None
     daylight = room_preview or creation_daylight_enabled(portrait, preview_dyes)
     bpy.context.scene["bp_creation_daylight"] = daylight
@@ -177,7 +177,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     master = None
     rigs = []
     rebuilding_face = {"upper", "line", "eye", "nose", "mouth", "brow"} <= parts.keys()
-    from part_presets import load_part_presets
+    from bp_assets.part_presets import load_part_presets
     material_sets = {}
     dye_packages = costume_packages | {s: packages[s] for s in locations}
     # Keep inferred base pieces out of the saved wardrobe selection.
@@ -228,7 +228,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         objects = set(bpy.data.objects) - before
         rig = next((obj for obj in objects if obj.type == "ARMATURE"), None)
         if rig and mod_mesh(asset):
-            from assemble import normalize_mod_root
+            from bp_character.assemble import normalize_mod_root
             normalize_mod_root(rig, objects, asset.stem)
         if slot in locations:
             from bp_fitting.accessory_fit import bind_accessory, mount
@@ -243,7 +243,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
                 raise CharacterResourceError(f"{stem}：{slot} / {name} 缺少配饰挂点 {anchor}")
             count = bind_accessory(objects, rig, owner, parts[owner["bp_slot"]], anchor, offset)
             if locations[slot] == "AccessoryHeadEar" and selection.get("studio_side") in ("L", "R"):
-                from wardrobe_fit import trim_ear
+                from bp_fitting.wardrobe_fit import trim_ear
                 count = trim_ear(objects, selection["studio_side"])
             if rig is not None:
                 rig["bp_mount_scale"] = info["scale"]
@@ -324,7 +324,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
                                         rebuild=rebuilding_face, expression_nodes=expression_nodes,
                                         store_native=preview_dyes is None)
     from functools import lru_cache
-    from materials import apply as restore_materials, skin_mask_colorspace
+    from bp_lighting.materials import apply as restore_materials, skin_mask_colorspace
     progress("还原材质与服装")
     selected = prepare_textures(appearance, parts, cache, export_texture)
     @lru_cache(maxsize=None)
@@ -335,24 +335,24 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     custom_socks = appearance.get("studio_socks")
     old_trim = npc_costumes.fit(bpy.context.scene, appearance, npc_slots, limb_masks, cache, exe, pak) if npc_slots else 0
     if not covered_legs and (custom_socks or appearance.get("studio_extend_socks")):
-        from wardrobe_fit import dress_legs
+        from bp_fitting.wardrobe_fit import dress_legs
         if custom_socks:
             bind_shoe_stockings(bpy.context.scene, costume_packages, cache, shoe=parts.get("shoes"))
         old_trim += dress_legs(bpy.context.scene, appearance, cache, exe, pak,
                               inner_replaced=bool(replacement), bare_foot_mesh=bare_foot,
                               detached=detached, shoe_mask=limb_masks["shoes"], limb_cuts=limb_cuts)
     restore_materials(export_texture, skin_mask_space=skin_mask_space)
-    from save_colors import apply_colors
+    from bp_lighting.save_colors import apply_colors
     from bp_character.lash_mask import apply as cut_lashes
     from bp_fitting.clothing_fit import covered_leg_skin, covered_stockings, covered_underwear, mask_covered_cloth
-    from assemble import add_pose_controls, join_character
+    from bp_character.assemble import add_pose_controls, join_character
     from bp_lighting.hair_shader import bind_coordinates
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH" and obj.get("bp_slot") == "hair":
             bind_coordinates(obj)
     from bp_lighting.hair_palette import load_hair_tables
     hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
-    from save_colors import load_game_palette
+    from bp_lighting.save_colors import load_game_palette
     eye_rows = load_game_palette(cache, exe, pak)
     apply_colors(layers, presets, hair_tables, eye_rows, parts.get("hair"),
                  meshes=parts, occupied_by=occupied_by, preview_dyes=preview_dyes)
@@ -377,9 +377,9 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
                         daylight=daylight, room_preview=room_preview)
     mark_surfaces(bpy.context.scene, preserve_lips=room_preview)
     if daylight:
-        from toon_lighting import apply_creation_preview
+        from bp_lighting.toon_lighting import apply_creation_preview
         apply_creation_preview(bpy.context.scene)
-    from material_labels import tag_materials
+    from bp_lighting.material_labels import tag_materials
     tag_materials(bpy.context.scene)
     body = join_character()
     align_face_seams(body)
@@ -400,17 +400,17 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
         mask_covered_cloth(body)
     outlines_enabled, ear_pass = configure_outlines(body, body_ink_materials)
-    from body_shape import apply_shape
+    from bp_character.body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
     if portrait is not None:
-        from studio_portrait import render_portrait
+        from bp_character.studio_portrait import render_portrait
         progress("生成角色头像")
         bpy.context.scene.render.use_high_quality_normals = True
         render_portrait(body, portrait)
         return
     if room_pose is not None:
         if room_pose.frame is None:
-            from wardrobe_turn import neutral_frame
+            from bp_wardrobe.wardrobe_turn import neutral_frame
             room_pose.frame = neutral_frame(body)
         room_pose.bind(parts, packages, expression_nodes, adjustments, neutral, appearance)
     if preview_dyes is not None or room_pose is not None:
@@ -422,7 +422,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         body["bp_room_occupied"] = json.dumps(hidden)
         return body
     controls = add_pose_controls(body)
-    from garment_motion import neutral_cloth_transforms
+    from bp_garments.garment_motion import neutral_cloth_transforms
     cloth_shape = neutral_cloth_transforms(body)
     if mounts:
         from bp_garments.garment_bones import linked_profile
@@ -441,7 +441,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
                 warn(f"{slot} {parts[slot]} 未能匹配配饰物理骨链")
     actions = None
     if want_actions:
-        from character_actions import export_library
+        from bp_actions.character_actions import export_library
         progress("读取游戏动作库")
         actions = export_library(controls, parts, packages, appearance, expression_nodes,
                                  adjustments, neutral, cache, exe, pak)
@@ -471,11 +471,11 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     if accessories:
         report["accessories"] = mounts
     if actions is not None:
-        from character_actions import activate_preview
+        from bp_actions.character_actions import activate_preview
         activate_preview(controls, actions)
         report["game_actions"] = actions
     progress("准备衣物物理")
-    from garment_motion import install as install_garment_motion
+    from bp_garments.garment_motion import install as install_garment_motion
     install_garment_motion(body, bake_action=bool(actions and actions.get("preview_action")),
                            cloth_shape=cloth_shape)
     if MODS.detected:
@@ -515,7 +515,7 @@ def package_vrc(model, actions, *, output=None):
 
 def prepare_blend_references(scene):
     """Restore only the reference data used for facial poses and secondary bones."""
-    from player_parts import SECONDARY_BONE_SLOTS
+    from bp_assets.player_parts import SECONDARY_BONE_SLOTS
     parts = json.loads(scene["bp_part_meshes"])
     packages = json.loads(scene["bp_part_packages"])
     report = json.loads(scene.get("bp_export_report", "{}"))

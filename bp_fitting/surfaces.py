@@ -57,7 +57,7 @@ def _clip_tights(faces, sign, vertices, uv):
 
 
 def surface(path, side, skin=False, *, section=None, whole=False, shoe_mask=0., glove_mask=0.):
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     import numpy as np

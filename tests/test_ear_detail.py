@@ -4,7 +4,7 @@ from unittest.mock import patch
 import numpy as np
 
 from bp_character.ear_outline import ACCESSORY_HULL, EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
-from face_surface import array
+from bp_character.face_surface import array
 
 
 class EarRegionTests(unittest.TestCase):

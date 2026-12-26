@@ -431,7 +431,7 @@ class StudioExportTests(unittest.TestCase):
                             self.assertIn(name, dependency.namelist())
 
     def test_hair_ramp_segments_match_blender_daylight(self):
-        from toon_lighting import DAYLIGHT_CURVES
+        from bp_lighting.toon_lighting import DAYLIGHT_CURVES
 
         source = (studio.HERE / "BPSurface.cginc").read_text(encoding="utf-8")
         hair = source.split("float3 bpHair(float3 x)", 1)[1].split("}", 1)[0]
@@ -442,7 +442,7 @@ class StudioExportTests(unittest.TestCase):
         self.assertEqual(points[1::2], knots[1:])
 
     def test_costume_ramp_matches_the_fabric_group(self):
-        from toon_lighting import DAYLIGHT_CURVES
+        from bp_lighting.toon_lighting import DAYLIGHT_CURVES
 
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
         body = source.split("float3 bpCostume(float3 x)", 1)[1].split("}", 1)[0]
@@ -454,7 +454,7 @@ class StudioExportTests(unittest.TestCase):
         self.assertTrue(all(a[1] < b[1] for a, b in zip(knots, knots[1:])))
 
     def test_eye_ramps_match_blender_and_keep_glint_separate(self):
-        from toon_lighting import DAYLIGHT_CURVES
+        from bp_lighting.toon_lighting import DAYLIGHT_CURVES
 
         source = (studio.HERE / "BPDaylight.lilcontainer").read_text()
         for role in ("Iris", "IrisLight", "Lash"):

@@ -6,12 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import paths
-from part_presets import fname
-from player_parts import Part, outfit_mesh, read_part, read_part_table, saved_packages
+from bp_assets import paths
+from bp_assets.part_presets import fname
+from bp_assets.player_parts import Part, outfit_mesh, read_part, read_part_table, saved_packages
 from character import prepare_textures
 from bp_character.makeup import mask_path
-from materials import textures
+from bp_lighting.materials import textures
 
 
 class AssetSelectionTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class AssetSelectionTests(unittest.TestCase):
         return path
 
     def test_base_torso_uses_saved_top_then_matching_pair_then_common(self):
-        from player_parts import base_layers, torso_slot
+        from bp_assets.player_parts import base_layers, torso_slot
         bare = dict(gender=1, upper=dict(parts_name="bdu_naked"),
                     underwear=dict(parts_name="udp_vst_001_01", color=7))
         pair, fallback = "udu_vst_001_01", "udu_cmn_000_00"
@@ -58,7 +58,7 @@ class AssetSelectionTests(unittest.TestCase):
 
     def test_default_inner_set_fills_hip_mesh_without_changing_save(self):
         from copy import deepcopy
-        from player_parts import base_layers
+        from bp_assets.player_parts import base_layers
         rows = {"udu_cmn_000_00": ("UnderwearUpper", {"F000": "top"}),
                 "udp_cmn_000_00": ("Underwear", {"F000": "hips"}),
                 "bdl_naked": ("Lower", {"F000": "legs"})}
@@ -78,7 +78,7 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertEqual(base_layers(bare, rows)["lower"]["parts_name"], "bdl_naked")
 
     def test_inner_top_alone_restores_matching_bottom_and_dye(self):
-        from player_parts import base_layers
+        from bp_assets.player_parts import base_layers
         rows = {"udu_vst_001_01": ("UnderwearUpper", {"F000": "upper"}),
                 "udp_vst_001_01": ("Underwear", {"F000": "bottom"}),
                 "udp_cmn_000_00": ("Underwear", {"F000": "default"})}
@@ -93,7 +93,7 @@ class AssetSelectionTests(unittest.TestCase):
                          {"parts_name": "udp_cmn_000_00"})
 
     def test_default_hip_fallback_preserves_other_outfits_and_selected_bottom(self):
-        from player_parts import base_layers
+        from bp_assets.player_parts import base_layers
         rows = {"udp_cmn_000_00": ("Underwear", {"F000": "hips"})}
         bare = dict(gender=1, upper=dict(parts_name="bdu_naked"), lower=dict(parts_name="bdl_naked"),
                     underwear_upper=dict(parts_name="udu_cmn_000_00"))
@@ -140,7 +140,7 @@ class AssetSelectionTests(unittest.TestCase):
     def test_save_and_wardrobe_share_filtered_character_identity(self):
         import json
         from character import run
-        from save_input import appearances
+        from bp_assets.save_input import appearances
         from wardrobe import read_character
         records = {"name": "account", "characters": [
             {"name": "A", "characreate": {"gender": 0}}, {}, {"name": " 星海 ", "characreate": {"gender": 1}}]}
@@ -180,7 +180,7 @@ class AssetSelectionTests(unittest.TestCase):
 
     def test_wedding_skirt_uses_the_render_section_not_the_material_suffix(self):
         from types import SimpleNamespace
-        from materials import wedding_skirt
+        from bp_lighting.materials import wedding_skirt
 
         maps = {"Packed detail": Path("F000_jun_000_01_upper_DI.tga")}
         for variant, suffix in (("01", ".001"), ("04", "")):
@@ -205,7 +205,7 @@ class AssetSelectionTests(unittest.TestCase):
         import json
         import numpy as np
         from bp_fitting.clothing_fit import filter_gloved_arms, glove_opacity_mask
-        from face_surface import array
+        from bp_character.face_surface import array
 
         source = paths.mesh_file("SK_CH_F000_bdu_jun_000_01", required=False)
         if source is None:
@@ -247,7 +247,7 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertEqual(outfit_mesh("shoes", shoes, {"upper":full_dress}, locations, False), socks)
 
     def test_winter_tights_continue_to_the_bare_foot_despite_missing_cp_flag(self):
-        from player_parts import uses_stocking_foot
+        from bp_assets.player_parts import uses_stocking_foot
         for code in ("02", "05"):
             self.assertTrue(uses_stocking_foot("CP_CH_F000_bdl_wnt_001_" + code, {}))
         self.assertFalse(uses_stocking_foot("CP_CH_F000_bdl_wnt_001_03", {}))
@@ -313,7 +313,7 @@ class AssetSelectionTests(unittest.TestCase):
                 + bytes(8) + bytes((enabled, 0)) + fname(names, "None"))
             shoe = MeshObject("shoes", [foot, leather, second_foot])
             scene = SimpleNamespace(objects=[shoe, MeshObject("upper", [stocking])])
-            with patch("part_presets.names_from_header", return_value=names):
+            with patch("bp_assets.part_presets.names_from_header", return_value=names):
                 bind_shoe_stockings(scene, {"upper": "dress"}, self.root)
             self.assertEqual(shoe.data.materials,
                              [stocking if enabled else foot, leather, stocking if enabled else second_foot])
@@ -337,7 +337,7 @@ class AssetSelectionTests(unittest.TestCase):
         for asset in ("SK_CH_F000_sho_jpn_003_04", "SK_CH_F000_sho_jpn_003_04_A"):
             shoe = MeshObject("shoes", [skin, leather])
             scene = SimpleNamespace(objects=[shoe, MeshObject("upper", [stocking])])
-            with patch("part_presets.names_from_header", return_value=names):
+            with patch("bp_assets.part_presets.names_from_header", return_value=names):
                 bind_shoe_stockings(scene, {"upper": "dress"}, self.root, shoe=asset)
             self.assertEqual(shoe.data.materials, [stocking if asset.endswith("_A") else skin, leather])
 
@@ -359,7 +359,7 @@ class AssetSelectionTests(unittest.TestCase):
         row += struct.pack("<ii", 8, 0) + fname(names, "Loc") + bytes(1) + fname(names, "Loc::Mouth")
         self.write("Parts.uexp", fname(names, "None") + struct.pack("<ii", 0, 1) + row + fname(names, "None"))
         save = {"gender": 1, "body_type": 10, "mouth": {"parts_name": "mou_0_501"}}
-        with patch("player_parts.names_from_header", return_value=names):
+        with patch("bp_assets.player_parts.names_from_header", return_value=names):
             self.assertEqual(saved_packages(read_part_table(table), save, ["mouth"]), {"mouth": "CP_Mouth_501"})
             save["body_type"] = 2
             self.assertEqual(saved_packages(read_part_table(table), save, ["mouth"]), {"mouth": "CP_Fallback"})
@@ -380,7 +380,7 @@ class AssetSelectionTests(unittest.TestCase):
         cp = self.write("Part.uasset")
         regular = mesh_list("MeshList", 4, 502)
         self.write("Part.uexp", regular + mesh_list("MeshMirrorList", 5, 0) + fname(names, "None"))
-        with patch("player_parts.names_from_header", return_value=names):
+        with patch("bp_assets.player_parts.names_from_header", return_value=names):
             self.assertEqual(read_part(cp).meshes, (base,))
             self.assertEqual(read_part(cp).mirrored, (flipped,))
             self.write("Part.uexp", regular + fname(names, "None"))
@@ -429,12 +429,12 @@ class AssetSelectionTests(unittest.TestCase):
         np.testing.assert_array_equal(result[..., 3], base[..., 3])
 
     def test_armor_switch_requires_active_override(self):
-        from materials import material_switch
+        from bp_lighting.materials import material_switch
         switch = "StaticSwitchParameters[0] = { Value = true ParameterInfo = { Name=EnableMatCap } bOverride = true }"
         disabled = switch.replace("Value = true", "Value = false")
-        with patch("materials.material_chain", return_value=[disabled, switch]):
+        with patch("bp_lighting.materials.material_chain", return_value=[disabled, switch]):
             self.assertFalse(material_switch("coat", "EnableMatCap"))
-        with patch("materials.material_chain", return_value=[disabled.replace("bOverride = true", "bOverride = false"), switch]):
+        with patch("bp_lighting.materials.material_chain", return_value=[disabled.replace("bOverride = true", "bOverride = false"), switch]):
             self.assertTrue(material_switch("coat", "EnableMatCap"))
 
     def test_cache_uses_compact_path_and_reuses_legacy_and_offline_data(self):
@@ -468,7 +468,7 @@ class AssetSelectionTests(unittest.TestCase):
             self.write(cwd / mesh, args[-1].encode())
             self.write(cwd / mesh.with_suffix('.bin'), b'buffer')
             return SimpleNamespace(returncode=int(args[-1] == 'failed'))
-        with patch("paths.subprocess.run", side_effect=fake):
+        with patch("bp_assets.paths.subprocess.run", side_effect=fake):
             for asset, code in [('ok', 0), ('failed', 1)]:
                 args = ['umodel', '-out=' + str(cache), asset]
                 self.assertEqual(paths.run_umodel(args, cache), code)
@@ -505,8 +505,8 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertIsNone(mask_path(self.root, '/Game/Expected/Makeup'))
 
     def test_same_material_name_is_scoped_to_each_imported_mesh(self):
-        from materials import material_chain
-        from save_colors import authored_colors
+        from bp_lighting.materials import material_chain
+        from bp_lighting.save_colors import authored_colors
 
         name = "M_CH_F000_bdl_mdn_001_03_out"
         parts = ("Upper/F000_bdu_mdn_001_02", "Lower/F000_bdl_mdn_001_03")
@@ -519,7 +519,7 @@ class AssetSelectionTests(unittest.TestCase):
             self.write(f"Game/D{index}.tga")
             self.write(f"{folder}/Material/{name}.mat", f"Diffuse=D{index}".encode())
             paths.bind_material(self.root, name if not index else name + ".001", mesh)
-        with patch("materials.CACHE", self.root), patch("save_colors.CACHE", self.root):
+        with patch("bp_lighting.materials.CACHE", self.root), patch("bp_lighting.save_colors.CACHE", self.root):
             for index, instance in enumerate((name, name + ".001")):
                 self.assertEqual(textures(instance)["Base Color"], self.root / f"Game/D{index}.tga")
                 self.assertIn(f"/Game/D{index}.", next(material_chain(instance)))
@@ -537,7 +537,7 @@ class AssetSelectionTests(unittest.TestCase):
                    b"ParameterInfo = { Name=BaseColorTexture } ParameterValue = Texture2D'/Game/Upper/D.D'")
         self.write("Game/Upper/D.tga")
         paths.bind_material(self.root, "Fabric", mesh)
-        with patch("materials.CACHE", self.root):
+        with patch("bp_lighting.materials.CACHE", self.root):
             self.assertEqual(textures("Fabric"), {"Base Color": image})
 
     def test_material_fetch_uses_game_reference_despite_duplicate_texture(self):
@@ -548,7 +548,7 @@ class AssetSelectionTests(unittest.TestCase):
         def extract(ref, path):
             calls.append(ref)
             self.write(path.relative_to(self.root))
-        with patch('materials.CACHE', self.root):
+        with patch('bp_lighting.materials.CACHE', self.root):
             cold = textures('Coat', extract)
             warm = textures('Coat', extract)
         self.assertEqual(calls, ['/Game/Clothes/Cloth'])

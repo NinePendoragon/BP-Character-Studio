@@ -6,7 +6,7 @@ from bp_lighting.daylight import (DAYLIGHT_CURVES, IRRADIANCE, _curve, _daylight
                                   _preview_material)
 from bp_lighting.preview import (character_creation_sky, create_preview_light, link_character_shadows,
                                  _fabric_direction, _sun_direction, _warm_key)
-from materials import material_chain, material_scalar
+from bp_lighting.materials import material_chain, material_scalar
 
 # FToonShadowHSV uses hue offsets in degrees and S/V offsets in percent.
 # The three slots in WorldSettings are distinct even when a material is undyed.
@@ -198,7 +198,7 @@ def lip_highlight(tree, shader, enabled):
 def ear_folds(tree, palette):
     """Tint the inner ear in both palettes, independently of DI alpha ink."""
     from bp_character.ear_outline import EAR_REGION
-    from ear_post import CONTROL
+    from bp_character.ear_post import CONTROL
 
     # The back of the head and the ear share a material. Only ear islands
     # use the dark red-channel shapes as a recessed skin mask.
@@ -274,7 +274,7 @@ def _skin_visibility(tree, light, threshold):
 
 
 def apply_shadow_tables(scene, *, lip_gloss=None, daylight=True, room_preview=False):
-    from paths import warn
+    from bp_assets.paths import warn
     # Resolve before joining. A layer on another part must never make a
     # colorless part read zero, or switch facial skin to the clothing layer.
     materials = {m: obj.data for obj in scene.objects if obj.type == "MESH" and obj.get("bp_slot")

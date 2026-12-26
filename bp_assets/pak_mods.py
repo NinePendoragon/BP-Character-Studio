@@ -280,8 +280,8 @@ def mod_material_candidate(name):
 
 def _skeletal_table(asset):
     from bp_garments.garment_asset import package_exports
-    from part_presets import names_from_header
-    from player_parts import properties
+    from bp_assets.part_presets import names_from_header
+    from bp_assets.player_parts import properties
     header = asset.read_bytes()
     names = names_from_header(header)
     exports = package_exports(header, names, asset.with_suffix(".uexp").read_bytes())

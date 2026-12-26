@@ -98,8 +98,8 @@ def uniform_curves(labels, payload):
 
 def _sequence_header(path):
     """UE4.27 cooked FCompressedAnimSequence following the sequence's tagged properties."""
-    from part_presets import fname, names_from_header
-    from player_parts import properties
+    from bp_assets.part_presets import fname, names_from_header
+    from bp_assets.player_parts import properties
 
     names = names_from_header(path.read_bytes())
     data = path.with_suffix(".uexp").read_bytes()
@@ -117,7 +117,7 @@ def _sequence_header(path):
 
 
 def sequence_curves(path):
-    from player_parts import name_at
+    from bp_assets.player_parts import name_at
     names, data, pos, bone_count, _ = _sequence_header(path)
     pos += 4*bone_count
     count, = struct.unpack_from("<i", data, pos)
@@ -235,8 +235,8 @@ def creation_transition(path, bone_names):
 
 def translation_modes(path):
     """Read FBoneNode translation policies and reference lengths keyed by the real bone names."""
-    from part_presets import fname, names_from_header
-    from player_parts import name_at, properties
+    from bp_assets.part_presets import fname, names_from_header
+    from bp_assets.player_parts import name_at, properties
 
     names = names_from_header(path.read_bytes())
     data = path.with_suffix(".uexp").read_bytes()
@@ -265,8 +265,8 @@ def translation_modes(path):
 
 
 def sequence_settings(path):
-    from body_shape import import_name
-    from part_presets import fname, names_from_header
+    from bp_character.body_shape import import_name
+    from bp_assets.part_presets import fname, names_from_header
 
     header = path.read_bytes()
     names = names_from_header(header)
@@ -284,8 +284,8 @@ def sequence_settings(path):
 
 def notify_states(path, notify_name):
     """Resolve timed UE notify states and their instanced settings."""
-    from part_presets import fname, names_from_header
-    from player_parts import properties, name_at
+    from bp_assets.part_presets import fname, names_from_header
+    from bp_assets.player_parts import properties, name_at
     header = path.read_bytes()
     names = names_from_header(header)
     if "Notifies" not in names or notify_name not in names:
@@ -324,7 +324,7 @@ def notify_states(path, notify_name):
 
 
 def facial_events(path):
-    from player_parts import name_at
+    from bp_assets.player_parts import name_at
     return [(name_at(names, props["SetFacial"][1], 0).split("::")[-1], start, duration)
             for start, duration, props, names in notify_states(path, "SetFacial") if "SetFacial" in props]
 

@@ -64,9 +64,9 @@ def missing_meshes(definitions, inventory):
 def scan_meshes(exe, pak, rows):
     import struct
     import tempfile
-    from paths import run_umodel
-    from player_parts import read_part
-    from studio_progress import progress
+    from bp_assets.paths import run_umodel
+    from bp_assets.player_parts import read_part
+    from bp_character.studio_progress import progress
 
     args = [str(exe), "-game=ue4.27", "-path=" + str(pak)]
     if os.getenv("BP_CHARACTER_KEY"):
@@ -115,7 +115,7 @@ def scan_meshes(exe, pak, rows):
 
 def unavailable_parts(exe, cache, pak, rows, packages):
     """CACHE is already scoped to the installed PAKs, patches and active MODs."""
-    from paths import MODS
+    from bp_assets.paths import MODS
     folder = cache / "wardrobe"
     folder.mkdir(exist_ok=True)
     record = folder / "missing-meshes-v1.json"
@@ -150,7 +150,7 @@ def unavailable_parts(exe, cache, pak, rows, packages):
 
 def sock_sources(exe, cache, pak, sex):
     """Index small material headers once per pak fingerprint. Mesh validation follows on selection."""
-    from paths import run_umodel, asset_index
+    from bp_assets.paths import run_umodel, asset_index
     folder = cache / "wardrobe"
     folder.mkdir(exist_ok=True)
     record = folder / (sex + "-socks.json")
@@ -193,7 +193,7 @@ def sock_kind(slot, key, variant, modified):
 
 
 def equipped(a, categories):
-    from player_parts import ACCESSORY_SLOTS
+    from bp_assets.player_parts import ACCESSORY_SLOTS
     selections = {s: a[s] for s in (*BARE, "underwear", "underwear_upper", "hair") if a.get(s)}
     for slot in ACCESSORY_SLOTS:
         part = a.get(slot) or {}
@@ -274,11 +274,11 @@ def wardrobe_items(packages, categories, metadata, variant, stockings, owners, l
 
 def catalogue(a, language=0, source=None, explicit=None):
     import character
-    import player_parts as p
-    import save_colors
-    from part_presets import extract
-    from paths import MODS
-    from wardrobe_fit import extend_stockings
+    from bp_assets import player_parts as p
+    from bp_lighting import save_colors
+    from bp_assets.part_presets import extract
+    from bp_assets.paths import MODS
+    from bp_fitting.wardrobe_fit import extend_stockings
     exe, cache, pak, _ = character.resource_tools()
     folder = cache / "body-shape"
     folder.mkdir(exist_ok=True)

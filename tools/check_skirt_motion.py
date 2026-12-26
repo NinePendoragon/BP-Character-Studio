@@ -18,7 +18,7 @@ from bp_garments.garment_binding import section_bindings
 from bp_garments.garment_collision import collision_shapes
 from bp_garments.garment_limits import install_cloth
 from bp_garments.garment_drape import bake_preview
-from garment_motion import check_saved_cloth_motion
+from bp_garments.garment_motion import check_saved_cloth_motion
 
 
 def run(row, raw):

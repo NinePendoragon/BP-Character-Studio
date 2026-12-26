@@ -9,7 +9,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
-from paths import CACHE
+from bp_assets.paths import CACHE
 from bp_garments.garment_asset import read_clothing
 
 SLOTS = {2:'上装', 4:'下装', 3:'手套', 5:'鞋靴', 1:'帽子', 14:'内搭',

@@ -1,5 +1,5 @@
 """Resolve occupied inner clothing slots from cooked player part definitions."""
-from paths import unique_asset
+from bp_assets.paths import unique_asset
 import numpy as np
 import re
 
@@ -9,8 +9,8 @@ SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
 
 def occupied_locations(asset):
     """Only boolean flags inside SubLocation can claim another equipment slot."""
-    from part_presets import names_from_header
-    from player_parts import properties, sub_locations
+    from bp_assets.part_presets import names_from_header
+    from bp_assets.player_parts import properties, sub_locations
 
     names = names_from_header(asset.read_bytes())
     fields, _ = properties(names, asset.with_suffix(".uexp").read_bytes())
@@ -20,8 +20,8 @@ def occupied_locations(asset):
 def equipment_opacity_mask(package, cache):
     """Read the equipped shoe/glove CP's cutoff, independent of mesh variants."""
     import struct
-    from part_presets import names_from_header
-    from player_parts import properties
+    from bp_assets.part_presets import names_from_header
+    from bp_assets.player_parts import properties
 
     asset = unique_asset(cache / "part-presets", package + ".uasset", companion=".uexp")
     if asset is None:
@@ -67,7 +67,7 @@ def filter_gloved_arms(model, binary, mask):
 
 
 def _limb_vertices(model, binary, attrs, family, alpha, mask):
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
 
     # The CP cutoffs are fractions, with some 8-bit values truncated by one.
     # Alpha zero also occurs at unrelated seams, e.g. the collar.
@@ -178,7 +178,7 @@ def _store_fit(model, attrs, fitted):
 
 def fit_boot_buckle(model, binary, lower):
     """Leave room under the folded boot lip, retaining the open side of the sock."""
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
     if lower != "SK_CH_F000_bdl_mdn_001_03":
         return False
     changed = False
@@ -203,7 +203,7 @@ def fit_boot_buckle(model, binary, lower):
 
 
 def _fit_cuff(model, binary, attrs, faces, hidden, name, outer, mask):
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
     key = (name, outer)
     profile = _CUFFS.get(key) or _FOLDED_RIMS.get(key)
     if not profile or abs(profile[0] - mask) > 1e-5 or "POSITION" not in attrs:
@@ -224,7 +224,7 @@ def filter_limb_faces(model, binary, *, glove_mask=0., shoe_mask=0., cuts=None, 
     costume itself (sleeves, trouser legs) can carry the authored alpha bands.
     """
     import base64
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
 
     empty = set()
     removed = 0
@@ -280,9 +280,9 @@ def filter_limb_faces(model, binary, *, glove_mask=0., shoe_mask=0., cuts=None, 
 
 def bind_shoe_stockings(scene, packages, cache, *, shoe=None):
     """Share active hosiery or the character's leg skin with replaceable shoe sections."""
-    from part_presets import names_from_header
-    from player_parts import properties, uses_stocking_foot
-    from paths import warn
+    from bp_assets.part_presets import names_from_header
+    from bp_assets.player_parts import properties, uses_stocking_foot
+    from bp_assets.paths import warn
 
     targets = []
     sources = {"lower": {}, "upper": {}}
@@ -347,7 +347,7 @@ def _smoothstep(value):
 
 def fit_gacha_costume(model, binary):
     """Fit the GCA ex02 inner surfaces only. Preserve vertex order, UVs and weights."""
-    from gltf_arrays import array
+    from bp_assets.gltf_arrays import array
     if len(model["meshes"]) != 1:
         return False
     sections = model["meshes"][0]["primitives"]
@@ -455,7 +455,7 @@ def fit_stockings(scene, appearance):
 def underwear_coverage(packages, cache):
     """Resolve the equipped sublocations before importing the extra skinned mesh."""
     import struct
-    from part_presets import fname, names_from_header
+    from bp_assets.part_presets import fname, names_from_header
 
     folder = cache / "part-presets"
     claims = {}

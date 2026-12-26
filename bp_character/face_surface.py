@@ -3,12 +3,17 @@ from collections import defaultdict
 import json
 import struct
 from pathlib import Path
+import sys
 import numpy as np
+
+HERE = Path(__file__).resolve().parents[1]
+if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
+    sys.path.insert(0, str(HERE))
+
 from character import appearances, resolve
 
-HERE = Path(__file__).resolve().parent
-from paths import mesh_file
-from gltf_arrays import array
+from bp_assets.paths import mesh_file
+from bp_assets.gltf_arrays import array
 
 
 def load(name):
@@ -30,7 +35,7 @@ def set_joint_frames(doc, bones, transforms, conflicts, face, head):
     joints = doc["skins"][0]["joints"]
     nodes = doc["nodes"]
     if conflicts:
-        from paths import warn
+        from bp_assets.paths import warn
         reference = {}
         if face:
             source, data = load(face)
@@ -77,7 +82,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     appearance = appearances(save)[0] if save is not None else {}
     if parts is None:
         parts, _ = resolve(appearance)
-    from player_parts import torso_slot
+    from bp_assets.player_parts import torso_slot
     names, matrices = frames(*load(parts[torso_slot(parts)]))
     head = matrices[names.index("Head_J")]
     buf = bytearray()
@@ -97,7 +102,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         buf.extend(values.tobytes())
         return index
 
-    from materials import material_double_sided, material_chain
+    from bp_lighting.materials import material_double_sided, material_chain
     from bp_character.face_seams import join_patches, match_nose_patch_rim
     from bp_character.face_outline import detail_indices, outline_material
     from bp_character.ear_outline import PREFIX, prepare_shells
@@ -113,7 +118,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         extra = {}
         if slot in (orbital_packages or {}):
             from bp_character.orbital_weights import source_weights
-            from paths import warn
+            from bp_assets.paths import warn
             try:
                 package = orbital_packages[slot]
                 extra = source_weights(src, data, package.with_suffix(".uexp").read_bytes(),
@@ -286,7 +291,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
     ibm = np.linalg.inv(np.asarray(transforms)).transpose(0,2,1).astype("<f4").reshape(-1,16)
     doc["skins"][0]["inverseBindMatrices"] = append(ibm,"MAT4",5126)
     if adjustments is not None or neutral:
-        from face_shape import apply_poses
+        from bp_character.face_shape import apply_poses
         changed = apply_poses(doc["nodes"], appearance, adjustments, neutral)
         print(f"Face angles: eye={appearance.get('eye_angle', 0)}, brow={appearance.get('eyebrow_angle', 0)}, "
               f"{len(changed)} matching pose tracks", flush=True)

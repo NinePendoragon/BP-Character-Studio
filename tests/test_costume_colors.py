@@ -6,10 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import materials
-import paths
-from part_presets import _palette, _color_list, _variant_ref, fname, load_part_presets
-from save_colors import authored_colors, costume_inks, garment_region
+from bp_lighting import materials
+from bp_assets import paths
+from bp_assets.part_presets import _palette, _color_list, _variant_ref, fname, load_part_presets
+from bp_lighting.save_colors import authored_colors, costume_inks, garment_region
 
 
 WHITE = (1., 1., 1.)
@@ -48,9 +48,9 @@ class CostumeColors(unittest.TestCase):
         local = color_fields([("Default", True, INKS), ("Color1", True, [WHITE]*4)])
         local["ColorListAsset"] = ("ObjectProperty", struct.pack("<i", -1))
         remote = color_fields([("", True, [WHITE]*4), ("", True, INKS)])
-        with tempfile.TemporaryDirectory() as folder, patch("part_presets.extract",
-                side_effect=[{"CP": "cp"}, {"CL": "cl"}]), patch("body_shape.import_name", return_value="CL"), \
-                patch("part_presets._asset_fields", side_effect=[(None, NAMES, local), (None, NAMES, remote)]):
+        with tempfile.TemporaryDirectory() as folder, patch("bp_assets.part_presets.extract",
+                side_effect=[{"CP": "cp"}, {"CL": "cl"}]), patch("bp_character.body_shape.import_name", return_value="CL"), \
+                patch("bp_assets.part_presets._asset_fields", side_effect=[(None, NAMES, local), (None, NAMES, remote)]):
             data = load_part_presets({}, Path(folder), "", None, {"upper": "CP"})
         self.assertEqual(data["upper"]["Color1"], INKS)
 
@@ -59,7 +59,7 @@ class CostumeColors(unittest.TestCase):
         fields = {"ColorListAsset": ("ObjectProperty", struct.pack("<i", -1))}
         for i, key in enumerate(("MaterialColorListAsset", "MaterialSetList"), 1):
             fields[key] = ("ArrayProperty", struct.pack("<i", 2) + bytes(12) + fname(names, names[i]) + bytes(4))
-        with patch("body_shape.import_name", return_value="CL_Base"):
+        with patch("bp_character.body_shape.import_name", return_value="CL_Base"):
             self.assertEqual(_color_list(None, names, fields, 0), "CL_Base")
             self.assertEqual(_color_list(None, names, fields, 1), "CL_Alt")
         self.assertEqual(_variant_ref(names, fields, "MaterialSetList", 1), names[2].split(".")[0])
@@ -78,7 +78,7 @@ class CostumeColors(unittest.TestCase):
             self.assertEqual(result[1:], INKS[:0:-1])
 
     def test_variant_binding_inherits_only_missing_properties_and_is_scoped(self):
-        with tempfile.TemporaryDirectory() as folder, patch("materials.CACHE", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, patch("bp_lighting.materials.CACHE", Path(folder)):
             root = Path(folder)
             self.addCleanup(paths.material_dirs.clear)
             mesh = root / "Model/garment.gltf"

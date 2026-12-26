@@ -13,8 +13,8 @@ import numpy as np
 from bp_fitting.accessory_fit import read_offset
 from bp_garments.garment_bones import plane_limits
 from bp_garments.kimono_sleeves import accessory_capsule_fit, constrained_direction, fit_accessory_limits
-from part_presets import fname
-from player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
+from bp_assets.part_presets import fname
+from bp_assets.player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
                           body_variant, mesh_list, resolve_parts)
 from bp_character.static_mesh import accessory_package, convert, sections
 from vrc.garment_chains import prepare
@@ -39,12 +39,12 @@ class AccessoryTests(unittest.TestCase):
             mounted_profile(cfg, ["end"], points, [1,0,1])
 
     def test_hair_extension_is_selected_by_parent_not_slot(self):
-        from materials import hair_extension
+        from bp_lighting.materials import hair_extension
         variant = "Parent = MaterialInstanceConstant'/Game/Character/Creation/C000/Accessory/Back/Edge.Edge'"
         hair = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarHairExte.MI_CH_AvatarHairExte'"
-        with patch("materials.material_chain", return_value=[variant, hair]):
+        with patch("bp_lighting.materials.material_chain", return_value=[variant, hair]):
             self.assertTrue(hair_extension("AccHair"))
-        with patch("materials.material_chain", return_value=[variant, hair.replace("HairExte","Costume")]):
+        with patch("bp_lighting.materials.material_chain", return_value=[variant, hair.replace("HairExte","Costume")]):
             self.assertFalse(hair_extension("AccBuckle"))
 
     def test_lace_uses_packed_alpha_only_for_punched_blended_fabric(self):
@@ -52,7 +52,7 @@ class AccessoryTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("Requires Blender")
-        from materials import apply_accessory_effects
+        from bp_lighting.materials import apply_accessory_effects
         image = bpy.data.images.new("Shared SP", width=4, height=4, alpha=True)
         self.addCleanup(bpy.data.images.remove, image)
         image.alpha_mode = "CHANNEL_PACKED"
@@ -74,8 +74,8 @@ class AccessoryTests(unittest.TestCase):
                     mask.image = image
                     mask.label = "BP Specular mask"
                 effects = dict(blend=family == "CostumeBlend", opacity=opacity, glow=[0]*3, glow2=[0]*3)
-                with patch("materials.accessory_effects", return_value=effects), \
-                     patch("materials.material_switch", return_value=punch):
+                with patch("bp_lighting.materials.accessory_effects", return_value=effects), \
+                     patch("bp_lighting.materials.material_switch", return_value=punch):
                     apply_accessory_effects(mat, shader, family)
                 alpha = shader.inputs["Alpha"]
                 self.assertEqual(alpha.is_linked, lace)
@@ -91,9 +91,9 @@ class AccessoryTests(unittest.TestCase):
                     self.assertAlmostEqual(alpha.default_value, opacity if effects["blend"] else 1.)
 
     def test_accessory_emission_and_blend_are_separate(self):
-        from materials import accessory_effects
+        from bp_lighting.materials import accessory_effects
         values = {"Opacity": .5, "EmissiveStrength": 2., "Emissive2Strength": 0.}
-        with patch("materials.material_scalar", side_effect=lambda n,k,d: values.get(k,d)), \
+        with patch("bp_lighting.materials.material_scalar", side_effect=lambda n,k,d: values.get(k,d)), \
                 patch("bp_lighting.iris_material.emission_color", return_value=[.2,.3,.4]):
             item = accessory_effects("Sphere", "CostumeBlend")
             self.assertEqual(item["opacity"], .5)
@@ -102,7 +102,7 @@ class AccessoryTests(unittest.TestCase):
             self.assertEqual(accessory_effects("Buckle", "Costume")["opacity"], 1.)
 
     def test_undyed_frame_uses_its_blue_region_even_with_partial_material(self):
-        from save_colors import costume_inks
+        from bp_lighting.save_colors import costume_inks
         white = (1., 1., 1.)
         frame = (.55, .4675, .385)
         inks = {"Black": (.27,) * 3, "Blue": frame}
@@ -115,7 +115,7 @@ class AccessoryTests(unittest.TestCase):
         self.assertEqual(costume_inks(part, inks, [white] * 4, True), [white] * 4)
 
     def test_glasses_use_instance_alpha_or_inherited_clear_lens(self):
-        from materials import glasses_parameters
+        from bp_lighting.materials import glasses_parameters
         parent = """BlendMode = BLEND_Translucent (2)
         Value = { R=0, G=0, B=0, A=0 }
         Name = BaseColor_Black
@@ -125,7 +125,7 @@ class AccessoryTests(unittest.TestCase):
         ParameterInfo = { Name=LensScale } ParameterValue = -3.55
         ParameterInfo = { Name=SpecularIntensity } ParameterValue = 0.5
         BlendMode = BLEND_Translucent (2)"""
-        with patch("materials.material_chain") as chain:
+        with patch("bp_lighting.materials.material_chain") as chain:
             for alpha in (0., .3, .98):
                 tint = ("ParameterInfo = { Name=BaseColor_Black } ParameterValue = "
                         "{ R=0.000313, G=0.000138, B=9.4e-05, A=" + str(alpha) + " }")
@@ -191,7 +191,7 @@ class AccessoryTests(unittest.TestCase):
         rows = {"glasses": ("AccessoryHeadMid", {"F000":"CP_glasses"}),
                 "tail": ("AccessoryHipBack", {"M000":"CP_tail", "F000":"CP_tail"})}
         slots = {"accessory1":{"parts_name":"glasses"}, "accessory8":{"parts_name":"tail"}}
-        with patch("player_parts.warn") as warn:
+        with patch("bp_assets.player_parts.warn") as warn:
             packages, sockets = accessory_packages(rows, dict(slots, gender=0, body_type=3), slots)
             self.assertEqual(packages, {"accessory8":"CP_tail"})
             self.assertEqual(sockets, {"accessory8":"AccessoryHipBack"})
@@ -245,9 +245,9 @@ class AccessoryTests(unittest.TestCase):
         def read(name, *, accessory):
             self.assertEqual(accessory, name != "CP_back")
             return Part(("/Game/" + name.replace("CP", "SK"),), (), 0, -1, -1, [])
-        with TemporaryDirectory() as tmp, patch("player_parts.extract", extract), \
-                patch("player_parts.read_part_table", data.__getitem__), patch("player_parts.read_part", read), \
-                patch("player_parts.mesh_refs", {}):
+        with TemporaryDirectory() as tmp, patch("bp_assets.player_parts.extract", extract), \
+                patch("bp_assets.player_parts.read_part_table", data.__getitem__), patch("bp_assets.player_parts.read_part", read), \
+                patch("bp_assets.player_parts.mesh_refs", {}):
             def select(row, targets):
                 return resolve_parts(row, Path(tmp), None, None, accessory_locations=targets)[0]
             self.assertEqual(select(appearance, None), {"head_back":"SK_back"})
@@ -260,7 +260,7 @@ class AccessoryTests(unittest.TestCase):
             self.assertEqual(requested.count(ACCESSORY_TABLE), 1)
 
     def test_unavailable_row_has_no_fallback_mesh(self):
-        with patch("player_parts.warn") as warn:
+        with patch("bp_assets.player_parts.warn") as warn:
             self.assertEqual(accessory_packages({"empty": ("AccessoryHipBack", {})},
                 {"gender": 0, "accessory8":{"parts_name":"empty"}}, ["accessory8"]), ({}, {}))
             warn.assert_called_once()
@@ -279,7 +279,7 @@ class AccessoryTests(unittest.TestCase):
             np.testing.assert_array_equal(read_offset(path,"M000"), np.eye(4))
 
     def test_deep_accessory_cache_uses_short_work_dir_and_reuses_bulk_data(self):
-        from paths import asset_index
+        from bp_assets.paths import asset_index
 
         name = "SM_CH_C000_acc_hdt_wng_001_000"
         relative = Path("UmodelSaved/Game/Character/Creation/C000/Accessory/HeadTop") / (
@@ -300,7 +300,7 @@ class AccessoryTests(unittest.TestCase):
 
             tool = Path(tmp) / "umodel.exe"
             tool.touch()
-            with patch("paths.subprocess.run", side_effect=save) as run:
+            with patch("bp_assets.paths.subprocess.run", side_effect=save) as run:
                 path = accessory_package(folder, name, tool, Path(tmp))
                 self.assertEqual(path.parent, folder)
                 for ext in (".uasset", ".uexp", ".ubulk"):
@@ -362,7 +362,7 @@ class AccessoryTests(unittest.TestCase):
             self.assertTrue(out.is_file())
 
     def test_static_glb_preserves_uv_layers_and_colors(self):
-        from gltf_arrays import array
+        from bp_assets.gltf_arrays import array
         section = bytearray(48+38)
         struct.pack_into("<6I", section,44,1,0,0,1,0,2)
         uv = np.arange(18,dtype="f").reshape(3,3,2)
@@ -402,7 +402,7 @@ class AccessoryTests(unittest.TestCase):
                    planes=[["Root_J",[0,0,0],[0,1,0]]], Radius=3., LimitAngle=60., gravity=[0,0,-5],
                    Stiffness=.005, Damping=.2, target_fps=30, WorldDampingLocation=.5, WorldDampingRotation=.5,
                    curves={"LimitAngle":[(0,0,0,0.,.4),(0,0,0,1.,.8)]})
-        with patch("face_surface.load", return_value=(doc,None)), \
+        with patch("bp_character.face_surface.load", return_value=(doc,None)), \
                 patch("bp_garments.garment_bones.linked_profile", return_value=("AB_test",{"a":cfg},points)) as profile:
             result = prepare(scene)
             profile.assert_called_once_with("CP_tail","tail")

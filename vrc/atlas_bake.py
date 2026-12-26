@@ -112,7 +112,7 @@ def bake(obj, dest):
             elif "bp_vrc_shadow_table" in mat:
                 # Plain .blend files have no daylight graph. Build just the shadow
                 # lookup on this disposable copy, using the current edited base color.
-                from toon_lighting import shadow_group
+                from bp_lighting.toon_lighting import shadow_group
                 lookup = tree.nodes.new("ShaderNodeGroup")
                 lookup.node_tree = shadow_group(mat["bp_vrc_shadow_table"])
                 if src.is_linked:

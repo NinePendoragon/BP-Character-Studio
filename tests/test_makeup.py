@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from bp_character.makeup import layers, swatch_index
 from bp_character.makeup_mapping import Mapping, MakeupRow
-from toon_lighting import lip_highlight
+from bp_lighting.toon_lighting import lip_highlight
 
 
 class MakeupTests(unittest.TestCase):

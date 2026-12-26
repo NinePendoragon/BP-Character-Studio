@@ -10,7 +10,7 @@ import numpy as np
 
 from vrc.emotes import gait_sources
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 FACE_NAMES = {
     "Laugh": ("大笑", "笑い"),
     "Happy": ("欢喜", "喜び"),
@@ -83,8 +83,8 @@ def motion_names(lines, family):
 
 
 def motion_menu(names, gender, language):
-    from bp_commands import select_commands
-    from bp_stance import idle_sources
+    from bp_actions.commands import select_commands
+    from bp_actions.stance import idle_sources
     family = "F" if gender == 1 else "M"
     commands, _ = select_commands(command_table("commands"), names, gender,
                                   command_table("extra_commands"), allow_empty=True)
@@ -108,7 +108,7 @@ def motion_menu(names, gender, language):
 
 def motion_index(gender, language):
     import character
-    from paths import run_umodel
+    from bp_assets.paths import run_umodel
     exe, cache, pak, key = character.resource_tools()
     family = "F" if gender == 1 else "M"
     index = cache / ("wardrobe-motions-" + family + ".json")
@@ -139,9 +139,9 @@ def motion_index(gender, language):
 def load_take(package):
     """Only raw tracks are reusable across outfit rebuilds. Never cache Blender objects here."""
     import character
-    from character_actions import motion_tools
-    from game_motion import facial_events, read_psa, sequence_settings
-    from part_presets import extract
+    from bp_actions.character_actions import motion_tools
+    from bp_actions.game_motion import facial_events, read_psa, sequence_settings
+    from bp_assets.part_presets import extract
     exe, cache, pak, _ = character.resource_tools()
     run, skeletons = motion_tools(exe, cache, pak, {"skipped": {}})
     folder = cache / "room-takes"
@@ -226,7 +226,7 @@ class PhotoPose:
             return False
         import bpy
         from mathutils import Quaternion
-        from assemble import add_pose_controls, head_rig
+        from bp_character.assemble import add_pose_controls, head_rig
 
         if not self.look_targets:
             if self.controls is None:
@@ -273,8 +273,8 @@ class PhotoPose:
         import bpy
         import character
         from copy import deepcopy
-        from character_actions import POSE_FIELDS, target_bones, pose_channels
-        from face_shape import apply_poses, pose_asset, read_poses
+        from bp_actions.character_actions import POSE_FIELDS, target_bones, pose_channels
+        from bp_character.face_shape import apply_poses, pose_asset, read_poses
         from bp_character.eyelid_fit import orbital_layers
         nodes, appearance, adjustments, neutral = self.face_args
         if not nodes:
@@ -304,7 +304,7 @@ class PhotoPose:
         return pose_channels(*self.face_args, self.face, weighted)
 
     def face_pose(self, weights):
-        from bp_commands import facial_anchor
+        from bp_actions.commands import facial_anchor
         key = tuple((v["shape"], v["value"]) for v in weights)
         if key not in self.faces:
             self.faces[key] = {(bone.name, prop): value[0] for bone, prop, value in self.expression(weights)
@@ -313,9 +313,9 @@ class PhotoPose:
 
     def set_body(self, package, weights):
         import bpy
-        from character_actions import body_targets, skeletal_channels, write_action
+        from bp_actions.character_actions import body_targets, skeletal_channels, write_action
         from bp_garments.kimono_sleeves import bake
-        from player_parts import SECONDARY_BONE_SLOTS
+        from bp_assets.player_parts import SECONDARY_BONE_SLOTS
         from mathutils import Matrix
 
         if self.action:
@@ -364,7 +364,7 @@ class PhotoPose:
             state = package, face, mouth
         if state != self.state:
             if self.controls is None:
-                from assemble import add_pose_controls
+                from bp_character.assemble import add_pose_controls
                 self.controls = add_pose_controls(body)
             if package != self.state[0]:
                 self.set_body(package, weights)

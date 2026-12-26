@@ -12,13 +12,13 @@ from mathutils import Quaternion
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.skirt_sweep import WORK, rows, resource_tools, import_part, read_clothing, distinct_clothing
-from assemble import join_character, add_pose_controls
-from body_shape import apply_shape
-from character_actions import write_action
-from garment_motion import neutral_cloth_transforms, cloth_skin
+from bp_character.assemble import join_character, add_pose_controls
+from bp_character.body_shape import apply_shape
+from bp_actions.character_actions import write_action
+from bp_garments.garment_motion import neutral_cloth_transforms, cloth_skin
 from bp_garments.garment_bones import linked_profile
 from bp_garments.kimono_sleeves import bake
-from part_presets import extract
+from bp_assets.part_presets import extract
 from vrc.garment_chains import prepare, write_bindings
 
 

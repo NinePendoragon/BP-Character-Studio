@@ -1,5 +1,5 @@
 """Resolve facial rest poses and fit the selected eyelids in bind space."""
-from paths import warn
+from bp_assets.paths import warn
 
 
 # Source primitive indices, before joining skin patches or splitting UVs.
@@ -45,7 +45,7 @@ def fit_eye_corners(mesh, material, positions, indices):
 
 
 def neutral_poses(packages, cache, exe, pak):
-    from face_shape import pose_asset, read_poses
+    from bp_character.face_shape import pose_asset, read_poses
 
     # A mouth mesh is authored slightly open. Use the selected part's
     # PoseAsset for its closed rest pose, including teeth variants that

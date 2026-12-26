@@ -4,9 +4,9 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from ear_post import ear_geometry_normals
+from bp_character.ear_post import ear_geometry_normals
 from bp_lighting.hair_shader import strand_light_coverage
-from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_gate
+from bp_lighting.toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_gate
 
 
 @unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender required")
@@ -47,7 +47,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_iris_preview_keeps_authored_glint_and_pupil_contrast(self):
         import bpy
-        from toon_lighting import _preview_material
+        from bp_lighting.toon_lighting import _preview_material
 
         mat = bpy.data.materials.new("Iris preview test")
         try:
@@ -94,7 +94,7 @@ class HairPreviewTests(unittest.TestCase):
             bpy.data.materials.remove(mat)
 
     def test_skin_balances_cool_illumination_without_desaturating_the_palette(self):
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
 
         nodes = {n.label: n for n in _daylight_group("Skin").nodes}
         sky = nodes["Scene light"].inputs[2].links[0].from_node
@@ -109,7 +109,7 @@ class HairPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(neutral.inputs["To Max"].default_value, 0.)
 
     def test_balance_is_independent_of_dye_detail_and_body_region(self):
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
 
         for role, fabric in (("Skin", False), ("Costume", False), ("Costume", True), ("Hair", False)):
             nodes = {n.label: n for n in _daylight_group(role, fabric=fabric).nodes}
@@ -129,7 +129,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_warm_key_follows_lamp_data_without_script_execution(self):
         import bpy
-        from toon_lighting import _warm_key
+        from bp_lighting.toon_lighting import _warm_key
 
         sun = bpy.data.lights.new("Hair key test", "SUN")
         group = bpy.data.node_groups.new("Lamp test", "ShaderNodeTree")
@@ -150,7 +150,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_room_sun_matches_export_driver_at_each_heading(self):
         import bpy
-        from toon_lighting import ROOM_SUN, _sun_direction
+        from bp_lighting.toon_lighting import ROOM_SUN, _sun_direction
         from wardrobe import turn_sun
 
         scene = bpy.data.scenes.new("Room yaw")
@@ -183,7 +183,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_hair_transition_keeps_center_in_daylight_and_warm_fill(self):
         import bpy
-        from toon_lighting import create_preview_light
+        from bp_lighting.toon_lighting import create_preview_light
 
         scene = bpy.data.scenes.new("Hair transition test")
         old_groups = set(bpy.data.node_groups)
@@ -267,7 +267,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_skin_visibility_uses_di_red_and_the_same_vertex_layer(self):
         import bpy
-        from toon_lighting import _skin_visibility
+        from bp_lighting.toon_lighting import _skin_visibility
 
         tree = bpy.data.node_groups.new("Skin detail test", "ShaderNodeTree")
         key = bpy.data.node_groups.new("Skin key test", "ShaderNodeTree")
@@ -305,8 +305,8 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_masked_outer_keeps_fabric_shading_and_clips_sp_alpha(self):
         import bpy
-        from materials import apply_outer_cutout
-        from toon_lighting import apply_shadow_tables, apply_creation_preview
+        from bp_lighting.materials import apply_outer_cutout
+        from bp_lighting.toon_lighting import apply_shadow_tables, apply_creation_preview
         from types import SimpleNamespace
 
         mat = bpy.data.materials.new("Masked skirt")
@@ -322,11 +322,11 @@ class HairPreviewTests(unittest.TestCase):
             obj = MagicMock(type="MESH", data=mesh)
             obj.get.return_value = "lower"
             scene = SimpleNamespace(objects=[obj])
-            with patch("materials.material_switch", return_value=False):
+            with patch("bp_lighting.materials.material_switch", return_value=False):
                 apply_outer_cutout(mat, shader)
                 self.assertFalse(shader.inputs["Alpha"].is_linked)
-            with patch("materials.material_switch", return_value=True), \
-                    patch("materials.material_scalar", return_value=.67):
+            with patch("bp_lighting.materials.material_switch", return_value=True), \
+                    patch("bp_lighting.materials.material_scalar", return_value=.67):
                 apply_outer_cutout(mat, shader)
             self.assertAlmostEqual(mat["bp_outer_cutoff"], .67)
             inverse = shader.inputs["Alpha"].links[0].from_node
@@ -335,9 +335,9 @@ class HairPreviewTests(unittest.TestCase):
             self.assertEqual(below.inputs[0].links[0].from_socket, mask.outputs["Alpha"])
             self.assertAlmostEqual(below.inputs[1].default_value, .67)
             light = tree.nodes.new("ShaderNodeValue").outputs[0]
-            with patch("toon_lighting.key_factor", return_value=light), \
-                    patch("toon_lighting.avatar_family", return_value="OuterP"), \
-                    patch("toon_lighting.material_scalar", return_value=0):
+            with patch("bp_lighting.toon_lighting.key_factor", return_value=light), \
+                    patch("bp_lighting.toon_lighting.avatar_family", return_value="OuterP"), \
+                    patch("bp_lighting.toon_lighting.material_scalar", return_value=0):
                 apply_shadow_tables(scene, daylight=False)
                 self.assertEqual(mat["bp_vrc_shadow_table"], 0)
                 apply_shadow_tables(scene)
@@ -355,8 +355,8 @@ class HairPreviewTests(unittest.TestCase):
         import bpy
         import tempfile
         from pathlib import Path
-        from materials import upper_shadow_detail
-        from toon_lighting import DETAIL
+        from bp_lighting.materials import upper_shadow_detail
+        from bp_lighting.toon_lighting import DETAIL
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample_DI.png"
@@ -369,8 +369,8 @@ class HairPreviewTests(unittest.TestCase):
             try:
                 for family in ("Armor", "ArmorOuter", "Costume", "Outer", "OuterP", "Stockings",
                                "CostumeBlend", "Skin", None):
-                    with self.subTest(family=family), patch("toon_lighting.avatar_family", return_value=family), \
-                            patch("materials.material_scalar", return_value=.36):
+                    with self.subTest(family=family), patch("bp_lighting.toon_lighting.avatar_family", return_value=family), \
+                            patch("bp_lighting.materials.material_scalar", return_value=.36):
                         tree = bpy.data.node_groups.new("Cloth visibility test", "ShaderNodeTree")
                         try:
                             upper_shadow_detail(tree, {"Packed detail": path}, "sample", "Col")
@@ -391,8 +391,8 @@ class HairPreviewTests(unittest.TestCase):
                 mat["bp_sock_side"] = "sockL"
                 mat.use_nodes = True
                 try:
-                    with patch("toon_lighting.avatar_family", return_value="Stockings"), \
-                            patch("materials.material_scalar", return_value=.5):
+                    with patch("bp_lighting.toon_lighting.avatar_family", return_value="Stockings"), \
+                            patch("bp_lighting.materials.material_scalar", return_value=.5):
                         upper_shadow_detail(mat.node_tree, {"Packed detail": path,
                                             "Base Color": Path("Default_white_D.tga")}, mat.name, "Col")
                     mask = mat.node_tree.nodes[DETAIL].inputs[0].links[0].from_node
@@ -404,7 +404,7 @@ class HairPreviewTests(unittest.TestCase):
                 bpy.data.images.remove(loaded)
 
     def test_mouth_keeps_tongue_midtones_and_dark_cavity_separate_from_cloth(self):
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
         mouth = _daylight_group("Mouth")
         self.assertNotEqual(mouth, _daylight_group("Costume"))
         curve = next(n for n in mouth.nodes if n.label == "Daylight response")
@@ -415,7 +415,7 @@ class HairPreviewTests(unittest.TestCase):
         self.assertTrue(.72 < sample(.86) < .78)
 
     def test_cloth_sky_fill_is_independent_of_legacy_and_skin_groups(self):
-        from toon_lighting import _daylight_group
+        from bp_lighting.toon_lighting import _daylight_group
 
         legacy = _daylight_group("Costume")
         cloth = _daylight_group("Costume", fabric=True)
@@ -446,7 +446,7 @@ class HairPreviewTests(unittest.TestCase):
         import bpy
         import tempfile
         from pathlib import Path
-        from materials import apply_face_detail
+        from bp_lighting.materials import apply_face_detail
 
         mat = bpy.data.materials.new("Painted face")
         mat.use_nodes = True
@@ -477,8 +477,8 @@ class HairPreviewTests(unittest.TestCase):
     def test_ear_shading_preserves_both_palettes_when_outlines_are_disabled(self):
         import bpy
         from bp_character.ear_outline import EAR_REGION
-        from ear_post import CONTROL
-        from toon_lighting import ear_folds
+        from bp_character.ear_post import CONTROL
+        from bp_lighting.toon_lighting import ear_folds
 
         mat = bpy.data.materials.new("Ear DI")
         mat.use_nodes = True
@@ -514,7 +514,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_preview_reuses_di_without_replacing_the_export_palettes(self):
         import bpy
-        from toon_lighting import _preview_material
+        from bp_lighting.toon_lighting import _preview_material
 
         mat = bpy.data.materials.new("Test native hair")
         mat.use_nodes = True
@@ -550,7 +550,7 @@ class HairPreviewTests(unittest.TestCase):
 class ShadowTableTests(unittest.TestCase):
     def test_plain_material_records_unity_inputs_without_touching_shader(self):
         from types import SimpleNamespace
-        from toon_lighting import apply_shadow_tables
+        from bp_lighting.toon_lighting import apply_shadow_tables
 
         mat = MagicMock()
         mat.name = "M_CH_skin_F000_bdu_000"
@@ -562,8 +562,8 @@ class ShadowTableTests(unittest.TestCase):
         props = {}
         mat.__setitem__.side_effect = props.__setitem__
         values = {"ShadowColorTable": 0, "SpecularThreshold": .6, "SpecularIntensity": 1.75, "AOThreshold": .42}
-        with patch("toon_lighting.avatar_family", return_value="Skin"), patch(
-                "toon_lighting.material_scalar", side_effect=lambda name, key, default: values[key]):
+        with patch("bp_lighting.toon_lighting.avatar_family", return_value="Skin"), patch(
+                "bp_lighting.toon_lighting.material_scalar", side_effect=lambda name, key, default: values[key]):
             apply_shadow_tables(SimpleNamespace(objects=[mesh]), daylight=False)
         tree.nodes.new.assert_not_called()
         tree.links.new.assert_not_called()
@@ -572,7 +572,7 @@ class ShadowTableTests(unittest.TestCase):
                                  "bp_vrc_skin_gain": 1.75, "bp_vrc_skin_ao": .42})
 
     def test_daylight_tone_curves_have_a_smooth_ordered_range(self):
-        from toon_lighting import DAYLIGHT_CURVES, IRRADIANCE
+        from bp_lighting.toon_lighting import DAYLIGHT_CURVES, IRRADIANCE
 
         for knots in (*DAYLIGHT_CURVES.values(), IRRADIANCE):
             samples = np.array(((0., 0.), *knots))
@@ -583,7 +583,7 @@ class ShadowTableTests(unittest.TestCase):
 
     def test_preview_routes_only_supported_materials_and_preserves_active_texture(self):
         from types import SimpleNamespace
-        from toon_lighting import apply_creation_preview
+        from bp_lighting.toon_lighting import apply_creation_preview
 
         for name, special, palette, role in (
             ("M_CH_skin_F000_fac_000.002", "", True, "Skin"),
@@ -615,7 +615,7 @@ class ShadowTableTests(unittest.TestCase):
                 }.get
                 mesh = MagicMock(type="MESH")
                 mesh.data.materials = [mat, mat]
-                with patch("toon_lighting._preview_material") as output:
+                with patch("bp_lighting.toon_lighting._preview_material") as output:
                     output.side_effect = lambda *args, **kwargs: setattr(tree.nodes, "active", shader)
                     apply_creation_preview(SimpleNamespace(objects=[mesh]))
                     if role is None:
@@ -646,12 +646,12 @@ class ShadowTableTests(unittest.TestCase):
             return f"Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_Avatar{family}.X'"
         for name, expected in (("Face", True), ("ArmorOuter", True), ("Eye", False),
                                ("Eyelash", False), ("Hair", False)):
-            with self.subTest(name=name), patch("toon_lighting.material_chain",
+            with self.subTest(name=name), patch("bp_lighting.toon_lighting.material_chain",
                                                return_value=[parent(name), parent("Skin")]):
                 self.assertEqual(avatar_family("instance.001") in SURFACES, expected)
 
     def test_imported_skin_metallicity_is_reset_independently_of_specular_threshold(self):
-        from toon_lighting import apply_shadow_tables
+        from bp_lighting.toon_lighting import apply_shadow_tables
 
         for family, expected in (("Skin", 0), ("Face", 0), ("Armor", .1), ("Eye", .1)):
             with self.subTest(family=family):
@@ -667,9 +667,9 @@ class ShadowTableTests(unittest.TestCase):
                 body = MagicMock(type="MESH")
                 body.data.materials = [mat]
                 scene = MagicMock(objects=[body])
-                with patch("toon_lighting.avatar_family", return_value=family), \
-                     patch("toon_lighting.material_scalar", side_effect=lambda name, key, fallback: fallback), \
-                     patch("toon_lighting.key_factor"), patch("toon_lighting.shadow_group"):
+                with patch("bp_lighting.toon_lighting.avatar_family", return_value=family), \
+                     patch("bp_lighting.toon_lighting.material_scalar", side_effect=lambda name, key, fallback: fallback), \
+                     patch("bp_lighting.toon_lighting.key_factor"), patch("bp_lighting.toon_lighting.shadow_group"):
                     apply_shadow_tables(scene)
                 self.assertEqual(metallic.default_value, expected)
                 if expected == 0:
@@ -680,7 +680,7 @@ class ShadowTableTests(unittest.TestCase):
     def test_creation_sky_uses_world_z_with_independent_camera_background(self):
         from collections import defaultdict
         from types import SimpleNamespace
-        from toon_lighting import character_creation_sky
+        from bp_lighting.toon_lighting import character_creation_sky
 
         tree = MagicMock()
         nodes = []
@@ -705,7 +705,7 @@ class ShadowTableTests(unittest.TestCase):
         self.assertEqual(background.inputs["Strength"].default_value, .8)
 
     def test_shared_specular_texture_keeps_cooked_space_regardless_of_material_order(self):
-        import materials
+        from bp_lighting import materials
         from types import SimpleNamespace
 
         # Assign skin to each of the two set entries in turn. Both nodes
@@ -723,10 +723,10 @@ class ShadowTableTests(unittest.TestCase):
             for mat in (skin, sock):
                 mat.node_tree.nodes = [MagicMock(type="BSDF_PRINCIPLED"),
                                        SimpleNamespace(type="TEX_IMAGE", image=image)]
-            with patch.dict("sys.modules", bpy=api), patch("materials.attach_specular"), \
-                 patch("materials.material_chain", return_value=()), \
-                 patch("materials.textures", return_value={"Specular mask": "shared.tga"}), \
-                 patch("toon_lighting.avatar_family", return_value="Skin"):
+            with patch.dict("sys.modules", bpy=api), patch("bp_lighting.materials.attach_specular"), \
+                 patch("bp_lighting.materials.material_chain", return_value=()), \
+                 patch("bp_lighting.materials.textures", return_value={"Specular mask": "shared.tga"}), \
+                 patch("bp_lighting.toon_lighting.avatar_family", return_value="Skin"):
                 for expected in ("sRGB", "Non-Color"):
                     materials.apply(skin_mask_space=lambda path: expected)
                     self.assertEqual(image.colorspace_settings.name, expected)
@@ -734,8 +734,8 @@ class ShadowTableTests(unittest.TestCase):
     def test_skin_mask_honors_package_srgb_and_the_texture_default(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
-        from materials import skin_mask_colorspace
-        from part_presets import fname
+        from bp_lighting.materials import skin_mask_colorspace
+        from bp_assets.part_presets import fname
 
         names = ["None", "SRGB", "BoolProperty"]
         tag = fname(names, "SRGB") + fname(names, "BoolProperty") + bytes(8)
@@ -745,7 +745,7 @@ class ShadowTableTests(unittest.TestCase):
             asset.parent.mkdir(parents=True)
             asset.write_bytes(b"header")
             image = root / "Game/Spec.tga"
-            with patch("materials.CACHE", root), patch("part_presets.names_from_header", return_value=names):
+            with patch("bp_lighting.materials.CACHE", root), patch("bp_assets.part_presets.names_from_header", return_value=names):
                 for prop, expected in ((b"", "sRGB"), (tag + bytes([1, 0]), "sRGB"),
                                        (tag + bytes(2), "Non-Color")):
                     asset.with_suffix(".uexp").write_bytes(prop + fname(names, "None"))

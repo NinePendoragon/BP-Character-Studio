@@ -8,7 +8,7 @@ def _sections(mesh, cache):
     """A kimono's open cuff connects the leg to the stocking and shares its texture.
     Separate closed trim (garters, bows) must instead come off with the old pair.
     """
-    from paths import material_asset
+    from bp_assets.paths import material_asset
     from bp_fitting.clothing_fit import SHOE_SOCK_SLOT
     roles = {}
     for i, mat in enumerate(mesh.materials):

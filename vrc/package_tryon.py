@@ -22,9 +22,14 @@ VERSION = "0.1.1-preview.27"
 # The old character preview runs Blender from a standalone Unity scratch folder.
 # Keep the converter self-contained for prepared pose and garment recipes.
 CONVERTER_SUPPORT = (
-    "assemble", "garment_motion", "blender_nodes", "toon_lighting", "materials", "paths", "pak_mods",
-    "bp_lighting/__init__", "bp_lighting/daylight", "bp_lighting/preview",
-    "hand_contact", "game_motion", "face_shape", "part_presets", "player_parts", "body_shape",
+    "bp_actions/__init__", "bp_actions/game_motion", "bp_actions/hand_contact",
+    "bp_assets/__init__", "bp_assets/gltf_arrays", "bp_assets/pak_mods",
+    "bp_assets/part_presets", "bp_assets/paths", "bp_assets/player_parts",
+    "bp_character/__init__", "bp_character/assemble", "bp_character/body_shape",
+    "bp_character/ear_post", "bp_character/face_shape",
+    "bp_garments/__init__", "bp_garments/garment_motion",
+    "bp_lighting/__init__", "bp_lighting/blender_nodes", "bp_lighting/daylight",
+    "bp_lighting/materials", "bp_lighting/preview", "bp_lighting/toon_lighting",
 )
 
 
@@ -38,14 +43,12 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPFaceMenu.cs": HERE / "Editor/BPFaceMenu.cs",
         "Editor/FaceConverter.txt": HERE / "face_poses.py",
         "Editor/NativeSkin.txt": HERE / "native_face.py",
-        "Editor/GltfArrays.txt": HERE.parent / "gltf_arrays.py",
         "Editor/EmoteConverter.txt": HERE / "emotes.py",
         "Editor/BPCommandLibrary.cs": HERE / "Editor/BPCommandLibrary.cs",
         "Editor/BPGameEmotes.cs": HERE / "Editor/BPGameEmotes.cs",
         "Editor/BPStances.cs": HERE / "Editor/BPStances.cs",
         "Editor/BPGroundMotion.cs": HERE / "Editor/BPGroundMotion.cs",
         "Editor/SurfaceInk.txt": HERE / "surface_ink.py",
-        "Editor/EarPost.txt": HERE.parent / "ear_post.py",
         "Editor/ClothConverter.txt": HERE / "cloth_export.py",
         "Editor/BPGarmentPhysics.cs": HERE / "Editor/BPGarmentPhysics.cs",
         "Editor/BPWinterHem.cs": HERE / "Editor/BPWinterHem.cs",

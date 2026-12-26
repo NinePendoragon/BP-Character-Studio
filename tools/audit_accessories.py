@@ -12,13 +12,13 @@ import numpy as np
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bp_fitting.accessory_fit import ANCHORS, U, mount
-from face_surface import load
+from bp_character.face_surface import load
 from bp_garments.garment_asset import package_exports
 from bp_garments.garment_bones import bone_name, chain_settings, node_profiles
 from bp_garments.kimono_sleeves import accessory_capsule_fit
-from part_presets import fname, names_from_header
-from paths import CACHE, PAK_DIR, mesh_file, unique_asset
-from player_parts import ACCESSORY_TABLE, accessory_packages, name_at, properties, read_part_table, read_part
+from bp_assets.part_presets import fname, names_from_header
+from bp_assets.paths import CACHE, PAK_DIR, mesh_file, unique_asset
+from bp_assets.player_parts import ACCESSORY_TABLE, accessory_packages, name_at, properties, read_part_table, read_part
 from bp_character.static_mesh import convert
 
 

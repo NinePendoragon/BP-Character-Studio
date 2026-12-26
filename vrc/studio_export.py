@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from studio_progress import progress
-from bp_commands import select_commands
+from bp_character.studio_progress import progress
+from bp_actions.commands import select_commands
 
 HERE = Path(__file__).resolve().parent
 
@@ -37,7 +37,7 @@ def motion_context(controls, rig, rename, rest, scene):
         chains.append((name, source.parent.name if source.parent else None, rest[name],
                        target.name, target.parent.name if target.parent else None, matrix(local)))
     code = [hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-            for name in ("studio_export.py", "emotes.py", "motion_cache.py", "../hand_contact.py")]
+            for name in ("studio_export.py", "emotes.py", "motion_cache.py", "../bp_actions/hand_contact.py")]
     humanoid = signature(code, str(bpy.app.build_hash), bpy.app.version, scene.render.fps,
                          scene.render.fps_base, chains)
     bones = [(b.name, b.parent.name if b.parent else None, matrix(b.matrix_local), b.length,
@@ -130,7 +130,7 @@ def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, 
 def export_commands(body, rig, stage):
     import bpy
     from vrc.emotes import read_library
-    from paths import CACHE
+    from bp_assets.paths import CACHE
     from vrc.export import human_names, select
 
     original = bpy.context.scene
@@ -440,14 +440,14 @@ def export_package(model, actions, *, output=None):
     appearance = json.loads(scene["bp_appearance"])
     parts = json.loads(scene["bp_part_meshes"])
     if actions and output is not None:
-        from character_actions import add_missing_jump
-        from paths import CACHE, PAK_DIR, umodel
+        from bp_actions.character_actions import add_missing_jump
+        from bp_assets.paths import CACHE, PAK_DIR, umodel
         controls = scene.objects[scene.objects["Character"]["bp_pose_controls"]]
         add_missing_jump(controls, parts, appearance, CACHE, umodel(), PAK_DIR)
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     # Pre-label Studio blends still carry the original UE identifiers.
-    from material_labels import material_label
+    from bp_lighting.material_labels import material_label
     for mat in scene.objects["Character"].data.materials:
         if mat and not mat.get("bp_material_label"):
             mat["bp_material_label"] = material_label(mat.name, "", lens=mat.get("bp_glasses"),

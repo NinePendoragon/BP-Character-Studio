@@ -11,7 +11,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_limb_blender import GEOM, CACHE, OUT, POSES, pose, positions, load_mesh
 from tools.check_outfit_3d import inspect, POSES as LABELS
-from player_parts import read_part, outfit_mesh, LOCATIONS
+from bp_assets.player_parts import read_part, outfit_mesh, LOCATIONS
 from bp_fitting.clothing_fit import underwear_coverage
 
 

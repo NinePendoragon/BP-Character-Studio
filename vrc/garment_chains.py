@@ -5,9 +5,9 @@ import sys
 
 
 def prepare(scene):
-    from face_surface import load
+    from bp_character.face_surface import load
     from bp_garments.garment_bones import equipped_profile, chain_settings, mounted_profile
-    from player_parts import SECONDARY_BONE_SLOTS
+    from bp_assets.player_parts import SECONDARY_BONE_SLOTS
 
     meshes = json.loads(scene.get("bp_part_meshes", "{}"))
     packages = json.loads(scene.get("bp_part_packages", "{}"))

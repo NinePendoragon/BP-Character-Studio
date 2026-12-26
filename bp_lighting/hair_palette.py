@@ -1,7 +1,7 @@
 """Read the cooked color manager's FHairColorLUT arrays (FColor stored as BGRA)."""
 import struct
 import colorsys
-from part_presets import extract, fname, names_from_header
+from bp_assets.part_presets import extract, fname, names_from_header
 
 
 def read_lut(data, names, field):

@@ -1,10 +1,10 @@
 """Character preview controls for rotation and native outline faces."""
 import re
 
-from blender_nodes import modifier_input_path, set_modifier_input
+from bp_lighting.blender_nodes import modifier_input_path, set_modifier_input
 from bp_character.ear_outline import EAR_REGION, PREFIX, style
 from bp_character.hair_outline import PROFILE_MATERIALS, WEIGHTS, connect_displacement, read_profile
-from paths import warn
+from bp_assets.paths import warn
 
 NATIVE = "bp_native_outline"
 

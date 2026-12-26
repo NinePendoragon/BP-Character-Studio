@@ -7,11 +7,11 @@ from bisect import bisect_right
 import numpy as np
 
 from bp_fitting.accessory_fit import B, U
-from face_surface import frames, load
+from bp_character.face_surface import frames, load
 from bp_garments.garment_asset import package_exports, settings, override_reference
-from part_presets import extract, names_from_header
-from paths import CACHE, PAK_DIR, umodel, warn
-from player_parts import name_at, properties
+from bp_assets.part_presets import extract, names_from_header
+from bp_assets.paths import CACHE, PAK_DIR, umodel, warn
+from bp_assets.player_parts import name_at, properties
 
 
 def bone_name(names,payload):

@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from bp_commands import facial_anchor, select_commands
-from bp_stance import idle_sources, standing_order
+from bp_actions.commands import facial_anchor, select_commands
+from bp_actions.stance import idle_sources, standing_order
 from tools.package_pose_addon import build, ROOT, OUTPUT
 
 
@@ -25,7 +25,7 @@ class PoseStudioTests(unittest.TestCase):
 
     def test_installer_is_current_and_portable(self):
         files = set((ROOT / "release-files.txt").read_text().splitlines())
-        self.assertTrue({"bp_stance.py", "bp_commands.py", OUTPUT.relative_to(ROOT).as_posix()} <= files)
+        self.assertTrue({"bp_actions/stance.py", "bp_actions/commands.py", OUTPUT.relative_to(ROOT).as_posix()} <= files)
         with TemporaryDirectory() as temp:
             rebuilt = Path(temp) / "pose.zip"
             build(rebuilt)

@@ -3,8 +3,8 @@ import re
 
 import numpy as np
 
-from materials import material_chain, textures
-from paths import warn
+from bp_lighting.materials import material_chain, textures
+from bp_assets.paths import warn
 
 WEIGHTS = "_BP_BODY_OUTLINE_UV"
 CONTROL = "BP Body Outline"
@@ -241,7 +241,7 @@ def bind_material(mat, detail):
         color = rgb.outputs[0]
     # Gold trim otherwise lends almost its full brightness to the ink.
     # Change only the AOV donor, preserving both texture and outline width.
-    from toon_lighting import DETAIL
+    from bp_lighting.toon_lighting import DETAIL
     if DETAIL in nodes and bpy.context.scene.get("bp_creation_daylight", True):
         donor = node("ShaderNodeMixRGB", 230, -920)
         donor.label = "Fabric ink tint"
@@ -323,7 +323,7 @@ def composite_body(scene, layer):
 
     layer.use_pass_z = True
     layer.use_pass_shadow = True
-    from blender_nodes import compositor, composite_math, composite_mix, composite_shift, replace_alpha
+    from bp_lighting.blender_nodes import compositor, composite_math, composite_mix, composite_shift, replace_alpha
     from functools import partial
     root, passes, output = compositor(scene, layer)
     image = output.inputs["Image"]

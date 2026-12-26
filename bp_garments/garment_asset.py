@@ -3,9 +3,9 @@ from dataclasses import dataclass
 import re
 import struct
 import numpy as np
-from body_shape import import_name
-from part_presets import fname, names_from_header
-from player_parts import name_at, properties
+from bp_character.body_shape import import_name
+from bp_assets.part_presets import fname, names_from_header
+from bp_assets.player_parts import name_at, properties
 
 
 @dataclass
