@@ -26,6 +26,29 @@ def embedded(doc, index):
     return array(doc, base64.b64decode(buffer["uri"].split(",")[1]), index)
 
 
+def covered_vertices(model, source, attrs, limb, cutoff):
+    """Check raw UModel colors against the source skeleton, independently of the exporter."""
+    colors = array(model, source, attrs["COLOR_0"])
+    if colors.dtype != np.uint8 or not model["accessors"][attrs["COLOR_0"]].get("normalized"):
+        raise ValueError("Expected normalized byte colors in the UModel cache")
+    alpha = colors[:, 3]
+    # The end values also mark unrelated geometry. Intermediate bytes can be
+    # interpolated at the wrist, so the familiar 1/5 bands alone are insufficient.
+    selected = (alpha != 0) & (alpha != 255) & (alpha.astype(np.float32) / 255 <= np.float32(cutoff))
+    skins = model.get("skins", [])
+    if len(skins) != 1 or "JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs:
+        bands = np.arange(51, 255, 51)[:, None] + [-1, 0, 1]
+        return selected & np.isin(alpha, bands)
+
+    words = ("arm", "elbow", "wrist", "hand") if limb == "gloves" else ("leg", "knee", "foot", "ankle")
+    names = [model["nodes"][j].get("name", "").lower() for j in skins[0]["joints"]]
+    allowed = [i for i, name in enumerate(names) if any(word in name for word in words)]
+    weights = array(model, source, attrs["WEIGHTS_0"])
+    joints = array(model, source, attrs["JOINTS_0"])
+    primary = np.take_along_axis(joints, weights.argmax(axis=1, keepdims=True), axis=1)[:, 0]
+    return selected & weights.any(axis=1) & np.isin(primary, allowed)
+
+
 def check(model, source, slot, masks):
     """Independently check the output against the cached UModel byte alpha stream."""
     doc = deepcopy(model)
@@ -38,8 +61,9 @@ def check(model, source, slot, masks):
         np.testing.assert_array_equal(ids[:, 0], np.arange(base, base + len(ids)))
         base += len(ids)
         name = doc["materials"][prim["material"]]["name"].lower()
-        original = model["meshes"][0]["primitives"][i]["indices"]
-        before = array(doc, source, original).reshape(-1, 3)
+        original_prim = model["meshes"][0]["primitives"][i]
+        original = original_prim["indices"]
+        before = array(model, source, original).reshape(-1, 3)
         if i in empty:
             after = before[:0]
         elif prim["indices"] == original:
@@ -48,15 +72,12 @@ def check(model, source, slot, masks):
             after = embedded(doc, prim["indices"]).reshape(-1, 3)
         keep = np.ones(len(before), dtype=bool)
         family = re.match(r"m_ch_(?:skin_)?[fm]\d{3}_(bd[ul])_", name)
-        if family and "COLOR_0" in attrs:
+        source_attrs = original_prim["attributes"]
+        color = source_attrs.get("COLOR_0")
+        if family and color is not None and model["accessors"][color]["type"] == "VEC4":
             limb = "gloves" if family[1] == "bdu" else "shoes"
-            colors = array(doc, source, attrs["COLOR_0"])
-            if colors.shape[1] == 4 and masks[limb]:
-                if colors.dtype != np.uint8 or not doc["accessors"][attrs["COLOR_0"]].get("normalized"):
-                    raise ValueError(f"{name}: unexpected color encoding for cache audit")
-                alpha = colors[before, 3]
-                limit = round(255 * masks[limb])
-                region = np.isin(alpha, [50, 51, 101, 102, 152, 153, 203, 204]) & (alpha <= limit)
+            if 0 < masks[limb] <= 1 and original_prim.get("mode", 4) == 4:
+                region = covered_vertices(model, source, source_attrs, limb, masks[limb])[before]
                 keep = ~region.all(axis=1)
                 counts[limb] += int((~keep).sum())
                 counts["boundary"] += int((keep & region.any(axis=1)).sum())

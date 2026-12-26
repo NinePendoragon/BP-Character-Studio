@@ -155,6 +155,41 @@ class LimbCoverageTests(unittest.TestCase):
         np.testing.assert_array_equal(embedded(model, model["meshes"][0]["primitives"][0]["indices"]).ravel(),
                                       [3,4,5])
 
+    def test_audit_checks_intermediate_alpha_against_dominant_bone(self):
+        from tools.audit_limb_coverage import check
+
+        # The mnq forearm includes alpha 71 and 76 between the 51 and 102 bands.
+        for slot, family, joint, mask in (("upper", "bdu", "HLP_L_ForeArm_Btm", "gloves"),
+                                          ("lower", "bdl", "R_Ankle_J", "shoes")):
+            with self.subTest(slot=slot):
+                model, source = fixture([f"M_CH_skin_F000_{family}_mnq"], [51, 71, 76] * 4)
+                model.update(skins=[{"joints": [1, 0]}], nodes=[{"name": joint}, {"name": "Spine2"}])
+                attrs = model["meshes"][0]["primitives"][0]["attributes"]
+                joints = np.tile(np.array([0, 1, 0, 0], dtype="u1"), (12, 1))
+                weights = np.zeros_like(joints)
+                weights[:5] = (55, 200, 0, 0)
+                weights[5:9] = (200, 55, 0, 0)
+                for key, values in (("JOINTS_0", joints), ("WEIGHTS_0", weights)):
+                    attrs[key] = len(model["accessors"])
+                    model["accessors"].append({"bufferView": len(model["bufferViews"]),
+                                               "componentType": 5121, "count": 12, "type": "VEC4"})
+                    model["bufferViews"].append({"buffer": 0, "byteOffset": len(source), "byteLength": values.nbytes})
+                    source += values.tobytes()
+                model["buffers"][0]["byteLength"] = len(source)
+                masks = {"shoes": 0., "gloves": 0., mask: .4}
+                counts = check(model, source, slot, masks)
+                self.assertEqual((counts[mask], counts["boundary"], counts["kept"]), (1, 1, 3))
+                with patch("tools.audit_limb_coverage.filter_limb_faces", return_value=(0, set())):
+                    with self.assertRaises(AssertionError):
+                        check(model, source, slot, masks)
+
+    def test_audit_without_skin_requires_known_bands_and_all_three_corners(self):
+        from tools.audit_limb_coverage import check
+
+        model, source = fixture(["M_CH_skin_F000_bdl_000"], [50, 51, 52, 51, 71, 76, 0, 0, 0, 255, 255, 255])
+        counts = check(model, source, "lower", {"shoes": 1., "gloves": 0.})
+        self.assertEqual((counts["shoes"], counts["boundary"], counts["kept"]), (1, 1, 3))
+
     def test_independent_masks_preserve_cuff_and_other_materials(self):
         names = ["M_CH_skin_M000_bdu_000", "M_CH_M000_bdu_sleeve", "M_CH_skin_M000_bdl_000",
                  "M_CH_M000_bdl_dress_socks", "M_CH_M000_sho_socks", "M_CH_M000_glv_01", "other"]
