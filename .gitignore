@@ -3,8 +3,12 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/docs/
+!/docs/README.en.md
+!/docs/README.ja.md
 !/CONTRIBUTING.md
 !/requirements-dev.txt
+!/pyproject.toml
 !/src/
 !/BP-Character-Studio.exe
 !/README.txt
@@ -29,6 +33,12 @@
 !/bp_character/parts.py
 !/bp_character/scene.py
 !/character_actions.py
+!/wardrobe.py
+!/wardrobe.ps1
+!/wardrobe.xaml
+!/WardrobeTurn.cs
+!/wardrobe_fit.py
+!/wardrobe_turn.py
 !/wardrobe_pose.py
 !/bp_wardrobe/
 !/bp_wardrobe/__init__.py
@@ -175,6 +185,7 @@
 !/vrc/extra_commands.json
 !/vrc/legacy_role1/MouthPlayback.json
 !/vrc/Editor/BPAvatarBuilder.cs
+!/vrc/Editor/BPStances.cs
 !/vrc/Editor/BPExportPicker.cs
 !/vrc/Editor/BPOutlineWindow.cs
 !/vrc/Editor/BPStableGaze.cs
@@ -211,6 +222,7 @@
 !/studio_portrait.py
 !/NOTICE.txt
 !/tests/test_studio_gui.py
+!/tests/test_wardrobe.py
 !/tests/test_module_layout.py
 !/tests/test_costume_colors.py
 !/tools/skirt_catalog.py

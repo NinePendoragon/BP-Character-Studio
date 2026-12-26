@@ -6,6 +6,9 @@
 
 | 功能 | 入口 | 重点检查 |
 | --- | --- | --- |
+| 试衣间物品 | `bp_wardrobe/metadata.py`、`bp_wardrobe/catalogue.py`、`wardrobe.py` | 名称和图标、装备表、可用部件、选择和重置 |
+| 衣物物理 | `bp_garments/`、`garment_motion.py` | 物理网格绑定、裙摆、袖口、碰撞和动作 |
+| 头发和面部 | `bp_lighting/`、`bp_character/` | 颜色、眼睛和化妆、接缝、描边和合成 |
 | 试衣间动作 | `wardrobe_pose.py`、`wardrobe_turn.py`、`WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
 | 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
 | Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/scene.py` | 部件导入、MOD 材质、骨骼、描边和视口 |
@@ -19,6 +22,12 @@
 测量动作播放时，请分别记录启动耗时、第一次转到新角度、转回原角度和循环接缝的显示帧间隔。两次测试使用同一角色、服装、动作和画幅，保持光照、头部和视线一致。切换衣服后检查画面是否残留旧搭配。
 
 腿部装配从 `wardrobe_fit.dress_legs` 开始。材质和可移除腿饰判断在 [trim.py](bp_fitting/trim.py)，皮肤、脚和蒙皮在 [legs.py](bp_fitting/legs.py)，袜口在 [cuffs.py](bp_fitting/cuffs.py)，单双腿裤袜在 [tights.py](bp_fitting/tights.py)。表面投影和腰口拼接仍由 `surfaces.py` 和 `waist.py` 负责。改动时分别核对单腿与双腿的内搭覆盖、袜口权重及左右靴筒。
+
+## 添加 Python 模块
+
+- 在相应包内添加内部模块，使用限定包名或包内相对导入。比如从 `bp_fitting.clothing_fit` 导入服装遮罩，从 `vrc.emotes` 导入动作。单独执行的 Blender 脚本只在入口处设置搜索路径。导入模块和每次执行导出时都应保持 `sys.path` 不变。
+- 将公开文件逐个列入 `.gitignore` 的例外。便携版运行需要的模块还要列入 `release-files.txt`，包括包的 `__init__.py`。插件源码、开发依赖和诊断工具留在源码树。第三方脚本引用内部模块时也需更新导入名，模块名可在对应的子目录查找。
+- 检查独立入口的依赖。旧 Unity 预览在临时目录只展开 `vrc/package_tryon.py` 指定的文件，另外从该目录执行 Blender。验证时应使用解压后的便携包，并将开发目录移出 Python 搜索路径。对照两种 VRChat 导出入口时，使用相同的存档、装备和动作开关。
 
 ## 从源码重建插件
 
@@ -39,7 +48,7 @@ python tools\package_release.py --rebuilt "%BUILD%"
 
 ## 离线测试
 
-使用 Python 3.12 的独立环境。开发依赖在 [requirements-dev.txt](requirements-dev.txt) 中。请保留 Blender 自带的 Python 环境。
+使用 Python 3.12 的独立环境。[pyproject.toml](pyproject.toml) 的 `test` 组声明离线测试依赖。支持依赖组的 pip 可运行 `python -m pip install --group test`，也可按下文使用 [requirements-dev.txt](requirements-dev.txt)。修改依赖时请同步这两处，测试会核对两份列表。请保留 Blender 自带的 Python 环境。
 
 在 Linux 或 WSL 下运行以下命令。
 

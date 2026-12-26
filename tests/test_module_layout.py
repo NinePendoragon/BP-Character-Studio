@@ -56,3 +56,10 @@ assert sys.path == paths
                     self.assertNotIn(name, modules, where)
                     if name.startswith(('bp_', 'vrc.')) and '.' in name:
                         self.assertIn(name.replace('.', '/') + '.py', files, where)
+
+    def test_offline_dependencies_match_legacy_pip_install(self):
+        import tomllib
+        config = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        requirements = (ROOT / 'requirements-dev.txt').read_text(encoding='utf-8')
+        packages = [s.strip() for s in requirements.splitlines() if s.strip() and not s.startswith('#')]
+        self.assertEqual(config['dependency-groups']['test'], packages)

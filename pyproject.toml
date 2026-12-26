@@ -1,0 +1,6 @@
+# Offline CPython tests only. The application runs with Blender's bundled Python.
+[dependency-groups]
+test = ["numpy==1.26.4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "vrc/tests"]
