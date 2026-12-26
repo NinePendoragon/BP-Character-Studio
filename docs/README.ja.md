@@ -6,6 +6,8 @@
 
 **[Windows x64 安定版 v0.1.22 をダウンロード](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [更新履歴](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [プラグイン](#プラグイン) · [困ったときは](#困ったときは)
 
+**[ベータ版 v1.0.0-beta.1 を試す](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.1)**　安定版を残したまま、新しいフォルダーにすべて展開してください。安定版の更新対象にベータ版は含まれません。
+
 ## 初めてのエクスポート
 
 [Blender 4.4](https://download.blender.org/release/Blender4.4/)（4.4.1 推奨）、ゲームデータを読み込める [UModel](https://www.gildor.org/en/projects/umodel)、『BLUE PROTOCOL』のゲームファイルをご用意ください。外見の設定はセーブから、モデルとテクスチャはゲームファイルから読み込みます。

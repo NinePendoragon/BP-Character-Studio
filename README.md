@@ -6,6 +6,8 @@
 
 **[下载 Windows x64 稳定版 v0.1.22](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
 
+**[试用 v1.0.0-beta.1 测试版](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.1)**　请完整解压到新文件夹，保留当前稳定版。稳定版的「检查更新」会跳过测试版。
+
 ## 第一次导出
 
 准备好 [Blender 4.4](https://download.blender.org/release/Blender4.4/)（推荐 4.4.1）、能读取本机游戏包的 [UModel](https://www.gildor.org/en/projects/umodel) 和《蓝色协议》游戏文件。存档只记录外观选择，模型和贴图需要从本地游戏资源读取。

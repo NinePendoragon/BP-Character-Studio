@@ -6,6 +6,8 @@ Turn a local BLUE PROTOCOL character save into an editable Blender model. Each c
 
 **[Download v0.1.22 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
 
+**[Try the v1.0.0-beta.1 beta](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.1)** Extract the entire ZIP into a new folder to keep your stable installation. Stable releases skip beta updates.
+
 ## Export your first character
 
 You need [Blender 4.4](https://download.blender.org/release/Blender4.4/) (4.4.1 recommended), a compatible [UModel](https://www.gildor.org/en/projects/umodel) build and your local BLUE PROTOCOL game files. The save records appearance choices. The meshes and textures come from the game.

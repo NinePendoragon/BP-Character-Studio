@@ -1,4 +1,6 @@
-BP Character Studio v0.1.22 · Windows x64
+BP Character Studio v1.0.0-beta.1 · Windows x64 · 测试版
+
+请完整解压到新文件夹，保留当前稳定版。需要返回稳定版时，请关闭测试版，再从原目录启动。
 
 快速开始
 1. 完整解压 ZIP，运行 BP-Character-Studio.exe。右上角可切换简体中文、日语和英语。
