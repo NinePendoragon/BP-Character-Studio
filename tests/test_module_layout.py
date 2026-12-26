@@ -11,6 +11,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ModuleLayoutTests(unittest.TestCase):
+    def test_portable_sources_have_literal_git_exceptions(self):
+        from tools.sync_release_files import synced_ignore, portable_rules
+
+        self.assertEqual((ROOT / ".gitignore").read_text(encoding="utf-8"), synced_ignore(ROOT),
+                         "Run python tools/sync_release_files.py after editing release-files.txt")
+        self.assertEqual(portable_rules(["BP-Character-Studio.exe", "bp_actions/commands.py"]),
+                         "!/bp_actions/\n!/bp_actions/commands.py\n")
+        for name in ("*.json", "ui/../private", "ui/*.ps1", "ui/[ab].cs", "ui//file", "/foo.py"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                portable_rules([name])
+
+    def test_only_blender_entry_points_are_flat(self):
+        files = (ROOT / "release-files.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual({f for f in files if f.endswith(".py") and "/" not in f},
+                         {"character.py", "wardrobe.py"})
+        for name in ("bp_actions/commands.py", "bp_actions/stance.py", "bp_assets/paths.py"):
+            self.assertIn(name, files)
+        for name in ("bp_commands.py", "bp_stance.py"):
+            self.assertFalse((ROOT / name).exists())
+
     def test_entry_modules_leave_import_paths_alone(self):
         # Blender's executable does not accept CPython's -I and -c switches.
         if 'bpy' in sys.modules:
@@ -42,6 +62,7 @@ assert sys.path == paths
         files = set((ROOT / 'release-files.txt').read_text().splitlines())
         modules = {Path(f).stem for f in files if f.startswith('bp_') and '/' in f and f.endswith('.py')}
         modules.discard('__init__')
+        modules.update(('bp_commands', 'bp_stance'))
         for name in modules:
             self.assertNotIn(name + '.py', files)
         for filename in files:
