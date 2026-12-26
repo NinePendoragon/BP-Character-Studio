@@ -174,3 +174,27 @@ class BlenderActionTests(unittest.TestCase):
             write_action(obj, "Failed", "source", channels, np.array([1., 2.]), report)
         self.assertEqual(set(bpy.data.actions.keys()), previous)
         self.assertFalse(report["actions"])
+
+    def test_action_comparison_detects_key_time_interpolation_and_target_changes(self):
+        import bpy
+        from character_actions import write_action
+        from tools.compare_game_actions import action_signature
+
+        obj = bpy.data.objects.new("Compare", None)
+        self.addCleanup(bpy.data.objects.remove, obj)
+        samples = [(obj, "location", np.eye(3))]
+        action = write_action(obj, "Motion", "source", samples, np.array([1., 2., 3.]), {"actions": []})
+        self.addCleanup(bpy.data.actions.remove, action)
+        curve = action.layers[0].strips[0].channelbags[0].fcurves[1]
+        key = curve.keyframe_points[1]
+        original = action_signature(action)
+        self.assertEqual(original[3], 3)
+        key.co.x = 2.25
+        self.assertNotEqual(action_signature(action), original)
+        key.co.x = 2.
+        key.interpolation = "CONSTANT"
+        self.assertNotEqual(action_signature(action), original)
+        key.interpolation = "LINEAR"
+        self.assertEqual(action_signature(action), original)
+        curve.data_path = "scale"
+        self.assertNotEqual(action_signature(action), original)
