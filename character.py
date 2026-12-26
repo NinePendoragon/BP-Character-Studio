@@ -12,7 +12,7 @@ from save_input import appearances, character_records
 from studio_progress import progress
 from bp_character.parts import (bind_mod_slots, import_part, mod_mesh, npc_cloth_sections,
                                 prepare_textures, restore_mod_materials, static_accessory)
-from bp_character.scene import configure_workspace
+from bp_character.scene import configure_outlines, configure_workspace, record_parts, save_model
 from paths import (CACHE, MODS, PAK_DIR, STUDIO_HOME, asset_index, bind_material,
                    material_dirs, mesh_file, mesh_refs, quality_notes, run_umodel, umodel, warn)
 
@@ -315,52 +315,14 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
                     material["bp_diffuse"] = paths[0].stem
     progress("装配模型部件", len(selected_parts), len(selected_parts))
     progress("重建面部与骨骼")
-    for slot, variants in material_sets.items():
-        applied = {mat.get("bp_material_variant") for obj in bpy.context.scene.objects
-                   if obj.type == "MESH" and obj.get("bp_slot") == slot
-                   for mat in obj.data.materials if mat}
-        if variants and not applied.intersection(variants.values()):
-            warn(f"{slot}：材质变体与当前网格没有匹配的分区，保留基础材质")
-    bpy.context.scene["bp_part_packages"] = json.dumps(packages)
-    bpy.context.scene["bp_part_meshes"] = json.dumps(parts)
-    if inner_mesh:
-        bpy.context.scene["bp_replaced_inner_mesh"] = inner_mesh
-    if identity:
-        bpy.context.scene["bp_character_slot"], bpy.context.scene["bp_character_name"] = identity
-    bpy.context.scene["bp_appearance"] = json.dumps(appearance, ensure_ascii=False)
-    bpy.context.scene["bp_unmatched_slots"] = ", ".join(missing)
-    if missing:
-        print("Missing character slots: " + ", ".join(missing), flush=True)
-    from repair_face import apply as rebuild_face
+    record_parts(bpy.context.scene, parts, packages, material_sets, appearance,
+                 inner_mesh=inner_mesh, identity=identity, missing=missing)
+    from bp_character.face import prepare_face
     want_actions = portrait is None and os.environ.get("BP_GAME_ACTIONS") == "1"
     expression_nodes = [] if want_actions or room_pose is not None else None
-    adjustments, neutral = None, {}
-    if rebuilding_face:
-        from face_shape import pose_asset, read_poses
-        if appearance.get("eye_angle") or appearance.get("eyebrow_angle"):
-            asset = pose_asset(packages.get("face"), cache, exe, pak)
-            if asset:
-                adjustments = read_poses(asset)
-                bpy.context.scene["bp_face_shape_source"] = asset.stem
-            else:
-                print("Face angles: selected face has no FacialPoseAssetDfm", flush=True)
-        from bp_character.eyelid_fit import neutral_poses
-        neutral, sources = neutral_poses(packages, cache, exe, pak)
-        bpy.context.scene["bp_orbital_poses"] = json.dumps(sources)
-        print("Neutral facial poses: " + ", ".join(sources.values()), flush=True)
-        from part_presets import extract
-        orbital_cache = cache / "orbital-meshes"
-        orbital_cache.mkdir(exist_ok=True)
-        weighted_slots = ("eye", "brow", "mouth")
-        assets = extract([parts[s] for s in weighted_slots], orbital_cache, exe, pak)
-        for s in weighted_slots:
-            if parts[s] not in assets:
-                warn(f"{parts[s]}：缺少原始蒙皮数据，使用 glTF 权重")
-        rebuild_face(parts, adjustments, neutral,
-                     {s: assets[parts[s]] for s in weighted_slots if parts[s] in assets}, expression_nodes,
-                     store_native=preview_dyes is None)
-    else:
-        warn("面部组件不完整，已跳过面部重建")
+    adjustments, neutral = prepare_face(parts, packages, appearance, cache, exe, pak,
+                                        rebuild=rebuilding_face, expression_nodes=expression_nodes,
+                                        store_native=preview_dyes is None)
     from functools import lru_cache
     from materials import apply as restore_materials, skin_mask_colorspace
     progress("还原材质与服装")
@@ -408,8 +370,8 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from bp_fitting.skin_boundaries import align_face_seams, smooth_body_seams
     smooth_body_seams(bpy.context.scene)
-    from bp_character.character_outline import mark_surfaces, add_outline_switch
-    from bp_character.body_post import composite_body, mark_body_surfaces
+    from bp_character.character_outline import mark_surfaces
+    from bp_character.body_post import mark_body_surfaces
     body_ink_materials = mark_body_surfaces(bpy.context.scene)
     apply_shadow_tables(bpy.context.scene, lip_gloss=appearance.get("lip_highlight"),
                         daylight=daylight, room_preview=room_preview)
@@ -437,20 +399,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     if covered_cloth:
         print(f"{replacement} replaces underwear: {covered_cloth} cloth faces hidden", flush=True)
         mask_covered_cloth(body)
-    outlines_enabled = os.environ.get("BP_OUTLINE", "0") == "1"
-    if body_ink_materials:
-        from bp_character.body_post import bind_face_coverage
-        bind_face_coverage(body, bpy.context.view_layer)
-    add_outline_switch(body, outlines_enabled, turn_root=body.parent)
-    from ear_post import CONTROL, composite_ears
-    ear_pass = bpy.context.view_layer.aovs.get(CONTROL) is not None
-    if ear_pass:
-        ear_style = style("M_CH_Outline_bd_C000")
-        if ear_style:
-            composite_ears(bpy.context.scene, bpy.context.view_layer,
-                           ear_style[0]["pbrMetallicRoughness"]["baseColorFactor"][:3])
-    if body_ink_materials:
-        composite_body(bpy.context.scene, bpy.context.view_layer)
+    outlines_enabled, ear_pass = configure_outlines(body, body_ink_materials)
     from body_shape import apply_shape
     apply_shape(body, appearance, parts, cache, exe, pak)
     if portrait is not None:
@@ -549,21 +498,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     report["warnings"] = sorted(quality_notes)
     bpy.context.scene["bp_export_report"] = json.dumps(report, ensure_ascii=False, sort_keys=True)
     progress("打包贴图并保存 Blender 模型")
-    bpy.ops.file.pack_all()
-    import datetime
-    folder = STUDIO_HOME / "output"
-    folder.mkdir(exist_ok=True)
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    outline_label = "outline-on" if outlines_enabled else "outline-off"
-    dest = folder / f"{stem}-{timestamp}-{outline_label}.blend"
-    saved = bpy.ops.wm.save_as_mainfile(filepath=str(dest))
-    if "FINISHED" not in saved or not dest.is_file():
-        raise RuntimeError(f"Blender could not save {dest}")
-    if os.environ.get("BP_STUDIO_GUI") == "1":
-        result = {"path": str(dest.resolve()), "warnings": report["warnings"],
-                  "mod_count": len(report.get("mods", {}).get("matched", {}))}
-        print("BP_STUDIO_MODEL " + json.dumps(result, ensure_ascii=True), flush=True)
-
+    dest = save_model(STUDIO_HOME / "output", stem, outlines_enabled, report)
     if os.environ.get("BP_EXPORT_VRC") == "1":
         package_vrc(dest, want_actions)
     return dest

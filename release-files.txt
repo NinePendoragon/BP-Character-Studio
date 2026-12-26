@@ -22,6 +22,7 @@ bp_character/makeup_mapping.py
 bp_character/orbital_weights.py
 bp_character/static_mesh.py
 bp_character/parts.py
+bp_character/face.py
 bp_character/scene.py
 wardrobe.py
 bp_wardrobe/__init__.py

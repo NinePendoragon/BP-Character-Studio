@@ -138,3 +138,54 @@ class ExistingBlendTests(unittest.TestCase):
             scene['bp_export_report'] = json.dumps(dict(meshes=meshes))
             with self.assertRaisesRegex(ValueError, '源网格'):
                 character.prepare_blend_references(scene)
+
+
+class SavedSceneTests(unittest.TestCase):
+    def test_scene_keeps_source_identity_and_inner_mesh_for_reopening(self):
+        from bp_character.scene import record_parts
+
+        scene = {}
+        appearance = {"gender": 1, "studio_socks": {"L": "长袜", "R": ""}}
+        record_parts(scene, {"upper": "Top"}, {"upper": "CP_Top"}, {}, appearance,
+                     inner_mesh="Base", identity=(2, "星 星"), missing=["earL", "ring"])
+        self.assertEqual((scene["bp_character_slot"], scene["bp_character_name"]), (2, "星 星"))
+        self.assertEqual(json.loads(scene["bp_part_meshes"]), {"upper": "Top"})
+        self.assertEqual(json.loads(scene["bp_part_packages"]), {"upper": "CP_Top"})
+        self.assertEqual(json.loads(scene["bp_appearance"]), appearance)
+        self.assertEqual(scene["bp_replaced_inner_mesh"], "Base")
+        self.assertEqual(scene["bp_unmatched_slots"], "earL, ring")
+
+    def test_face_rebuild_shares_pose_outputs_and_only_available_weights(self):
+        from unittest.mock import Mock
+        from bp_character.face import prepare_face
+
+        scene = {}
+        blender, repair = Mock(), Mock()
+        blender.context.scene = scene
+        parts = dict(eye="Eye", brow="Brow", mouth="Mouth")
+        nodes = []
+        neutral, sources = {"brow": [1]}, {"brow": "Face/B_def"}
+        repair.apply.side_effect = lambda *args, **kwargs: args[4].append("pose")
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.dict("sys.modules", bpy=blender, repair_face=repair), \
+                patch("bp_character.eyelid_fit.neutral_poses", return_value=(neutral, sources)), \
+                patch("part_presets.extract", return_value={"Eye": "weights"}), \
+                patch("bp_character.face.warn") as warn:
+            result = prepare_face(parts, {}, {}, Path(folder), None, None, rebuild=True,
+                                  expression_nodes=nodes, store_native=False)
+        self.assertEqual(result, (None, neutral))
+        self.assertEqual(nodes, ["pose"])
+        self.assertEqual(json.loads(scene["bp_orbital_poses"]), sources)
+        repair.apply.assert_called_once_with(parts, None, neutral, {"eye": "weights"}, nodes, store_native=False)
+        self.assertEqual(warn.call_count, 2)
+
+    def test_missing_save_file_is_not_reported_as_success(self):
+        from unittest.mock import Mock
+        from bp_character.scene import save_model
+
+        blender = Mock()
+        blender.ops.wm.save_as_mainfile.return_value = {"FINISHED"}
+        with tempfile.TemporaryDirectory() as folder, patch.dict("sys.modules", bpy=blender):
+            with self.assertRaisesRegex(RuntimeError, "could not save"):
+                save_model(Path(folder), "Test", True, {"warnings": []})
+            blender.ops.file.pack_all.assert_called_once_with()
