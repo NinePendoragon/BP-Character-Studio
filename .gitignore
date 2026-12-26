@@ -33,6 +33,12 @@
 !/bp_character/parts.py
 !/bp_character/scene.py
 !/character_actions.py
+!/bp_actions/
+!/bp_actions/__init__.py
+!/bp_actions/channels.py
+!/bp_actions/facial.py
+!/bp_actions/playback.py
+!/bp_actions/sources.py
 !/wardrobe.py
 !/wardrobe.ps1
 !/wardrobe.xaml

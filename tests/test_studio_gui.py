@@ -48,7 +48,9 @@ class StudioGuiTests(unittest.TestCase):
         ui = (ROOT / 'studio-ui.ps1').read_text(encoding='utf-8-sig')
         keys = set(re.findall(r'DynamicResource T\.(\w+)', layout))
         keys.update(re.findall(r"\bTr '([^']+)'", ui))
-        for file in ('character.py', 'character_actions.py', 'vrc/studio_export.py'):
+        for file in (ROOT / 'release-files.txt').read_text(encoding='utf-8').splitlines():
+            if not file.endswith('.py'):
+                continue
             keys.update(re.findall(r'progress\("([^"]+)"', (ROOT / file).read_text(encoding='utf-8')))
         self.assertFalse(keys - strings.keys())
         self.assertEqual(len(strings), len({k.lower() for k in strings}))
@@ -79,7 +81,7 @@ class StudioGuiTests(unittest.TestCase):
         files = (ROOT / 'release-files.txt').read_text(encoding='utf-8').splitlines()
         self.assertTrue({'studio-text.json', 'studio_portrait.py', 'LICENSE', 'NOTICE.txt',
                          'src/launcher.c'} <= set(files))
-        for package in ('bp_fitting', 'bp_lighting', 'bp_character', 'bp_garments', 'bp_wardrobe'):
+        for package in ('bp_actions', 'bp_fitting', 'bp_lighting', 'bp_character', 'bp_garments', 'bp_wardrobe'):
             self.assertIn(f'{package}/__init__.py', files)
             for path in (ROOT / package).rglob('*.py'):
                 self.assertIn(path.relative_to(ROOT).as_posix(), files)

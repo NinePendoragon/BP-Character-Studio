@@ -46,6 +46,11 @@ WardrobeTurn.cs
 wardrobe.xaml
 wardrobe.ps1
 character_actions.py
+bp_actions/__init__.py
+bp_actions/channels.py
+bp_actions/facial.py
+bp_actions/playback.py
+bp_actions/sources.py
 bp_stance.py
 bp_commands.py
 blender-addons/BP-Pose-Studio.zip
