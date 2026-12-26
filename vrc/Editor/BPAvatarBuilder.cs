@@ -931,6 +931,19 @@ public static class BPAvatarBuilder
         BPFaceMenu.Install(descriptor, skin, manifest.shapes, dir);
     }
 
+    static void IncludeBindPose(SkinnedMeshRenderer skin)
+    {
+        // FBX clip sampling can omit the extended arms. Preserve the animation bounds
+        // and include the rest mesh in the renderer's local culling space.
+        var bounds = skin.localBounds;
+        var frame = skin.rootBone ? skin.rootBone : skin.transform;
+        var toLocal = frame.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+        foreach (var vertex in skin.sharedMesh.vertices)
+            bounds.Encapsulate(toLocal.MultiplyPoint3x4(vertex));
+        skin.localBounds = bounds;
+        PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
+    }
+
     internal static void CreateScene(string path)
     {
         var dir = Path.GetDirectoryName(path)?.Replace('\\', '/');
@@ -1058,6 +1071,7 @@ public static class BPAvatarBuilder
             ConfigureFaceShapes(descriptor, skin, dir);
             BPGameEmotes.Install(descriptor, model, importedMesh, path, dir);
             BPMouthPlayback.Install(descriptor, dir);
+            IncludeBindPose(skin);
             descriptor.ViewPosition = BindViewpoint(obj.transform, skin, out _);
             if (studio?.AssetName != null) obj.name = "BP-" + studio.AssetName;
             var prefabPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/" + obj.name + ".prefab");
