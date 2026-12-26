@@ -36,6 +36,7 @@ Shader "BP Character Studio/lilToon Daylight" {
         _AccessoryOpacity ("Accessory opacity", Range(0,1)) = 1
         [HideInInspector] _SrcBlend ("Source", Float) = 1
         [HideInInspector] _DstBlend ("Destination", Float) = 0
+        [HideInInspector] _BPPanelCull ("Panel culling", Float) = 2
         [HideInInspector] _DepthWrite ("Depth write", Float) = 1
         [HideInInspector] _NativeCostumeUV ("Costume palettes use original UV", Float) = 0
         [HideInInspector] _UseCostumeShadowDetail ("Shadow palette alpha controls lit areas", Float) = 0
@@ -63,6 +64,7 @@ Shader "BP Character Studio/lilToon Daylight" {
         Tags { "Queue"="AlphaTest" "RenderType"="TransparentCutout" }
         Pass {
             Name "FORWARD"
+            Cull [_BPPanelCull]
             Tags { "LightMode"="ForwardBase" }
             AlphaToMask [_DepthWrite]
             ZWrite [_DepthWrite]
@@ -567,6 +569,7 @@ Shader "BP Character Studio/lilToon Daylight" {
         }
         Pass {
             Name "SHADOWCASTER"
+            Cull [_BPPanelCull]
             Tags { "LightMode"="ShadowCaster" }
             CGPROGRAM
             #pragma target 3.0

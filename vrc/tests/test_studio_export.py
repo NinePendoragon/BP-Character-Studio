@@ -652,6 +652,22 @@ class StudioExportTests(unittest.TestCase):
         self.assertIn("LIL_SAMPLE_2D_GRAD(_MainTex,sampler_MainTex,tap,dx,dy)", sample)
         self.assertIn("tex2Dgrad(_ShadowTex,tap,dx,dy)", sample)
 
+    def test_rebuilt_ruffles_and_collapsed_faces_get_fresh_tryon_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "Avatar"
+            stage.mkdir()
+            studio.write(stage / "FaceNormals.json", {})
+            studio.write(stage / "SurfaceInk.json", {"materials": [{"nativeChannels": True}]})
+            for garment, version in (({"collapsedFaces": 2}, 30),
+                                     ({"asset": "SK_CH_F000_bdu_R01_001_01_Clothing_0"}, 30),
+                                     ({"collapsedFaces": 0}, 29)):
+                studio.write(stage / "Garments.json", {"garments": [garment]})
+                target = Path(tmp) / "test.unitypackage"
+                studio.pack_scene(stage, target, "Test", "abc")
+                with tarfile.open(target) as archive:
+                    self.assertTrue(any(archive.extractfile(n).read().decode().endswith(
+                        f"-surface{version}/Garments.json") for n in archive.getnames() if n.endswith("/pathname")))
+
     def test_native_ink_and_cloth_constraints_use_separate_channels(self):
         builder = (studio.HERE / "Editor/BPAvatarBuilder.cs").read_text()
         physics = (studio.HERE / "Editor/BPGarmentPhysics.cs").read_text()

@@ -11,6 +11,7 @@ body_shape.py
 character.py
 wardrobe.py
 wardrobe_fit.py
+npc_costumes.py
 wardrobe_pose.py
 wardrobe_turn.py
 WardrobeTurn.cs

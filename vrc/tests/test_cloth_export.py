@@ -7,6 +7,13 @@ from vrc.cloth_export import active_cloth_modifiers, anchor_detached_panels
 
 
 class PanelTests(unittest.TestCase):
+    def test_exactly_collapsed_corners_do_not_count_as_cloth_faces(self):
+        from vrc.cloth_export import collapsed_triangles
+        xyz = np.array([[0,0,0], [1,0,0], [0,0,0], [0,1e-9,0], [0,1,0]], np.float32)
+        triangles = np.array([[0,1,2], [2,0,1], [1,2,0], [0,1,3], [2,1,4], [4,1,2]])
+        np.testing.assert_array_equal(collapsed_triangles(xyz, triangles),
+                                      [True, True, True, False, False, False])
+
     def test_only_free_panels_with_floor_reach_get_individual_pins(self):
         panel = np.array([[0, 0, .3], [1, 0, .2], [0, 0, .1]])
         xyz = np.vstack([panel, panel+[2,0,0], panel+[4,0,.2], panel+[6,0,1]])

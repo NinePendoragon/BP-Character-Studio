@@ -207,6 +207,8 @@
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="{DynamicResource T.RoomDetail}" Foreground="#C6C3D2" VerticalAlignment="Center" Margin="0,0,6,0"/>
               <StackPanel x:Name="DetailSwitches" Orientation="Horizontal"/>
+              <TextBlock Text="{DynamicResource T.RoomAspect}" VerticalAlignment="Center" Margin="12,0,6,0"/>
+              <ComboBox x:Name="Aspect" MinWidth="84" Padding="5,4" VerticalAlignment="Center"/>
               <ComboBox x:Name="PhotoSize" VerticalAlignment="Center" Margin="5,0" Padding="5,4"
                         ToolTip="{DynamicResource T.RoomSizeHint}"/>
               <Button x:Name="Photo" Content="{DynamicResource T.RoomPhoto}" Background="#D6F040" Foreground="#23242B" FontWeight="SemiBold"/>

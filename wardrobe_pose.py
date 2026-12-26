@@ -162,6 +162,18 @@ def load_take(package):
     raise ValueError(f"无法读取动作 {package}")
 
 
+def photo_tracks(package, tracks):
+    """Lock travel in photo walks only. Source tracks are cached and Y-up."""
+    if not re.fullmatch(r"AS_[CFM]000_FFF_LOC_Walk[LR]?_N", Path(package).name):
+        return tracks
+    xyz, rotation = tracks.get("Root_J", (None, None))
+    if xyz is None:
+        return tracks
+    stationary = xyz.copy()
+    stationary[:, (0, 2)] = xyz[0, (0, 2)]
+    return {**tracks, "Root_J": (stationary, rotation)}
+
+
 def sample_frame(count, percent, speed):
     if not 0 <= percent <= 100 or count < 1:
         raise ValueError("动作进度无效")
@@ -311,6 +323,7 @@ class PhotoPose:
         self.rate = fps * abs(speed)
         if not math.isfinite(self.rate) or self.rate <= 0:
             raise ValueError("动作帧率无效")
+        tracks = photo_tracks(package, tracks)
         channels = skeletal_channels(package, tracks, self.targets, policies, {"unmapped_tracks": {}})
         if not channels:
             raise ValueError("动作骨架与角色不匹配")

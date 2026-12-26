@@ -11,9 +11,13 @@ import zlib
 
 import numpy as np
 
+# All formats fit the same double-buffered slot. The PNG uses exact multiples
+# of these dimensions, with vertical framing independent of aspect ratio.
+FORMATS = {"": (574, 756), "3:4": (567, 756), "2:3": (536, 804), "9:16": (486, 864),
+           "1:1": (656, 656), "4:3": (756, 567), "3:2": (804, 536), "16:9": (864, 486)}
 MAIN = 574 * 756 * 4
 DETAIL = 256 * 256 * 4
-HEADER = 128
+HEADER = 160
 CAPACITY = HEADER + 2 * (MAIN + 3 * DETAIL)
 
 
@@ -113,6 +117,13 @@ def camera_distance(size, span):
     return max(.8 * size, min(3 * size, 1.55 * span))
 
 
+def projection(w, h, size, span):
+    from mathutils import Matrix
+    proj = Matrix.Diagonal((2*h/(w*span), 2/span, -2/(6*size), 1))
+    proj[2][3] = -1
+    return proj
+
+
 def anchors(scene, height):
     from mathutils import Vector, Matrix
     from assemble import head_rig
@@ -175,6 +186,7 @@ class LiveView:
     pose = None
     cache = None
     deformations = 0
+    framing = FORMATS[""]
 
     def __init__(self, name):
         import msvcrt
@@ -242,13 +254,14 @@ class LiveView:
                     self.failed = True
                     print('BP_ROOM {"type":"fallback"}', flush=True)
 
-    def camera(self, include_aim=False):
+    def camera(self, include_aim=False, include_framing=False):
         while True:
             version, light, *values = struct.unpack_from("<ii7d", self.map)
             pitch, heading = struct.unpack_from("<2d", self.map, 80)
             aim = struct.unpack_from("<5f", self.map, 108) if include_aim else ()
+            framing = struct.unpack_from("<ii", self.map, 128) if include_framing else ()
             if not version & 1 and version == struct.unpack_from("<i", self.map)[0]:
-                return light, *values, pitch, heading, *aim
+                return light, *values, pitch, heading, *aim, *framing
 
     def publish(self, slot, rgba=None, *, cached=None, sample=None):
         offset = HEADER + (0 if slot == 0 else 2 * (MAIN + (slot-1)*DETAIL))
@@ -258,7 +271,7 @@ class LiveView:
         # Swap R/B directly in the inactive shared buffer, one contiguous
         # channel pass at a time. rgba is already flipped to top-down rows.
         if cached is not None:
-            self.map[offset:offset+size] = cached
+            self.map[offset:offset+len(cached)] = cached
         else:
             dest = np.ndarray(rgba.shape, np.uint8, buffer=self.map, offset=offset)
             for dst, src in enumerate((2, 1, 0, 3)):
@@ -266,6 +279,7 @@ class LiveView:
             if self.cache:
                 self.cache.remember(slot, self.pose.image_key(self.pose.index), dest)
         if slot == 0:
+            struct.pack_into("<ii", self.map, 144+8*(count & 1), *self.framing)
             # Publish the displayed sample with its buffer, before the swap.
             if sample is None:
                 sample = self.pose.index if self.pose else 0
@@ -296,7 +310,12 @@ class LiveView:
         self.draw()
 
     def draw(self):
-        light, angle, zoom, x, y, head, left, right, pitch, heading, *aim = self.camera(True)
+        light, angle, zoom, x, y, head, left, right, pitch, heading, *aim, w, h = self.camera(True, True)
+        if not w and not h:
+            w, h = FORMATS[""]
+        if (w, h) not in FORMATS.values():
+            raise ValueError("未知画幅")
+        self.framing = w, h
         angle -= heading
         lighting = light, heading
         aim = tuple(aim)
@@ -304,7 +323,7 @@ class LiveView:
         if self.pose:
             sample = max(0, min(self.pose.count-1, struct.unpack_from("<i", self.map, 96)[0]))
         # The hand close-ups follow wrist joints independently of the face.
-        views = {0: (lighting, angle, pitch, zoom, x, y, *aim)}
+        views = {0: (lighting, angle, pitch, zoom, x, y, *aim, self.framing)}
         if head:
             views[1] = (lighting, angle, pitch, head, *aim)
         if left:
@@ -363,6 +382,10 @@ class LiveView:
             # can reclaim discarded vertex buffers after mesh deformation.
             if self.deformations >= 12:
                 self.deformations = 0
+                # On 4.4 a window redraw can invalidate EEVEE framebuffer
+                # attachments owned by the previous offscreen viewport.
+                if bpy.app.version < (4, 5, 0):
+                    self.release_buffers()
                 bpy.ops.wm.redraw_timer(type='DRAW_WIN', iterations=1)
 
     def reuse(self, slot, key, sample):
@@ -423,17 +446,19 @@ class LiveView:
     def render(self, slot, key, target, axes, span):
         import bpy
         import gpu
-        from mathutils import Matrix
-        w, h = (574, 756) if slot == 0 else (256, 256)
+        w, h = self.framing if slot == 0 else (256, 256)
         # All three inset cameras have the same format, and readback
         # finishes before the next one starts.
         if (w, h) not in self.buffers:
+            if slot == 0:
+                for previous in list(self.buffers):
+                    if previous != (256, 256):
+                        self.buffers.pop(previous).free()
             self.buffers[w, h] = gpu.types.GPUOffScreen(w, h)
         buffer = self.buffers[w, h]
         camera = axes.to_4x4()
+        proj = projection(w, h, self.size, span)
         camera.translation = target + axes.col[2] * camera_distance(self.size, span)
-        proj = Matrix.Diagonal((2*h/(w*span), 2/span, -2/(6*self.size), 1))
-        proj[2][3] = -1
         ctx = bpy.context
         buffer.draw_view3d(ctx.scene, ctx.view_layer, ctx.space_data, ctx.region, camera.inverted(), proj,
                            do_color_management=True, draw_background=False)

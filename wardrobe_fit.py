@@ -37,7 +37,7 @@ def donor(key, appearance, cache, exe, pak):
     from player_parts import saved_packages, read_part_table, read_part, MAIN_TABLE
     from part_presets import extract
     table = extract([MAIN_TABLE], cache/"body-shape", exe, pak)[MAIN_TABLE]
-    slot = "upper" if key.startswith("bdu_") else "lower"
+    slot = {"bdu": "upper", "glv": "gloves"}.get(key[:3], "lower")
     cp = saved_packages(read_part_table(table), dict(appearance, **{slot: {"parts_name": key}}), [slot])[slot]
     asset = extract([cp], cache/"part-presets", exe, pak)[cp]
     part = read_part(asset)
@@ -64,7 +64,9 @@ class LegSurface(NamedTuple):
     joined: bool = False
 
 
-# Imported centre-line vertices can be off by a fraction of a micrometre.
+# The authored centre row can sit ~1.1 micrometres off the symmetry plane.
+# Reuse that row rather than cutting a second line of sliver triangles.
+_CENTER_EPS = 5e-6
 _SEAM_EPS = 1e-6
 
 
@@ -105,7 +107,7 @@ def _clip_tights(faces, sign, vertices, uv):
     return result
 
 
-def surface(path, side, skin=False, *, section=None, whole=False):
+def surface(path, side, skin=False, *, section=None, whole=False, shoe_mask=0., glove_mask=0.):
     from gltf_arrays import array
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
@@ -131,8 +133,17 @@ def surface(path, side, skin=False, *, section=None, whole=False):
         pos = array(doc, buf, attrs["POSITION"])[:, [0,2,1]]
         pos[:,1] *= -1
         indices = array(doc, buf, primitive["indices"]).reshape(-1,3)
+        if (shoe_mask or glove_mask) and skin and "COLOR_0" in attrs:
+            from clothing_fit import _limb_vertices
+            color = array(doc, buf, attrs["COLOR_0"])
+            if color.shape[1] == 4:
+                alpha = color[:, 3]
+                if alpha.dtype.kind == "u":
+                    alpha = alpha.astype(np.float32) / np.iinfo(alpha.dtype).max
+                covered = _limb_vertices(doc, buf, attrs, "bdu" if glove_mask else "bdl", alpha, glove_mask or shoe_mask)
+                indices = indices[~covered[indices].all(axis=1)]
         if not skin:
-            pos[abs(pos[:, 0]) <= _SEAM_EPS, 0] = 0
+            pos[abs(pos[:, 0]) <= _CENTER_EPS, 0] = 0
         x = pos[indices,0]
         if whole:
             subset = indices
@@ -183,6 +194,25 @@ THIGH = .65
 HIP = .885
 
 
+def detached_tights(appearance):
+    """Only a continuous hip shell replaces the saved inner layer.
+
+    The drs_002 dresses have two separate open legs and sewn-in shorts.
+    Their shorts must stay in place even when a leg changes.
+    """
+    from wardrobe import JOINED_SOCKS
+    custom = appearance.get("studio_socks")
+    if not custom or appearance.get("gender") != 1:
+        return None
+    if all(part.get("parts_name") in JOINED_SOCKS for part in custom.values()):
+        return None
+    for slot in ("upper", "lower"):
+        key = (appearance.get(slot) or {}).get("parts_name")
+        if key in JOINED_SOCKS:
+            return None if key.startswith("bdu_drs_002_") else slot
+    return None
+
+
 def extend_stockings(appearance):
     """Use the garment's own hem unless extension was explicitly saved."""
     return appearance.get("studio_extend_socks") is True
@@ -219,17 +249,17 @@ def _within_hem(points, height):
     return (low + high) * .5 <= height + .0001
 
 
-def _leg_panels(triangles, seam=None):
+def _leg_panels(triangles, seam=None, *, limit=1.02):
     """Follow the leg through its last complete ring, even under scalloped shorts.
 
     The bare leg ends at HIP. Some lower garments move the seam up to the
     shorts and split the skin at UV seams. Keep the separate waist panel out.
     """
     from collections import defaultdict
-    # The separate thigh insert reaches 1.014 m on the reference skeleton.
+    # Higher cut inner garments reach 1.029 m on the reference skeleton.
     # Cut off torso faces before walking, including on continuous dress meshes.
     corners = {i: [tuple(round(x, 5) for x in p) for p in pts] for i, pts in triangles.items()
-               if all(p[2] < 1.02 for p in pts)}
+               if all(p[2] < limit for p in pts)}
     links = defaultdict(list)
     for index, points in corners.items():
         for point in points:
@@ -284,7 +314,7 @@ def _matching_uvs(native, world, sign, sock):
     return result
 
 
-def _project(data, points, coords, loops, height, *, fill=False, clamp=False, bridge=False):
+def _project(data, points, coords, loops, height, *, fill=False, clamp=False, bridge=False, open_panel=False):
     """Transfer fabric, keeping the folded top and its separate UV islands off the thigh."""
     from mathutils.geometry import barycentric_transform, closest_point_on_tri
     fill = fill and any(v.z > .54 for v in points)
@@ -298,8 +328,8 @@ def _project(data, points, coords, loops, height, *, fill=False, clamp=False, br
         for v in points:
             if v.z > start:
                 v.z = start + (end - start) * min(1., (v.z-start) / (height-start))
-    elif bridge and data.top < 1.0 and any(p.z > .76 for p in points):
-        # Short-waisted tights have baked-in darkness where their original
+    elif bridge and (data.top < 1.0 or open_panel) and any(p.z > .76 for p in points):
+        # Short-waisted and open-panel tights can be dark where their original
         # skirt covered them. Continue the visible fabric up the new waist.
         points = [p.copy() for p in points]
         for point in points:
@@ -328,9 +358,15 @@ def _project(data, points, coords, loops, height, *, fill=False, clamp=False, br
 def _extend_insert(inserts, sign, seam, fabric, sock, tights=False):
     """Some dresses finish the thigh on the inner garment, above the bare-leg ring."""
     for mesh, roles, world in inserts:
+        # On a fitted waist all remaining skin belongs to the open leg,
+        # including cut triangles that touch the centre or reach above 1.02.
+        fitted = mesh.attributes.get("bp_stocking_waist") is not None
+        if fitted and tights:
+            continue
         triangles = {f.index: [world[i] for i in f.vertices] for f in mesh.polygons
-                     if roles.get(f.material_index) == "skin" and all(sign * world[i].x > 0 for i in f.vertices)}
-        panel = _leg_panels(triangles, seam)
+                     if roles.get(f.material_index) == "skin"
+                     and (fitted or all(sign * world[i].x > 0 for i in f.vertices))}
+        panel = set(triangles) if fitted else _leg_panels(triangles, seam)
         if not panel:
             continue
         if tights:
@@ -596,7 +632,9 @@ def _sections(mesh, cache):
         if not mat or mat.get("bp_sock_dye"):
             continue
         name = re.sub(r"\.\d+$", "", mat.name.lower())
-        if SHOE_SOCK_SLOT.fullmatch(name):
+        if mat.get("bp_embedded_sock"):
+            roles[i] = "sock"
+        elif SHOE_SOCK_SLOT.fullmatch(name):
             roles[i] = "foot"
         elif "_bdl_" in name:
             if name.endswith("_socks"):
@@ -624,9 +662,12 @@ def _trim_faces(mesh, roles, world, sign, sock_top):
     groups = defaultdict(list)
     for face in mesh.polygons:
         if roles.get(face.material_index) == "trim":
-            groups[face.material_index].append(face)
+            # The caravan attendant's closed boots share the lower-body
+            # naming convention with removable bows.
+            if mesh.materials[face.material_index].name.split(".")[0] != "M_CH_F000_bdl_mnt_000_00":
+                groups[face.material_index].append(face)
     hidden = set()
-    for faces in groups.values():
+    for index, faces in groups.items():
         verts = {i for f in faces for i in f.vertices}
         if max(world[i].z for i in verts) > min(HIP + .01, sock_top + .10):
             continue
@@ -639,6 +680,13 @@ def _trim_faces(mesh, roles, world, sign, sock_top):
                 edges.update(tuple(sorted((positions[a], positions[b]))) for a, b in f.edge_keys)
         if subset and all(count == 2 for count in edges.values()):
             hidden.update(subset)
+        elif (len(subset) == len(faces) == 96 and
+              mesh.materials[index].name.split(".")[0] == "M_CH_F000_bdl_spf_002_03"):
+            # Star River's right garter has two coincident sides, so
+            # interior edges have four uses. Verify every triangle pair.
+            pairs = Counter(tuple(sorted(positions[i] for i in f.vertices)) for f in faces)
+            if len(pairs) == 48 and all(n == 2 for n in pairs.values()):
+                hidden.update(subset)
     return hidden
 
 
@@ -651,6 +699,16 @@ def _bisect_crotch(obj, roles):
     if not slots:
         return
     xs = [(matrix @ v.co).x for v in mesh.vertices]
+    # Garments imported directly into Blender bypass surface(). Snap only
+    # fabric, in world space, including when the mesh already has a seam.
+    near = {i for f in mesh.polygons if f.material_index in slots
+            for i in f.vertices if 0 < abs(xs[i]) <= _CENTER_EPS}
+    if near:
+        axis = matrix.to_3x3().inverted() @ Vector((1, 0, 0))
+        for i in near:
+            mesh.vertices[i].co -= xs[i] * axis
+            xs[i] = 0.
+        mesh.update()
     crossing = [f.index for f in mesh.polygons if f.material_index in slots
                 and min(xs[i] for i in f.vertices) < -_SEAM_EPS
                 and max(xs[i] for i in f.vertices) > _SEAM_EPS]
@@ -734,18 +792,24 @@ def _join_rings(points, bottom, top):
 
 def _waist(data, inner, world, top):
     """Extend the open waist to the abdominal seam, using the seam's actual weights."""
+    seam = [(world[v], inner.data.vertices[v].normal,
+             [(inner.vertex_groups[g.group].name, g.weight) for g in inner.data.vertices[v].groups])
+            for v in top.values()]
+    return _stitch_waist(data, seam)
+
+
+def _stitch_waist(data, seam):
     if len(data.weights) != len(data.vertices) or len(data.normals) != len(data.vertices):
         return False
     lo = _boundary(data.vertices, data.faces, .97, 1.085)
-    if len(lo) not in (30, 32) or len(top) != 34:
+    if len(lo) not in (30, 32) or len(seam) != 34:
         return False
-    mesh = inner.data
     start = len(data.vertices)
-    for v in top.values():
-        ref = min(lo.values(), key=lambda i: (data.vertices[i]-world[v]).length_squared)
-        data.vertices.append(world[v])
-        data.normals.append(mesh.vertices[v].normal.copy())
-        data.weights.append([(inner.vertex_groups[g.group].name, g.weight) for g in mesh.vertices[v].groups])
+    for point, normal, weights in seam:
+        ref = min(lo.values(), key=lambda i: (data.vertices[i]-point).length_squared)
+        data.vertices.append(point)
+        data.normals.append(normal.copy())
+        data.weights.append(weights)
         data.uv.append(data.uv[ref].copy())
         if data.ink:
             data.ink.append(data.ink[ref])
@@ -827,7 +891,7 @@ def _host_leg(mesh, roles, world, sign):
     return leg
 
 
-def _fit_ring(layers, world, seam, owner, tolerance=.006):
+def _fit_ring(layers, world, seam, owner, tolerance=.006, *, minimum=.80):
     """Snap the cut edge and its weights, including all copies across UV seams."""
     from mathutils.kdtree import KDTree
     rim = KDTree(len(seam))
@@ -839,7 +903,7 @@ def _fit_ring(layers, world, seam, owner, tolerance=.006):
         if len(data.weights) != len(data.vertices) or len(data.normals) != len(data.vertices):
             return False
         for i in {i for f in faces for i in f}:
-            if data.vertices[i].z < .80:
+            if data.vertices[i].z < minimum:
                 continue
             point, j, dist = rim.find(data.vertices[i])
             if dist <= tolerance:
@@ -871,21 +935,247 @@ def _weighted_piece(scene, obj, data, faces, mat):
     return _leg_object(scene, obj, data, faces, mat)
 
 
-def _native_tights(scene, objects, inserts, selected, material, continuous):
-    """Replace both leg tubes and the folded inner layer with a continuous stocking."""
-    if len(selected) != 2 or not all(s.joined for path, s in selected.values()) or len(inserts) != 1:
+def _leg_opening(points, sign):
+    """Signed distance to the worn inner leg opening in bind space.
+
+    Sample its height around the thigh. A single horizontal plane makes
+    the garment cut into the outside of the leg or across the crotch.
+    """
+    from math import atan2, pi
+    from bisect import bisect_right
+    ring = [(sign*x, y, z) for x, y, z in points]
+    left = min(x for x, y, z in ring)
+    cx = (left + max(x for x, y, z in ring)) / 2
+    cy = (min(y for x, y, z in ring) + max(y for x, y, z in ring)) / 2
+    samples = sorted((atan2(y-cy, x-cx), z) for x, y, z in ring)
+    samples.append((samples[0][0] + 2*pi, samples[0][1]))
+    angles, heights = zip(*samples)
+
+    def field(point):
+        x = sign * point.x
+        if x <= 0:
+            return -max(.001, abs(x))
+        angle = atan2(point.y-cy, x-cx)
+        if angle < angles[0]:
+            angle += 2*pi
+        j = min(bisect_right(angles, angle), len(angles)-1)
+        t = (angle-angles[j-1]) / (angles[j]-angles[j-1])
+        height = heights[j-1] * (1-t) + heights[j] * t
+        return height - point.z
+
+    return field
+
+
+def _relax_waist(data):
+    """Soften the narrow, doubled-back ridges in the original tights.
+    Keep both leg openings, the top rim, and matching UV seam copies fixed together.
+    """
+    from collections import defaultdict
+    from mathutils import Vector
+    keys = [tuple(p) for p in data.vertices]
+    neighbors = defaultdict(set)
+    for face in data.faces:
+        for a, b in zip(face, face[1:] + face[:1]):
+            if keys[a] != keys[b]:
+                neighbors[keys[a]].add(keys[b])
+                neighbors[keys[b]].add(keys[a])
+    # A folded seam has two very close rows flanked by wider triangles.
+    positions = {key: Vector(key) for key in neighbors}
+    ridge = set()
+    for k, others in neighbors.items():
+        if HIP+.001 < k[2] < 1.05:
+            lengths = [(positions[j]-positions[k]).length for j in others]
+            if min(lengths) < .3*max(lengths):
+                ridge.add(k)
+    for _ in range(2):
+        adjusted = {}
+        for k in ridge:
+            point = positions[k]
+            edges = [positions[j] - point for j in neighbors[k]]
+            delta = sum(edges, Vector()) / len(edges)
+            # Uneven triangulation on either side must not bend the seam.
+            if k[0] == 0:
+                delta.x = 0.
+            adjusted[k] = point + .35*delta
+        positions.update(adjusted)
+    for i, key in enumerate(keys):
+        if key in ridge:
+            data.vertices[i] = positions[key]
+    normals = dict(zip(keys, data.normals))
+    for i, key in enumerate(keys):
+        if key in ridge:
+            mean = sum((normals[n] for n in neighbors[key]), Vector()).normalized()
+            data.normals[i] = data.normals[i].lerp(mean, .65).normalized()
+
+
+def _split_opening(data, field):
+    """Split both materials on identical edges, including UV-split copies."""
+    from collections import defaultdict
+    values = [0. if abs(d) < _SEAM_EPS else d for d in map(field, data.vertices)]
+    cuts = {}
+    fabric, skin = [], []
+
+    def cut(a, b):
+        if values[a] == 0:
+            return a
+        if values[b] == 0:
+            return b
+        if values[a] < 0:
+            a, b = b, a
+        if (a, b) in cuts:
+            return cuts[a, b]
+        t = values[a] / (values[a] - values[b])
+        index = len(data.vertices)
+        cuts[a, b] = index
+        for layer in (data.vertices, data.uv, data.normals, data.ink):
+            if layer:
+                layer.append(layer[a].lerp(layer[b], t))
+        data.normals[-1].normalize()
+        if data.colors:
+            data.colors.append(data.colors[a]*(1-t) + data.colors[b]*t)
+        weights = defaultdict(float)
+        for i, fraction in ((a, 1-t), (b, t)):
+            for name, weight in data.weights[i]:
+                weights[name] += weight * fraction
+        data.weights.append(list(weights.items()))
+        return index
+
+    for face in data.faces:
+        if all(values[i] <= 0 for i in face):
+            fabric.append(face)
+            continue
+        if all(values[i] >= 0 for i in face):
+            skin.append(face)
+            continue
+        for sign, out in ((1, skin), (-1, fabric)):
+            polygon = []
+            for a, b in zip(face, face[1:] + face[:1]):
+                if sign*values[a] >= 0:
+                    polygon.append(a)
+                if values[a]*values[b] < 0:
+                    polygon.append(cut(a, b))
+            for j in range(1, len(polygon)-1):
+                out.append([polygon[0], polygon[j], polygon[j+1]])
+    return fabric, skin
+
+
+def _waist_mask(mesh):
+    # Bind-space weight for suppressing the detached garment's baked AO.
+    mask = mesh.attributes.new("bp_stocking_waist", "FLOAT", "POINT")
+    for v in mesh.vertices:
+        mask.data[v.index].value = min(1., max(0., (v.co.z - HIP) / .045))
+
+
+def _abdomen(mesh, roles, world):
+    faces = [list(f.vertices) for f in mesh.polygons if roles.get(f.material_index) == "skin"]
+    return _boundary(world, faces, 1.09, 1.101)
+
+
+def _single_waist(scene, objects, inserts, side, source, template, material, restored):
+    """Keep both existing legs, replacing only the folded inner layer above them."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    if len(inserts) != 1:
         return None
     mesh, roles, points = inserts[0]
     inner = next(o for o in scene.objects if o.type == "MESH" and o.data == mesh)
-    top = _boundary(points, [list(f.vertices) for f in mesh.polygons if roles.get(f.material_index) == "skin"],
-                    1.09, 1.101)
-    if len(top) != 34:
+    # The open leg is opposite the selected stocking. Use the boundary of
+    # its skin insert, never the underwear's folded fabric or painted trim.
+    sign = -1 if side == "L" else 1
+    skin = [f for f in mesh.polygons if roles.get(f.material_index) == "skin"]
+    top = _boundary(points, [list(f.vertices) for f in skin], 1.09, 1.101)
+    for category, owner, host_roles, world in objects:
+        if category == "shoes" or not owner.find_armature():
+            continue
+        legs = [_host_leg(owner.data, host_roles, world, s) for s in (1, -1)]
+        if not all(legs):
+            continue
+        seam = _boundary(world, [list(owner.data.polygons[i].vertices) for i in legs[0] | legs[1]],
+                         .86, .886)
+        panel = _leg_panels({f.index: [points[i] for i in f.vertices] for f in skin
+                             if all(sign*points[i].x > 0 for i in f.vertices)}, set(seam), limit=1.04)
+        rim = _boundary(points, [list(mesh.polygons[i].vertices) for i in panel], .89, 1.04)
+        if len(rim) < 8 or any(len(mesh.polygons[i].vertices) != 3 for i in panel):
+            continue
+        # Use a closed in-game waist even for open-panel or boot-cut donors.
+        fabric = surface(source, side, whole=True)
+        data = surface(template(), side, whole=True)
+        faces = [f for f in data.faces if any(data.vertices[i].z > HIP+.001 for i in f)]
+        data = data._replace(faces=faces)
+        if not _fit_ring([(data, faces, True)], world, seam, owner, .006):
+            continue
+        abdomen = _abdomen(owner.data, host_roles, world)
+        if len(abdomen) == 34:
+            fitted = _waist(data, owner, world, abdomen)
+        elif restored is not None and len(top) != 34:
+            # The detached suit supplied only the legs. Some inner layers
+            # have a different or split waist rim. Recover the matching
+            # abdomen from the same source as the restored legs.
+            base = _boundary(restored.vertices, restored.faces, 1.09, 1.101)
+            fitted = _stitch_waist(data, [(restored.vertices[v], restored.normals[v], restored.weights[v])
+                                          for v in base.values()])
+        else:
+            fitted = _waist(data, inner, points, top)
+        if not fitted:
+            continue
+        _relax_waist(data)
+        cloth, exposed = _split_opening(data, _leg_opening(rim, sign))
+        if not cloth or not exposed:
+            continue
+        index = material(owner.data, fabric.material, source, True)
+        mat = owner.data.materials[index]
+        shell = _weighted_piece(scene, owner, data, cloth + exposed, mat)
+        # Transfer only skin UVs. All vertices along the cut retain the
+        # shell's shared weights and normals, including when the knee bends.
+        target = shell.data
+        target.materials.append(mesh.materials[mesh.polygons[next(iter(panel))].material_index])
+        uv, xyz, triangles = [], [], []
+        for i in sorted(panel):
+            face = mesh.polygons[i]
+            triangles.append(list(range(len(xyz), len(xyz)+3)))
+            for loop in face.loop_indices:
+                xyz.append(points[mesh.loops[loop].vertex_index])
+                uv.append(Vector((*mesh.uv_layers.active.data[loop].uv, 0)))
+        bare = LegSurface("", BVHTree.FromPolygons(xyz, triangles, all_triangles=True),
+                          triangles, xyz, uv, [], [], [], 0, [])
+        coords = target.uv_layers.active.data
+        for face in target.polygons:
+            visible = face.index >= len(cloth)
+            face.material_index = int(visible)
+            if visible or fabric.material != data.material:
+                pts = [target.vertices[i].co for i in face.vertices]
+                _project(bare if visible else fabric, pts, coords, face.loop_indices, HIP,
+                         clamp=True, bridge=not visible, open_panel=fabric.top > 1.09)
+        target.update()
+        _waist_mask(target)
+        count = _hide_faces(mesh, range(len(mesh.polygons)))
+        print(f"Single tights {side}: {len(cloth)} waist, {len(exposed)} thigh, {count} hidden", flush=True)
+        return count, (target, {1: "skin"}, [v.co.copy() for v in target.vertices])
+    return None
+
+
+def _native_tights(scene, objects, inserts, selected, material, continuous):
+    """Replace both leg tubes and the folded inner layer with a continuous stocking."""
+    if len(selected) != 2 or not all(s.joined for path, s in selected.values()) or len(inserts) > 1:
         return None
+    if inserts:
+        mesh, roles, points = inserts[0]
+        inner = next(o for o in scene.objects if o.type == "MESH" and o.data == mesh)
+        top = _abdomen(mesh, roles, points)
     for category, obj, roles, world in objects:
         if category == "shoes" or not obj.find_armature():
             continue
         legs = [_host_leg(obj.data, roles, world, sign) for sign in (1, -1)]
         if not all(legs):
+            continue
+        # A split inner rim or an empty inner slot must not expose the
+        # underlying folds. Use the actual abdomen where available.
+        abdomen = _abdomen(obj.data, roles, world)
+        if len(abdomen) == 34:
+            waist = obj, world, abdomen
+        elif inserts and len(top) == 34:
+            waist = inner, points, top
+        else:
             continue
         # Use a single continuous shell for mixed pairs too. The two sides
         # then share exactly the same positions and weights at the centre.
@@ -899,31 +1189,123 @@ def _native_tights(scene, objects, inserts, selected, material, continuous):
                 yield fallback
         for path in shells():
             data = surface(path, "L", whole=True)
-            if not _waist(data, inner, points, top):
+            if obj.get("bp_station"):
+                # Keep the fitted legs: their lower edge follows the chosen
+                # shoe mask or the original sock inside the loafer.
+                faces = [f for f in data.faces if any(data.vertices[i].z > HIP+.001 for i in f)]
+                seam = _boundary(world, [list(obj.data.polygons[i].vertices) for i in legs[0] | legs[1]],
+                                 .86, .886)
+                if not _fit_ring([(data, faces, True)], world, seam, obj):
+                    continue
+                data = data._replace(faces=faces)
+            if not _waist(data, *waist):
                 continue
-            index = material(obj.data, data.material, path, True)
+            _relax_waist(data)
+            # The shell can come from the right leg or a neutral template.
+            # Bind only the two worn fabrics and track its original UVs separately.
+            left_path, left = selected["sockL"]
+            index = material(obj.data, left.material, left_path, True)
             mat = obj.data.materials[index]
             shell = _weighted_piece(scene, obj, data, data.faces, mat)
             _bisect_crotch(shell, {0: "sock"})
-            # Stay in bind space when bending or resizing. This is only
-            # consumed by the occlusion gate on plain detachable tights.
-            mask = shell.data.attributes.new("bp_stocking_waist", "FLOAT", "POINT")
-            for v in shell.data.vertices:
-                mask.data[v.index].value = min(1., max(0., (v.co.z - .885) / .045))
-            count = _hide_faces(mesh, range(len(mesh.polygons)))
-            count += _hide_faces(obj.data, legs[0] | legs[1])
+            _waist_mask(shell.data)
+            count = 0 if obj.get("bp_station") else _hide_faces(obj.data, legs[0] | legs[1])
+            if inserts:
+                count += _hide_faces(mesh, range(len(mesh.polygons)))
             print(f"Native tights: {path.stem}, {len(shell.data.polygons)} faces, {count} hidden", flush=True)
-            return obj, shell, count
+            return obj, shell, count, data.material
     return None
 
 
-def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
+def _can_bind(arm, data, faces):
+    if not arm or not faces or not len(data.weights) == len(data.normals) == len(data.vertices):
+        return False
+    return all(data.weights[i] and all(name in arm.data.bones for name, _ in data.weights[i])
+               for i in {j for f in faces for j in f})
+
+
+def _bare_toes(scene, owner, roles, world, sign, ref, cache, exe, pak, material):
+    """Use the other native foot on a mixed pair. Keep the shoe shell and its rig."""
+    from character import export_mesh_package
+    from clothing_fit import SHOE_SOCK_SLOT
+    path = cache / (ref.lstrip("/") + ".gltf")
+    if not path.is_file():
+        export_mesh_package(exe, cache, pak, ref)
+    if not path.is_file():
+        return 0
+    doc = json.loads(path.read_text(encoding="utf8"))
+    sections = []
+    for index, prim in enumerate(doc["meshes"][0]["primitives"]):
+        if "material" not in prim:
+            continue
+        name = doc["materials"][prim["material"]]["name"]
+        if SHOE_SOCK_SLOT.fullmatch(name) or re.fullmatch(r"M_CH_skin_[FM]\d{3}_bdl_(?:000|mnq)", name):
+            sections.append(index)
+    arm = owner.find_armature()
+    if len(sections) != 1 or not arm:
+        return 0
+    data = surface(path, "L" if sign > 0 else "R", section=sections[0], whole=True)
+    faces = [f for f in data.faces if all(sign * data.vertices[i].x > 0 for i in f)]
+    old = [f.index for f in owner.data.polygons if roles.get(f.material_index) in ("sock", "foot", "skin")
+           and all(sign * world[i].x > 0 for i in f.vertices)]
+    if not old or not _can_bind(arm, data, faces):
+        return 0
+    _leg_object(scene, owner, data, faces, material())
+    return _hide_faces(owner.data, old)
+
+
+def _restore_legs(scene, owner, roles, path, cache, shoe_mask, boots):
+    """Replace the old shell as a unit. Skin UVs stop at the thigh seam."""
+    import bpy
+    from paths import bind_material
+    skin = surface(path, "L", skin=True, whole=True, shoe_mask=shoe_mask)
+    # The mount outfit owns its boots through the 12-vertex calf ring.
+    bottom = .348 if boots else 0.
+    faces = [f for f in skin.faces if all(bottom <= skin.vertices[i].z <= HIP for i in f)]
+    old = [f.index for f in owner.data.polygons if roles.get(f.material_index) == "sock"]
+    arm = owner.find_armature()
+    if not old or not _can_bind(arm, skin, faces) or len(_boundary(skin.vertices, faces, .86, .886)) != 24:
+        raise ValueError("无法匹配连裤袜与原版腿部网格，请检查服装和身体 MOD")
+    mat = bpy.data.materials.new(skin.material)
+    mat.use_nodes = True
+    bind_material(cache, mat.name, path)
+    legs = _leg_object(scene, owner, skin, faces, mat)
+    print(f"Restored legs: {len(faces)} faces replacing {len(old)} tights faces", flush=True)
+    return legs, _hide_faces(owner.data, old), skin
+
+
+def _sock_hidden(objects, cuts, sign, height):
+    """An outfit such as Ripple can lose its whole ankle insert to a shoe cut."""
+    if not cuts:
+        return False
+    cut_sock = False
+    for slot, obj, roles, world in objects:
+        if slot not in ("upper", "lower"):
+            continue
+        if any(n and name.lower().endswith("_socks") for name, n in cuts.get(slot, {}).items()):
+            cut_sock = True
+        for face in obj.data.polygons:
+            role = roles.get(face.material_index)
+            if role not in ("skin", "sock", "cuff"):
+                continue
+            if any(sign * world[i].x > 0 and (role != "skin" or world[i].z <= height + .0001)
+                   for i in face.vertices):
+                return False
+    return cut_sock
+
+
+def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False, bare_foot_mesh=None,
+               detached=None, shoe_mask=0., limb_cuts=None):
     """Replace each selected side from hip through instep, preserving boot cuts and skin weights."""
     import bpy
     from paths import bind_material, material_asset
     custom = appearance.get("studio_socks", {})
     if custom.keys() - {"sockL", "sockR"}:
         raise ValueError("袜子槽位无效")
+    if detached:
+        # An untouched side still wears the costume fabric. Never modify
+        # the saved wardrobe selection when resolving the implicit side.
+        custom = {side: custom.get(side, appearance[detached]) for side in ("sockL", "sockR")}
     extend = extend_stockings(appearance)
     selected = {}
     paths = {}
@@ -933,13 +1315,17 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
             if key not in paths:
                 paths[key] = donor(key, appearance, cache, exe, pak)
             selected[slot] = paths[key], surface(paths[key], slot[-1])
-    joined = any(data.joined for _, data in selected.values())
+    joined = [slot for slot, (_, data) in selected.items() if data.joined]
+    single = joined[0] if len(joined) == 1 and not inner_replaced else None
     hidden = 0
     objects = []
     inserts = []
-    for obj in scene.objects:
+    restored = None
+    for obj in list(scene.objects):
         category = obj.get("bp_slot")
         if obj.type != "MESH" or category not in ("upper", "lower", "shoes", "underwear"):
+            continue
+        if obj.get("bp_replaced_legs"):
             continue
         if category == "underwear" and not (extend or joined):
             continue
@@ -949,11 +1335,23 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
         roles = _sections(mesh, cache)
         if not roles:
             continue
-        if category == "underwear" and joined and not inner_replaced:
+        if category == detached and "sock" in roles.values():
+            bare = donor("bdl_naked", appearance, cache, exe, pak)
+            world = [obj.matrix_world @ v.co for v in mesh.vertices]
+            for side, sign in (("sockL", 1), ("sockR", -1)):
+                if custom[side].get("parts_name") != appearance[detached]["parts_name"]:
+                    trim = _trim_faces(mesh, roles, world, sign, HIP)
+                    if trim:
+                        hidden += _hide_faces(mesh, trim)
+            obj, count, restored = _restore_legs(scene, obj, roles, bare, cache, shoe_mask,
+                                       appearance[detached]["parts_name"] == "bdu_mnt_000_00")
+            hidden += count
+            mesh, roles = obj.data, {0: "skin"}
+        if category == "underwear" and joined and not inner_replaced and not detached:
             for i, mat in enumerate(mesh.materials):
                 if mat and "_udp_" in mat.name.lower() and i not in roles:
                     roles[i] = "bridge"
-        if custom and category != "shoes":
+        if custom and category != "shoes" and not (single and category == "underwear"):
             _bisect_crotch(obj, roles)
         world = [obj.matrix_world @ v.co for v in mesh.vertices]
         if category == "underwear":
@@ -961,8 +1359,12 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
         else:
             objects.append((category, obj, roles, world))
 
+    if detached and not restored:
+        raise ValueError("未找到可独立替换的连裤袜网格，请检查服装 MOD")
     pair = None
-    for slot in ("sockL", "sockR"):
+    # Construct the waist first so a long stocking on the other side
+    # can extend to its new leg opening in either orientation.
+    for slot in (("sockR", "sockL") if single == "sockR" else ("sockL", "sockR")):
         side = slot[-1]
         sign = 1 if side == "L" else -1
         part = custom.get(slot)
@@ -991,14 +1393,22 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 index = len(mesh.materials)-1
             return index
 
-        if slot == "sockL" and joined and not inner_replaced:
+        if slot == single:
+            def template():
+                return donor("bdu_spf_002_03", appearance, cache, exe, pak)
+            waist = _single_waist(scene, objects, inserts, side, source, template, material, restored)
+            if waist:
+                count, insert = waist
+                hidden += count
+                inserts = [insert]
+        elif slot == "sockL" and len(joined) == 2 and not inner_replaced:
             def continuous():
                 from wardrobe import JOINED_SOCKS
                 if all(part.get("parts_name") in JOINED_SOCKS for part in custom.values()):
                     return donor("bdu_spf_002_03", appearance, cache, exe, pak)
             pair = _native_tights(scene, objects, inserts, selected, material, continuous)
             if pair:
-                host, shell, count = pair
+                host, shell, count, shell_uv = pair
                 hidden += count
                 objects.append(("tights", shell, {0: "sock"}, [v.co.copy() for v in shell.data.vertices]))
                 inserts.clear()
@@ -1013,12 +1423,24 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
 
         for category, obj, roles, world in objects:
             mesh = obj.data
-            if pair and obj == pair[0]:
+            if pair and obj == pair[0] and not obj.get("bp_station"):
                 changed += install(obj, _leg_details(source, side, tights=sock))
                 hidden += _hide_faces(mesh, _trim_faces(mesh, roles, world, sign, HIP))
                 continue
             smooth = []
             foot = category == "shoes"
+            if foot and bare_foot_mesh and side in bare_foot_mesh:
+                def bare_material():
+                    path = donor("bdl_naked", appearance, cache, exe, pak)
+                    name = surface(path, side, True).material
+                    return mesh.materials[material(mesh, name, path, False)]
+
+                count = _bare_toes(scene, obj, roles, world, sign, bare_foot_mesh[side],
+                                   cache, exe, pak, bare_material)
+                if count:
+                    hidden += count
+                    print(f"{slot} native bare toes: {count} sock faces replaced", flush=True)
+                    continue
             bare_foot = not part and foot and bool(custom) and "foot" in roles.values()
             if not part and not bare_foot and (not extend or foot or "sock" not in roles.values()):
                 continue
@@ -1031,7 +1453,10 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 source = donor(appearance[category]["parts_name"], appearance, cache, exe, pak)
                 sock = surface(source, side)
             height = stocking_height(sock.top, extend) if sock else 0
-            same = sock and any(mesh.materials[f.material_index].name.split('.')[0] == sock.material for f in native)
+            if category == "tights":
+                same = sock.material == shell_uv
+            else:
+                same = sock and any(mesh.materials[f.material_index].name.split('.')[0] == sock.material for f in native)
             if (not pair and key and key.startswith("bdu_") and not tights and not same and not extend
                     and not foot and obj.find_armature() and any(sock.vertices[i].z < .13 for f in sock.faces for i in f)):
                 leg = _host_leg(mesh, roles, world, sign)
@@ -1065,6 +1490,9 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 trim = _trim_faces(mesh, roles, world, sign, top)
                 if sock and height < THIGH:
                     replaced = _cuff_patch(scene, obj, world, roles, sign, sock, source, side, material, top)
+                    # A high boot can leave the entire visible sock in this
+                    # fitted patch. Those faces skip the projection loop below.
+                    changed += len(replaced)
                 # An ordinary short sock or an empty slot can also uncover a
                 # raised hem. Restore that band even without a new cuff mesh.
                 if (not replaced and height + .12 < top < HIP and "cuff" not in roles.values()
@@ -1117,6 +1545,10 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 if sign * sum(p.x for p in pts) <= 0:
                     continue
                 z = sum(p.z for p in pts) / len(pts)
+                # A tall boot may include an exposed thigh insert in the
+                # same skin material. It is not the replaceable instep.
+                if foot and role == "skin" and z > .15:
+                    continue
                 if bare_foot and role != "foot":
                     continue
                 if not part and not bare_foot and role != "skin":
@@ -1151,7 +1583,8 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 _project(data, pts, coords, face.loop_indices, height if plain_cuff else max(height, HIP),
                          fill=data is sock and (plain_cuff or (long_pair and sock.top < HIP)),
                          clamp=data is sock and ((transferred and z > height - .16) or (tights and z > HIP)),
-                         bridge=tights and data is sock and (top < HIP or category == "tights"))
+                         bridge=tights and data is sock and (top < HIP or category == "tights"),
+                         open_panel=category == "tights" and data.top > 1.09)
                 if not same and "cuff" in roles.values() and top - .16 <= z <= top + .11:
                     smooth.extend(face.loop_indices)
             if panels and inserts:
@@ -1167,6 +1600,9 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False):
                 _smooth_cuff(obj, world, smooth, skin)
             mesh.update()
         if not changed and key:
+            if sock and _sock_hidden(objects, limb_cuts, sign, stocking_height(sock.top, extend)):
+                print(f"{slot} {key}: 鞋靴已遮住可替换的袜面，保留选择", flush=True)
+                continue
             raise ValueError("当前服装没有可替换的腿部或脚背表面")
         if changed:
             print(f"{slot} {key or '-'}: {changed} faces", flush=True)

@@ -400,8 +400,8 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
         locations, mounts, part_sources = {}, {}, {}
-        inferred = {}
-        parts, packages = resolve_parts(appearance, cache, exe, pak, inferred=inferred,
+        inferred, bare_foot = {}, {}
+        parts, packages = resolve_parts(appearance, cache, exe, pak, inferred=inferred, bare_foot=bare_foot,
                                         accessory_locations=locations if accessories else None,
                                         part_sources=part_sources if MODS.detected else None)
     except (OSError, ValueError) as exc:
@@ -412,10 +412,33 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
     from clothing_fit import resolve_limb_coverage, underwear_coverage
     occupied_by = {}
-    limb_masks = resolve_limb_coverage(parts, costume_packages, cache, occupied_by=occupied_by)
+    import npc_costumes
+    modified = MODS.unindexed or any(
+        ref.partition(".")[0].lstrip("/").casefold() in MODS.owners
+        for ref in (part_sources.get("upper", ""), mesh_refs.get(parts.get("upper"), "")))
+    npc_slots = npc_costumes.replacements(appearance, parts, costume_packages, modified)
+    covered_legs = npc_costumes.original(appearance, parts, costume_packages, modified) in npc_costumes.COVERED
+    limb_masks = resolve_limb_coverage(parts, costume_packages, cache, occupied_by=occupied_by,
+                                       replace=npc_slots)
     limb_cuts = {}
     occupied = sorted((COSTUME & packages.keys()) - costume_packages.keys())
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
+    if "underwear" in npc_slots:
+        replacement, omit_inner_mesh = None, False
+    # Only mask original skin if that limb isn't being rebuilt from the
+    # base body. The replacement receives the same mask during fitting.
+    original_glove_mask = limb_masks["gloves"]
+    if "gloves" in npc_slots and npc_costumes.outfit(appearance) != npc_costumes.FARM:
+        original_glove_mask = 0.
+    from wardrobe_fit import detached_tights
+    detached = detached_tights(appearance)
+    if (detached and replacement and costume_packages.get(detached) == replacement
+            and parts.get(detached) == "SK_CH_F000_" + appearance[detached]["parts_name"]
+            and "underwear" in parts):
+        # The CP owns the inner slot only while its hip shell is worn.
+        replacement, omit_inner_mesh = None, False
+    else:
+        detached = None
     inner_mesh = None
     if omit_inner_mesh:
         inner_mesh = parts.pop("underwear", None)
@@ -476,7 +499,8 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         mod_bindings = {}
         imported = import_part(asset, slot, rebuilding_face=rebuilding_face,
                                mod_bindings=mod_bindings, export=export_texture,
-                               glove_mask=limb_masks["gloves"], shoe_mask=limb_masks["shoes"],
+                               glove_mask=original_glove_mask,
+                               shoe_mask=0 if "shoes" in npc_slots else limb_masks["shoes"],
                                outer_parts=parts,
                                cuts=limb_cuts.setdefault(slot, {}) if slot in ("upper", "lower") else None,
                                glove_upper=parts.get("upper") if slot == "gloves" else None)
@@ -630,12 +654,14 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
 
     from clothing_fit import bind_shoe_stockings
     custom_socks = appearance.get("studio_socks")
-    old_trim = 0
-    if custom_socks or appearance.get("studio_extend_socks"):
+    old_trim = npc_costumes.fit(bpy.context.scene, appearance, npc_slots, limb_masks, cache, exe, pak) if npc_slots else 0
+    if not covered_legs and (custom_socks or appearance.get("studio_extend_socks")):
         from wardrobe_fit import dress_legs
         if custom_socks:
-            bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
-        old_trim = dress_legs(bpy.context.scene, appearance, cache, exe, pak, inner_replaced=bool(replacement))
+            bind_shoe_stockings(bpy.context.scene, costume_packages, cache, shoe=parts.get("shoes"))
+        old_trim += dress_legs(bpy.context.scene, appearance, cache, exe, pak,
+                              inner_replaced=bool(replacement), bare_foot_mesh=bare_foot,
+                              detached=detached, shoe_mask=limb_masks["shoes"], limb_cuts=limb_cuts)
     restore_materials(export_texture, skin_mask_space=skin_mask_space)
     from save_colors import apply_colors
     from lash_mask import apply as cut_lashes
@@ -661,7 +687,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         duplicate_legs = covered_leg_skin(bpy.context.scene)
     covered_socks = covered_stockings(bpy.context.scene, limb_cuts)
     if not custom_socks:
-        bind_shoe_stockings(bpy.context.scene, costume_packages, cache)
+        bind_shoe_stockings(bpy.context.scene, costume_packages, cache, shoe=parts.get("shoes"))
     covered_cloth = covered_underwear(bpy.context.scene, replacement)
     from skin_boundaries import align_face_seams, smooth_body_seams
     smooth_body_seams(bpy.context.scene)
@@ -726,6 +752,8 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         hidden = {target: owner for owner, targets in occupied_by.items() for target in targets}
         if omit_inner_mesh:
             hidden["underwear"] = next(k for k, cp in costume_packages.items() if cp == replacement)
+        if covered_legs:
+            hidden.update(Sock="upper", sockL="upper", sockR="upper")
         body["bp_room_occupied"] = json.dumps(hidden)
         return body
     controls = add_pose_controls(body)

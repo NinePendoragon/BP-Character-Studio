@@ -226,6 +226,12 @@ def fit_boot_colliders(asset, colliders, shoes):
         hull["r" + low] = float(np.clip(np.quantile(needed, .99), ra, 1.30 * ra))
 
 
+def collapsed_triangles(xyz, triangles):
+    """Find triangles Unity drops because two corners have identical positions."""
+    a, b, c = xyz[triangles].transpose(1, 0, 2)
+    return (a == b).all(axis=1) | (a == c).all(axis=1) | (b == c).all(axis=1)
+
+
 def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None):
     import bmesh
     import bpy
@@ -262,6 +268,21 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
         selected = [p.index for p in mesh.polygons if any(allowed[i] > 1e-7 for i in p.vertices)]
         if not selected:
             continue
+        # SPF pleats contain coincident corners with different UVs. Drop
+        # just the collapsed triangles before sampling contacts and counting
+        # faces. Don't weld UV seams or discard tiny, valid trim triangles.
+        triangles = [i for i in selected if len(mesh.polygons[i].vertices) == 3]
+        collapsed = set()
+        if triangles:
+            positions = np.empty((len(mesh.vertices), 3), np.float32)
+            mesh.vertices.foreach_get("co", positions.ravel())
+            indices = np.array([mesh.polygons[i].vertices[:] for i in triangles])
+            collapsed = {triangles[i] for i in np.flatnonzero(collapsed_triangles(positions, indices))}
+        if collapsed:
+            selected = [i for i in selected if i not in collapsed]
+            print(f"VRC 布料 {sim['bp_clothing_asset']} 排除 {len(collapsed)} 个重合顶点退化面")
+            if not selected:
+                continue
         # All colour was baked before separating. Carry limits through UV splits
         # using a point attribute, then give only this renderer a coefficient UV.
         attr = mesh.attributes.new("bp_vrc_cloth_limit", "FLOAT", "POINT")
@@ -288,7 +309,9 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
         edit.faces.ensure_lookup_table()
         for i in selected:
             edit.faces[i].select_set(True)
-        bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
+        if collapsed:
+            bmesh.ops.delete(edit, geom=[edit.faces[i] for i in collapsed], context="FACES")
+        bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=bool(collapsed))
         bpy.ops.mesh.separate(type="SELECTED")
         bpy.ops.object.mode_set(mode="OBJECT")
         cloth, = set(bpy.context.scene.objects) - previous
@@ -340,7 +363,7 @@ def move_cloth_sections(body, obj, rig, stage, select, rename, shoe_points=None)
         fit_boot_colliders(sim["bp_clothing_asset"], colliders, shoe_points)
         records.append(dict(renderer=cloth.name, asset=sim["bp_clothing_asset"], nativeParticles=len(limits),
                             nativePinned=int(sum(limits==0)), faces=len(selected), maxDistance=float(max(distances)),
-                            anchoredPanels=panels, addedPins=pins,
+                            anchoredPanels=panels, addedPins=pins, collapsedFaces=len(collapsed),
                             coefficientVersion=3, limitUV=5 if has_detail else 2, useBackstop=backstop is not None,
                             linearDrag=float(np.mean(config.get("LinearDrag",(0.,0.,0.)))),
                             selfDistance=config.get("SelfCollisionRadius", 0.) * .01 * scale,

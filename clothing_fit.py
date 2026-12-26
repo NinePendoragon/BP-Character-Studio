@@ -39,7 +39,7 @@ def glove_opacity_mask(package, cache):
     return equipment_opacity_mask(package, cache)
 
 
-def resolve_limb_coverage(parts, packages, cache, *, occupied_by=None):
+def resolve_limb_coverage(parts, packages, cache, *, occupied_by=None, replace=()):
     """Resolve SubLocation before using the remaining equipment's masks."""
     for owner, targets in (("upper", ("lower", "gloves", "shoes", "underwear_upper")),
                            ("lower", ("gloves", "shoes"))):
@@ -50,6 +50,8 @@ def resolve_limb_coverage(parts, packages, cache, *, occupied_by=None):
             continue
         occupied = occupied_locations(asset)
         claimed = {slot for slot in targets if slot.title().replace("_", "") in occupied}
+        if owner == "upper":
+            claimed.difference_update(replace)
         if occupied_by is not None:
             occupied_by[owner] = claimed
         for slot in targets:
@@ -276,28 +278,35 @@ def filter_limb_faces(model, binary, *, glove_mask=0., shoe_mask=0., cuts=None, 
     return removed, empty
 
 
-def bind_shoe_stockings(scene, packages, cache):
-    """Use the equipped garment's stocking material on authored shoe sock sections."""
+def bind_shoe_stockings(scene, packages, cache, *, shoe=None):
+    """Share active hosiery or the character's leg skin with replaceable shoe sections."""
     from part_presets import names_from_header
-    from player_parts import properties
+    from player_parts import properties, uses_stocking_foot
     from paths import warn
 
     targets = []
     sources = {"lower": {}, "upper": {}}
+    skin, inner_skin = {}, {}
     for obj in scene.objects:
         slot = obj.get("bp_slot")
-        if obj.type != "MESH" or slot not in ("lower", "upper", "shoes"):
+        if obj.type != "MESH" or slot not in ("lower", "upper", "shoes", "underwear"):
             continue
         for index, mat in enumerate(obj.data.materials):
             if mat is None:
                 continue
             if slot == "shoes":
-                if SHOE_SOCK_SLOT.fullmatch(mat.name):
+                # Komachi 04 uses the skin slot even on its closed sock toes.
+                original = mat.name.split(".")[0]
+                if (SHOE_SOCK_SLOT.fullmatch(original)
+                        or (shoe == "SK_CH_F000_sho_jpn_003_04_A" and original == "M_CH_skin_F000_bdl_000")
+                        or (shoe == "SK_CH_F000_sho_mnq_socks" and original == "M_CH_skin_F000_bdl_mnq_socks")):
                     targets.append((obj.data, index))
             else:
                 name = re.sub(r"\.\d{3,}$", "", mat.name).lower()
-                if name.endswith("_socks"):
+                if slot in sources and name.endswith("_socks"):
                     sources[slot].setdefault(name, mat)
+                elif re.fullmatch(r"m_ch_skin_[fm]\d{3}_bdl_000", name):
+                    (inner_skin if slot == "underwear" else skin).setdefault(name, mat)
     if not targets:
         return
     for slot, materials in sources.items():
@@ -307,7 +316,7 @@ def bind_shoe_stockings(scene, packages, cache):
         if asset is None:
             continue
         fields, _ = properties(names_from_header(asset.read_bytes()), asset.with_suffix(".uexp").read_bytes())
-        if fields.get("bIsUsingSocksMaterial") != ("BoolProperty", b"\x01"):
+        if not uses_stocking_foot(packages[slot], fields):
             continue
         if len(materials) != 1:
             warn(f"{packages[slot]} 有多个袜子材质，无法确定脚背应使用哪一个")
@@ -317,6 +326,18 @@ def bind_shoe_stockings(scene, packages, cache):
             mesh.materials[index] = material
         print(f"脚背袜面使用 {packages[slot]} 的长袜材质 {material.name}", flush=True)
         return
+
+    # A sandal or short boot can use the same replaceable slot for bare
+    # toes. Its placeholder has an authored tan, unrelated to saved skin.
+    for mesh, index in targets:
+        name = mesh.materials[index].name
+        if not SHOE_SOCK_SLOT.fullmatch(name):
+            continue
+        body = name.split("_")[2].lower()
+        key = f"m_ch_skin_{body}_bdl_000"
+        material = skin.get(key) or inner_skin.get(key)
+        if material:
+            mesh.materials[index] = material
 
 
 def _smoothstep(value):

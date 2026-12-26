@@ -4,7 +4,7 @@
 
 把《蓝色协议》的本地角色存档导出为可编辑的 Blender 模型。每个角色都有独立的 `.blend` 文件，包含网格、骨架、材质和贴图。你可以在导出前试衣、染色，也可以加入游戏动作，或生成 VRChat PC 试穿包。
 
-**[下载 Windows x64 稳定版 v0.1.19](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.19/BP-Character-Studio-v0.1.19.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
+**[下载 Windows x64 稳定版 v0.1.20](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.20/BP-Character-Studio-v0.1.20.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
 
 ## 第一次导出
 
@@ -57,6 +57,8 @@
 - 「头部与视线」可以转头、抬头、低头、歪头，也可以单独调整双眼注视方向。头部和视线可分别复位，只影响预览和照片。
 - 选择动作会循环播放。「表情随动作」按游戏记录切换眉眼和嘴型，没有记录时保持默认表情。也可以手动指定表情。单独选表情时会在默认和所选表情之间循环。
 - 拖动进度条即可暂停并定格，点左右的逐帧按钮微调。数字显示当前帧和总帧数。「衔接」表示为循环补的过渡帧。实时预览不可用时仍可手动选帧。
+- 「画幅」可选原画幅、3:4、2:3、9:16、1:1、4:3、3:2 和 16:9。切换时会同步更新预览和 PNG 尺寸。
+- Walk、WalkL、WalkR 在试衣间原地踏步。
 - 拍照时可选灯光、背景图或透明背景。动作按需从本机游戏文件读取。点「拍照 PNG」保存到 `output/photos`，只拍主画面。快速模式使用预览贴图，高清模式首次会重建完整贴图。拍照设置不写入存档、模型或 VRChat 包。 嘴型默认随表情。想看上下两排牙，选「张嘴 · 露齿」，保留当前眉眼。
 - 满意后点「另存 .blend」或「导出 VRChat」。试衣间根据外观数据重建角色，原存档和模型会保留。手工编辑过的网格、节点和动作不会带入新模型。
 - 替换服装或发型时，把兼容的 `.pak` 放入 `Paks\~mods`，勾选「启用 MOD」，刷新后从存档重新导出穿戴对应部件的角色。要恢复原版外观，关闭该选项后重导。

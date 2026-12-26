@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 // Local, session-specific transport shared with wardrobe_turn.py. Only the
 // newest camera state is relevant. Blender never has to drain an input queue.
 public sealed class WardrobeTurn : IDisposable {
-    const int Header = 128, Main = 574*756*4, Detail = 256*256*4;
+    const int Header = 160, Main = 574*756*4, Detail = 256*256*4;
     readonly MemoryMappedFile file;
     readonly MemoryMappedViewAccessor map;
     readonly EventWaitHandle wake;
@@ -76,10 +76,28 @@ public sealed class WardrobeTurn : IDisposable {
     }
     public void Notify() { wake.Set(); }
 
+    public BitmapSource Framing(int width, int height) {
+        if (width <= 0 || height <= 0 || (long)width*height > Main/4)
+            throw new ArgumentOutOfRangeException("width");
+        if (images[0].PixelWidth != width || images[0].PixelHeight != height) {
+            images[0] = new WriteableBitmap(width,height,96,96,PixelFormats.Bgra32,null);
+            // A rapid round trip can coalesce into no camera change in Blender.
+            // Let Present reuse the current matching page in that case.
+            seen[0] = 0;
+        }
+        map.Write(0, ++request);
+        Thread.MemoryBarrier();
+        map.Write(128,width);
+        map.Write(132,height);
+        Thread.MemoryBarrier();
+        map.Write(0, ++request);
+        Notify();
+        return images[0];
+    }
+
     public void Aim(double yaw, double pitch, double roll, double x, double y) {
         map.Write(0, ++request);
         Thread.MemoryBarrier();
-        // The last twenty bytes of the existing 128-byte header.
         map.Write(108, (float)yaw);
         map.Write(112, (float)pitch);
         map.Write(116, (float)roll);
@@ -120,7 +138,13 @@ public sealed class WardrobeTurn : IDisposable {
             int address = offsets[i] + (version & 1)*bytes;
             // The view spans the entire mapping, starting at offset zero.
             Thread.MemoryBarrier();
-            Marshal.Copy(IntPtr.Add(map.SafeMemoryMappedViewHandle.DangerousGetHandle(),address),scratch,0,bytes);
+            // A previous aspect can still be in flight. Its row stride may
+            // differ even if it has exactly the same number of pixels.
+            int format = 144 + 8*(version & 1);
+            if (i == 0 && (map.ReadInt32(format) != image.PixelWidth ||
+                           map.ReadInt32(format+4) != image.PixelHeight)) continue;
+            Marshal.Copy(IntPtr.Add(map.SafeMemoryMappedViewHandle.DangerousGetHandle(),address),
+                         scratch,0,image.PixelWidth*image.PixelHeight*4);
             Thread.MemoryBarrier();
             int sample = map.ReadInt32(100+4*(version & 1));
             if (version != map.ReadInt32(64+4*i)) continue;

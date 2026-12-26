@@ -16,7 +16,7 @@ internal static class BPGarmentPhysics
         public string asset, status;
         public int sourceParticles, particles, fixedParticles, collisionShapes, selfContactParticles, backstopParticles;
         public float maximumDistanceMeters, selfDistanceMeters;
-        public int limitedParticles, alignedSeamVertices;
+        public int limitedParticles, alignedSeamVertices, removedLiningFaces;
         public float contourClearance;
         public bool denseCoat, localMotion;
     }
@@ -260,6 +260,91 @@ internal static class BPGarmentPhysics
         if (result.contourClearance > 0) skin.sharedMaterials = materials;
     }
 
+    // Ripple and Bach share this cage. Both scalloped hems have a second
+    // copy facing inward. Unity Cloth welds the two and sums their opposite
+    // normals, producing unstable lighting even when the avatar stands still.
+    static Mesh RipplePanel(SkinnedMeshRenderer skin, Garment g, Result result)
+    {
+        var source = skin.sharedMesh;
+        if (g.asset != "SK_CH_F000_bdu_R01_001_01_Clothing_0" ||
+            g.nativeParticles != 256 || g.nativePinned != 128 || g.faces != 5502 ||
+            source.subMeshCount != 1 || !skin.sharedMaterial || !skin.sharedMaterial.HasProperty("_BPPanelCull"))
+            return source;
+
+        var vertices = source.vertices;
+        var positions = new Dictionary<Vector3, int>();
+        var ids = new int[vertices.Length];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (!positions.TryGetValue(vertices[i], out var id))
+                positions[vertices[i]] = id = positions.Count;
+            ids[i] = id;
+        }
+        var faces = source.triangles;
+        var seen = new Dictionary<(int, int, int), int>();
+        var remove = new HashSet<int>();
+        for (int i = 0; i < faces.Length; i += 3)
+        {
+            int a = ids[faces[i]], b = ids[faces[i+1]], c = ids[faces[i+2]];
+            if (b < a && b < c) (a, b, c) = (b, c, a);
+            else if (c < a && c < b) (a, b, c) = (c, a, b);
+            if (!seen.TryGetValue((a, c, b), out int other))
+            {
+                seen[(a, b, c)] = i;
+                continue;
+            }
+            Vector3 p = vertices[faces[i]];
+            var normal = Vector3.Cross(vertices[faces[i+1]] - p, vertices[faces[i+2]] - p);
+            remove.Add(skin.transform.TransformDirection(normal).y > 0 ? other : i);
+        }
+        if (remove.Count != 1136) return source;
+        // Follow the inside of each ruffle through its short return at
+        // the upper edge. The original render indices keep the two layers
+        // separate there, even though Cloth joins them by position.
+        var inside = new HashSet<int>();
+        foreach (var i in remove)
+            for (int j = 0; j < 3; j++) inside.Add(faces[i+j]);
+        int previous;
+        do
+        {
+            previous = remove.Count;
+            for (int i = 0; i < faces.Length; i += 3)
+            {
+                if (remove.Contains(i) || !(inside.Contains(faces[i]) ||
+                    inside.Contains(faces[i+1]) || inside.Contains(faces[i+2]))) continue;
+                remove.Add(i);
+                for (int j = 0; j < 3; j++) inside.Add(faces[i+j]);
+            }
+        } while (remove.Count != previous);
+        // The two original lining strips have 700 and 704 triangles.
+        // A modified mesh with welded render indices may reach the outside.
+        if (remove.Count > 1404) return source;
+        var panel = UnityEngine.Object.Instantiate(source);
+        panel.name = source.name;
+        panel.triangles = faces.Where((_, i) => !remove.Contains(i - i % 3)).ToArray();
+        result.removedLiningFaces = remove.Count;
+        return panel;
+    }
+
+    static void FitRipple(SkinnedMeshRenderer skin, Cloth cloth, string dir, Result result)
+    {
+        var material = new Material(skin.sharedMaterial);
+        material.SetFloat("_BPPanelCull", 0);
+        result.contourClearance = .025f * skin.sharedMesh.bounds.size.magnitude;
+        material.SetFloat("_ClothContourDepth", result.contourClearance);
+        BPAvatarBuilder.SaveMaterial(material, dir, "RippleHem", "涟漪裙摆");
+        skin.sharedMaterial = material;
+
+        // The ribbon loops move with the two short flounces. Preserve the
+        // painted gradient and pins, with less slack than the long coat.
+        var limits = cloth.coefficients;
+        for (int i = 0; i < limits.Length; i++) limits[i].maxDistance *= .20f;
+        cloth.coefficients = limits;
+        cloth.stretchingStiffness = cloth.bendingStiffness = 1f;
+        cloth.clothSolverFrequency = cloth.stiffnessFrequency = 500f;
+        cloth.externalAcceleration = -.5f * Physics.gravity;
+    }
+
     static bool Winter(Garment g) => BPWinterHem.Supports(g.asset, g.nativeParticles, g.faces);
 
     [MenuItem("Tools/BP Character Studio/修复冬装衣摆 R3")]
@@ -357,11 +442,8 @@ internal static class BPGarmentPhysics
             }
             var originalMesh = mesh;
             bool edel = Edel(garment);
-            if (edel)
-            {
-                mesh = AlignEdelSeam(mesh, result);
-                if (mesh != originalMesh) skin.sharedMesh = mesh;
-            }
+            mesh = edel ? AlignEdelSeam(mesh, result) : RipplePanel(skin, garment, result);
+            if (mesh != originalMesh) skin.sharedMesh = mesh;
             var baked = new Mesh();
             Vector3[] neutral;
             try { skin.BakeMesh(baked, false); neutral = baked.vertices; }
@@ -392,7 +474,7 @@ internal static class BPGarmentPhysics
                 {
                     skin.sharedMesh = originalMesh;
                     UnityEngine.Object.DestroyImmediate(mesh);
-                    result.alignedSeamVertices = 0;
+                    result.alignedSeamVertices = result.removedLiningFaces = 0;
                 }
                 result.status = "solver positions did not match the imported surface";
                 Debug.LogWarning("Unity 未匹配到布料粒子，保留蒙皮服装：" + garment.asset);
@@ -442,11 +524,13 @@ internal static class BPGarmentPhysics
                 coefficients = cloth.coefficients;
                 result.selfDistanceMeters = cloth.selfCollisionDistance;
             }
-            if (edel)
+            if (mesh != originalMesh && AssetDatabase.Contains(originalMesh))
+                AssetDatabase.CreateAsset(mesh, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + mesh.name + ".asset"));
+            if (edel) FitEdel(skin, cloth, dir, result);
+            if (result.removedLiningFaces > 0)
             {
-                if (mesh != originalMesh && AssetDatabase.Contains(originalMesh))
-                    AssetDatabase.CreateAsset(mesh, AssetDatabase.GenerateUniqueAssetPath(dir + "/" + mesh.name + ".asset"));
-                FitEdel(skin, cloth, dir, result);
+                FitRipple(skin, cloth, dir, result);
+                coefficients = cloth.coefficients;
             }
             result.particles = particles.Length;
             result.fixedParticles = coefficients.Count(c => c.maxDistance == 0);

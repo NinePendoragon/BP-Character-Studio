@@ -76,6 +76,38 @@ class LimbCoverageTests(unittest.TestCase):
         self.assertEqual(parts, dict(upper="dress", underwear="bottom"))
         self.assertNotIn("underwear_upper", packages)
 
+    def test_station_uniform_rebuilds_inner_without_unlocking_latent_gloves(self):
+        from npc_costumes import replacements
+        from wardrobe import compose, item
+        for key in ("bdu_lqd_001_01", "bdu_npc_lqd_01"):
+            a = dict(gender=1, upper=item(key), gloves=item("glv_naked"), shoes=item("sho_naked"))
+            parts = dict(upper="SK_CH_F000_" + key, underwear="inner", gloves="hand", shoes="foot")
+            cp = {"upper": "CP_CH_F000_" + key}
+            self.assertEqual(replacements(a, parts, cp, False), {"underwear"})
+            changed = compose(a, {"shoes": item("")}, {}, set())
+            self.assertEqual(replacements(changed, parts, cp, False), {"underwear", "shoes"})
+            self.assertNotIn("studio_replace", a["shoes"])
+            self.assertFalse(replacements(changed, parts, cp, True))
+            self.assertFalse(replacements(changed, dict(parts, upper="other"), cp, False))
+
+    def test_only_explicitly_replaced_limbs_keep_their_own_mask(self):
+        parts = dict(upper="dress", gloves="hand", shoes="foot", lower="legs")
+        packages = dict(parts)
+        owners = {}
+        with patch("clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
+             patch("clothing_fit.occupied_locations", return_value={"Gloves", "Shoes", "Lower"}), \
+             patch("clothing_fit.equipment_opacity_mask", return_value=.4):
+            masks = resolve_limb_coverage(parts, packages, Path("."), occupied_by=owners, replace={"shoes"})
+        self.assertEqual(parts, {"upper": "dress", "shoes": "foot"})
+        self.assertEqual(owners, {"upper": {"lower", "gloves"}})
+        self.assertEqual(masks, {"gloves": 0., "shoes": .4})
+
+    def test_caravan_boot_is_not_a_removable_sock_decoration(self):
+        from wardrobe_fit import _trim_faces
+        mesh = SimpleNamespace(materials=[SimpleNamespace(name="M_CH_F000_bdl_mnt_000_00.001")],
+                               polygons=[SimpleNamespace(material_index=0)])
+        self.assertEqual(_trim_faces(mesh, {0: "trim"}, [], 1, 1.08), set())
+
     def test_only_the_split_cloth_boundary_moves(self):
         from clothing_fit import inset_rims
         angle=np.arange(8)*np.pi/4

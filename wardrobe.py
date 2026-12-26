@@ -475,6 +475,10 @@ def compose(original, changes, categories, allowed):
             a[slot] = dict(a[slot], parts_name=key)
         else:
             a[slot] = part
+    from npc_costumes import ARMS, BOOTS, outfit
+    for slot, suits in (("shoes", BOOTS), ("gloves", ARMS)):
+        if slot in changes and outfit(a) in suits:
+            a[slot]["studio_replace"] = True
     if "underwear" in changes:
         # Discard stale overrides from older split selections. base_layers
         # derives the top from the set only when the outfit needs its torso.
@@ -564,9 +568,10 @@ def set_light(scene, light, heading=0):
         settings.curve_mapping.update()
 
 
-def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0):
+def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0,
+            aspect=""):
     import bpy
-    from wardrobe_turn import camera_distance, neutral_frame, orbit
+    from wardrobe_turn import FORMATS, camera_distance, neutral_frame, orbit
     scene = bpy.context.scene
     if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
         scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
@@ -575,7 +580,10 @@ def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None
         camera = bpy.data.objects.new("Fitting", bpy.data.cameras.new("Fitting"))
         scene.collection.objects.link(camera)
         scene.camera = camera
+    width, height = FORMATS[aspect]
     camera.data.type = "ORTHO"
+    camera.data.sensor_fit = "VERTICAL"
+    camera.data.shift_x = camera.data.shift_y = 0
     if not (.5 <= zoom <= 5 and all(-2 <= v <= 2 for v in pan) and -180 <= angle <= 180
             and -180 <= heading <= 180 and -87 <= pitch <= 82):
         raise ValueError("相机参数超出范围")
@@ -589,7 +597,8 @@ def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None
     scene.render.image_settings.color_mode = 'RGBA'
     scene.render.film_transparent = True
     scene.render.resolution_percentage = 100
-    scene.render.resolution_x, scene.render.resolution_y = 574 * scale, 756 * scale
+    scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1
+    scene.render.resolution_x, scene.render.resolution_y = width * scale, height * scale
     scene.eevee.taa_render_samples = {1: 4, 2: 8, 3: 16}[scale]
     scene.render.use_high_quality_normals = True
     scene.render.filepath = str(dest)
@@ -649,6 +658,7 @@ def worker(source, folder, index, digest, language, live=None):
     os.environ.update(BP_ACCESSORIES="1", BP_EXPORT_VRC="0", BP_GAME_ACTIONS="0")
     from save_colors import refresh_fabric
     from wardrobe_pose import PhotoPose, expressions, motion_index, MOUTH_NAMES
+    from wardrobe_turn import FORMATS
     faces, weights = expressions(language)
     motions, packages = {}, {}
     recipes = {}
@@ -661,6 +671,7 @@ def worker(source, folder, index, digest, language, live=None):
         allowed = {(i["slot"], i["key"], i["material"]) for i in data["items"]}
         allowed.update(("sock"+side, key, 0) for side in SIDES for key in data["attached"])
         allowed.update((k, v["parts_name"], v.get("parts_material_id", 0)) for k, v in data["current"].items())
+        data["formats"] = [dict(name=k, width=w, height=h) for k, (w, h) in FORMATS.items()]
         data["faces"] = faces
         data["mouths"] = {key: names[language] for key, names in MOUTH_NAMES.items()}
         (folder/"catalog.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
@@ -706,6 +717,7 @@ def worker(source, folder, index, digest, language, live=None):
                     raise ValueError("未知的嘴型")
                 state = (packages[take] if take else "", face, mouth)
                 camera = {k: float(request[k]) for k in ("pitch", "heading") if k in request}
+                camera["aspect"] = request.get("aspect", "")
                 photo = action == "photo"
                 hd = photo and request.get("hd", True)
                 # Keep the full-resolution scene between shutter presses, including

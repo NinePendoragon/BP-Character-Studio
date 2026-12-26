@@ -105,7 +105,7 @@ def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, 
                 axis_forward="-Z", axis_up="Y")
             if "FINISHED" not in result:
                 raise RuntimeError(f"无法生成动作 {file.name}")
-            file.rename(output)
+            file.replace(output)  # Windows rename refuses to overwrite a previous wardrobe bake.
             store(fbx_entry, output)
             if not cached:
                 try:
@@ -290,7 +290,11 @@ def pack_scene(stage, target, model_name, digest, *, limb_coverage=None, fixed_g
     garments = read(stage / "Garments.json")["garments"] if (stage / "Garments.json").is_file() else []
     chains = read(stage / "GarmentChains.json")["chains"] if (stage / "GarmentChains.json").is_file() else []
     ink = read(stage / "SurfaceInk.json")["materials"] if (stage / "SurfaceInk.json").is_file() else []
-    if (stage / "FaceNormals.json").is_file() and any(row.get("nativeChannels") for row in ink):
+    if any(g.get("collapsedFaces") or g.get("asset") == "SK_CH_F000_bdu_R01_001_01_Clothing_0"
+           for g in garments):
+        # Older imports retain the original cloth topology or an incomplete build.
+        surface = "surface30"
+    elif (stage / "FaceNormals.json").is_file() and any(row.get("nativeChannels") for row in ink):
         # A saved scene can retain the mesh copy with an isolated face marker.
         surface = "surface29"
     elif any(row.get("nativeChannels") for row in ink):

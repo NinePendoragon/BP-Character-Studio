@@ -1,4 +1,4 @@
-BP Character Studio v0.1.19 · Windows x64
+BP Character Studio v0.1.20 · Windows x64
 
 快速开始
 1. 完整解压 ZIP，运行 BP-Character-Studio.exe。右上角可切换简体中文、日语和英语。
@@ -8,6 +8,8 @@ BP Character Studio v0.1.19 · Windows x64
 
 试衣与拍照
 打开「试衣与染色」，左键环绕，右键平移，滚轮缩放。「头部与视线」可调整头部角度和双眼注视方向。
+「画幅」可选原画幅、3:4、2:3、9:16、1:1、4:3、3:2 和 16:9。切换时会同步更新预览和 PNG 尺寸。
+Walk、WalkL、WalkR 在试衣间原地踏步。
 选择动作或表情后，拖动进度条定格，逐帧调整，再点击「拍照 PNG」。照片保存在 output/photos。
 
 可选插件

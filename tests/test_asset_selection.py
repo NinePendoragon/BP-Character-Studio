@@ -56,6 +56,54 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertEqual(torso_slot(meshes), "underwear_upper")
         self.assertEqual(torso_slot(dict(meshes, upper="SK_CH_F000_bdu_wnt_001_05")), "upper")
 
+    def test_default_inner_set_fills_hip_mesh_without_changing_save(self):
+        from copy import deepcopy
+        from player_parts import base_layers
+        rows = {"udu_cmn_000_00": ("UnderwearUpper", {"F000": "top"}),
+                "udp_cmn_000_00": ("Underwear", {"F000": "hips"}),
+                "bdl_naked": ("Lower", {"F000": "legs"})}
+        for suffix in ("naked", "aaa_naked"):
+            bare = dict(gender=1, body_type=8, upper=dict(parts_name="bdu_" + suffix),
+                        lower=dict(parts_name="bdl_" + suffix))
+            for fields in ({}, {"underwear": None}, {"underwear": {}},
+                           {"underwear": {"parts_name": ""}}, {"underwear": {"parts_name": "None"}}):
+                source = dict(bare, **fields)
+                original = deepcopy(source)
+                layers = base_layers(source, rows)
+                self.assertEqual(source, original)
+                self.assertEqual(saved_packages(rows, layers, ["underwear", "underwear_upper"]),
+                                 {"underwear": "hips", "underwear_upper": "top"})
+                self.assertIs(base_layers(layers, rows), layers)
+        bare.pop("lower")
+        self.assertEqual(base_layers(bare, rows)["lower"]["parts_name"], "bdl_naked")
+
+    def test_inner_top_alone_restores_matching_bottom_and_dye(self):
+        from player_parts import base_layers
+        rows = {"udu_vst_001_01": ("UnderwearUpper", {"F000": "upper"}),
+                "udp_vst_001_01": ("Underwear", {"F000": "bottom"}),
+                "udp_cmn_000_00": ("Underwear", {"F000": "default"})}
+        top = dict(parts_name="udu_vst_001_01", parts_color_id=3, parts_material_id=1)
+        bare = dict(gender=1, upper=dict(parts_name="bdu_naked"), lower=dict(parts_name="bdl_naked"))
+        for field in ("underwear", "underwear_upper"):
+            layers = base_layers(dict(bare, **{field: top}), rows)
+            self.assertEqual(layers["underwear_upper"], top)
+            self.assertEqual(layers["underwear"], dict(top, parts_name="udp_vst_001_01"))
+        rows["udp_vst_001_01"] = ("Underwear", {"M000": "unavailable"})
+        self.assertEqual(base_layers(dict(bare, underwear_upper=top), rows)["underwear"],
+                         {"parts_name": "udp_cmn_000_00"})
+
+    def test_default_hip_fallback_preserves_other_outfits_and_selected_bottom(self):
+        from player_parts import base_layers
+        rows = {"udp_cmn_000_00": ("Underwear", {"F000": "hips"})}
+        bare = dict(gender=1, upper=dict(parts_name="bdu_naked"), lower=dict(parts_name="bdl_naked"),
+                    underwear_upper=dict(parts_name="udu_cmn_000_00"))
+        for fields in (dict(gender=0), dict(upper=dict(parts_name="bdu_spf_002_03")),
+                       dict(lower=dict(parts_name="bdl_wnt_001_05")),
+                       dict(underwear=dict(parts_name="udp_vst_001_01")),
+                       dict(underwear=dict(parts_name="udw_vst_001_01"))):
+            source = dict(bare, **fields)
+            self.assertIs(base_layers(source, rows), source)
+
     def test_selected_character_keeps_its_number_and_skips_other_exports(self):
         import hashlib
         import json
@@ -198,6 +246,12 @@ class AssetSelectionTests(unittest.TestCase):
         full_dress.uses_socks = True
         self.assertEqual(outfit_mesh("shoes", shoes, {"upper":full_dress}, locations, False), socks)
 
+    def test_winter_tights_continue_to_the_bare_foot_despite_missing_cp_flag(self):
+        from player_parts import uses_stocking_foot
+        for code in ("02", "05"):
+            self.assertTrue(uses_stocking_foot("CP_CH_F000_bdl_wnt_001_" + code, {}))
+        self.assertFalse(uses_stocking_foot("CP_CH_F000_bdl_wnt_001_03", {}))
+
     def test_only_verified_heel_variants_switch_and_explicit_rules_win(self):
         lower = Part(("legs",), (), 0, -1, -1, [], uses_socks=True)
         for code in ("02", "05", "99"):
@@ -209,6 +263,34 @@ class AssetSelectionTests(unittest.TestCase):
             shoes.coordinates = [("Lower", "CP_Override", 0)]
             self.assertEqual(outfit_mesh("shoes", shoes, {"lower":lower},
                                          {"Lower":"CP_Override"}, False), base)
+
+    def test_single_stocking_uses_the_bare_companion_only_on_the_other_side(self):
+        foot = "/Game/Shoes/SK_CH_F000_sho_"
+        for name, suffix in (("naked", "socks"), ("mnq", "mnq_socks"),
+                             ("mdn_001_05_hl_", "mdn_001_05_hl_A"),
+                             ("spf_002_06", "spf_002_06_A"),
+                             ("jul_001_04", "jul_001_04_A"), ("jpn_003_04", "jpn_003_04_A")):
+            shoe = Part((foot+name, foot+suffix), (), 0, -1, -1, [])
+            if name in ("naked", "mnq"):
+                shoe.coordinates = [("Upper", None, 1)]
+            empty, long = {"parts_name": ""}, {"parts_name": "bdl_mdn_001_03"}
+            native = Part(("legs",), (), 0, -1, -1, [], uses_socks=True)
+            for equipped, custom, side in (({}, {"sockR": long}, "L"),
+                                            ({"lower": native}, {"sockR": empty}, "R"),
+                                            ({"lower": native}, {}, None),
+                                            ({}, {"sockL": long, "sockR": long}, None)):
+                bare = {}
+                chosen = outfit_mesh("shoes", shoe, equipped, {}, False, custom, bare_foot=bare)
+                self.assertEqual(chosen, foot+suffix)
+                self.assertEqual(bare, {side: foot+name} if side else {})
+            self.assertEqual(outfit_mesh("shoes", shoe, {}, {}, False), foot+name)
+            self.assertEqual(outfit_mesh("shoes", shoe, {"lower": native}, {}, False,
+                                         {"sockL": empty, "sockR": empty}), foot+name)
+            shoe.coordinates = [("Lower", "CP_Override", 0)]
+            bare = {}
+            self.assertEqual(outfit_mesh("shoes", shoe, {}, {"Lower": "CP_Override"}, False,
+                                         {"sockR": long}, bare_foot=bare), foot+name)
+            self.assertFalse(bare)
 
     def test_shoe_sock_sections_follow_only_an_enabled_garment_material(self):
         from types import SimpleNamespace
@@ -235,6 +317,29 @@ class AssetSelectionTests(unittest.TestCase):
                 bind_shoe_stockings(scene, {"upper": "dress"}, self.root)
             self.assertEqual(shoe.data.materials,
                              [stocking if enabled else foot, leather, stocking if enabled else second_foot])
+
+        # Bare Spring Light sandals still have a sho_socks slot. Reuse the
+        # exact leg instance including its saved tint instead of the tan default.
+        skin = SimpleNamespace(name="M_CH_skin_F000_bdl_000.002")
+        other = SimpleNamespace(name="M_CH_skin_M000_bdl_000")
+        trim = SimpleNamespace(name="M_CH_F000_bdl_twn_001_01_socks")
+        shoe = MeshObject("shoes", [foot, leather, second_foot, trim])
+        scene = SimpleNamespace(objects=[shoe, MeshObject("lower", [other, skin])])
+        bind_shoe_stockings(scene, {}, self.root)
+        self.assertEqual(shoe.data.materials, [skin, leather, skin, trim])
+
+        shoe = MeshObject("shoes", [foot])
+        scene = SimpleNamespace(objects=[shoe, MeshObject("underwear", [skin, trim])])
+        bind_shoe_stockings(scene, {}, self.root)
+        self.assertEqual(shoe.data.materials, [skin])
+
+        # The socked Komachi 04 foot is labelled as skin in the source.
+        for asset in ("SK_CH_F000_sho_jpn_003_04", "SK_CH_F000_sho_jpn_003_04_A"):
+            shoe = MeshObject("shoes", [skin, leather])
+            scene = SimpleNamespace(objects=[shoe, MeshObject("upper", [stocking])])
+            with patch("part_presets.names_from_header", return_value=names):
+                bind_shoe_stockings(scene, {"upper": "dress"}, self.root, shoe=asset)
+            self.assertEqual(shoe.data.materials, [stocking if asset.endswith("_A") else skin, leather])
 
     def test_numbered_creation_row_and_body_specific_import(self):
         names = ["None", "mou_0", "bForceAddCharaCreateViewerList", "BoolProperty",

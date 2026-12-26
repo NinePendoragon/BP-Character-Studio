@@ -167,6 +167,13 @@ def sub_locations(names, fields):
     return {k for k, value in flags.items() if value == ("BoolProperty", b"\x01")}
 
 
+def uses_stocking_foot(package, fields):
+    # Both winter tights end at the ankle even though the CP omits the
+    # flag. The matching boots normally conceal the entire foot.
+    return (fields.get("bIsUsingSocksMaterial") == ("BoolProperty", b"\x01")
+            or package in {"CP_CH_F000_bdl_wnt_001_02", "CP_CH_F000_bdl_wnt_001_05"})
+
+
 def read_part(asset, *, accessory=False):
     header = asset.read_bytes()
     names = names_from_header(header)
@@ -194,33 +201,44 @@ def read_part(asset, *, accessory=False):
                 raise ValueError(f"Invalid CoordinateList in {asset.stem}")
     return Part(meshes("MeshList"), meshes("MeshMirrorList"), integer("DefaultMeshID", 0),
                 integer("HairType", -1), integer("UnderwearType", -1), coords,
-                fields.get("bIsUsingSocksMaterial") == ("BoolProperty", b"\x01"),
+                uses_stocking_foot(asset.stem, fields),
                 "Lower" in sub_locations(names, fields))
 
 
-def stocking_mesh(options, equipped, socks=None):
-    """Choose only verified sock-foot variants of an otherwise bare foot."""
+def stocking_sides(equipped, socks):
     upper, lower = equipped.get("upper"), equipped.get("lower")
     if upper and upper.covers_lower:
         lower = None
     native = any(p and p.uses_socks for p in (lower, upper))
     socks = socks or {}
-    if not any(bool(socks[side].get("parts_name")) if side in socks else native
-               for side in ("sockL", "sockR")):
+    return {side for side in ("sockL", "sockR")
+            if (bool(socks[side].get("parts_name")) if side in socks else native)}
+
+
+def stocking_mesh(options, equipped, socks=None):
+    """Choose only verified sock-foot variants of an otherwise bare foot."""
+    if not stocking_sides(equipped, socks):
         return None
     if len(options) != 2 or not all(options):
         return None
     base, sock = options
     if base.endswith("_sho_naked") and sock == base.removesuffix("naked") + "socks":
         return 1
+    if base.endswith("SK_CH_F000_sho_mnq") and sock == base + "_socks":
+        return 1
     # Both heels use the same shoe shell. The A variant has the sock toe
     # topology and UVs, whereas the default has individual bare toes.
     if re.search(r"_sho_mdn_001_0[25]_hl_$", base) and sock == base + "A":
         return 1
+    # Open shoes have separate bare and stocking toe geometry. Only
+    # switch known pairs, since an arbitrary _A may be a different outfit.
+    if (re.search(r"SK_CH_F000_sho_(?:spf_002_0[36]|jpn_003_0[1-6]|jul_001_0[1-6])$", base)
+            and sock == base + "_A"):
+        return 1
     return None
 
 
-def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
+def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None, *, bare_foot=None):
     options = part.mirrored if mirrored and part.mirrored else part.meshes
     if not options:
         return None
@@ -229,7 +247,7 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
         # The naked shoe has two null targets for Upper/Lower. A missing
         # equipment key alone must never select socks on bare feet.
         if (slot == "shoes" and target is None and location in ("Upper", "Lower")
-                and options[0] and options[0].endswith("_sho_naked")):
+                and options[0] and options[0].endswith(("_sho_naked", "SK_CH_F000_sho_mnq"))):
             continue
         if locations.get(location) == target:
             if not 0 <= mesh_id < len(options):
@@ -242,6 +260,10 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
             sock = stocking_mesh(options, equipped, socks)
             if sock is not None:
                 index = sock
+                if bare_foot is not None and socks:
+                    worn = stocking_sides(equipped, socks)
+                    if len(worn) == 1:
+                        bare_foot["R" if "sockL" in worn else "L"] = options[0].split(".")[0]
     if len(options) > 1:
         if slot == "hair":
             index = max([index] + [p.hair_type for p in equipped.values()])
@@ -253,25 +275,52 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None):
 
 
 def _split_upper(appearance):
-    return appearance.get("gender") == 1 and (appearance.get("upper") or {}).get("parts_name") == "bdu_naked"
+    return (appearance.get("gender") == 1
+            and (appearance.get("upper") or {}).get("parts_name") in ("bdu_naked", "bdu_aaa_naked"))
 
 
 def base_layers(appearance, rows):
-    """An unequipped female upper contains the arms. The matching inner top owns the torso."""
-    if not _split_upper(appearance) or (appearance.get("underwear_upper") or {}).get("parts_name") not in (None, "", "None"):
+    """The base arms and legs need separate torso and hip meshes from the inner set."""
+    if not _split_upper(appearance):
         return appearance
-    lower = appearance.get("underwear") or {}
-    item = lower.get("parts_name") or ""
-    # Older saves can store an upper piece in the single underwear field.
-    if rows.get(item, (None,))[0] == "UnderwearUpper":
-        return dict(appearance, underwear_upper=lower, underwear={})
-    pair = re.sub(r"^ud[pw]_", "udu_", item)
     variant = body_variant(appearance)
-    for key in (pair, "udu_cmn_000_00"):
+    empty = (None, "", "None")
+
+    def available(key, slot):
         location, refs = rows.get(key, (None, {}))
-        if location == "UnderwearUpper" and (refs.get(variant) or refs.get("F000")):
-            return dict(appearance, underwear_upper=dict(lower if key == pair else {}, parts_name=key))
-    return appearance
+        return location == slot and (refs.get(variant) or refs.get("F000"))
+
+    def paired(source, prefix, slot):
+        # Only carry dye and material choices across a matched pair.
+        pair = re.sub(r"^ud[upw]_", prefix, source.get("parts_name") or "")
+        if available(pair, slot):
+            return dict(source, parts_name=pair)
+        default = prefix + "cmn_000_00"
+        if available(default, slot):
+            return {"parts_name": default}
+
+    lower = appearance.get("underwear") or {}
+    upper = appearance.get("underwear_upper") or {}
+    changes = {}
+    # Older saves can store an upper piece in the single underwear field.
+    if rows.get(lower.get("parts_name"), (None,))[0] == "UnderwearUpper":
+        if upper.get("parts_name") in empty:
+            upper = changes["underwear_upper"] = lower
+        lower = changes["underwear"] = {}
+    if upper.get("parts_name") in empty:
+        if top := paired(lower, "udu_", "UnderwearUpper"):
+            changes["underwear_upper"] = top
+
+    # The leg mesh stops at the hip opening. Even the default briefs
+    # supply skin there. Never add a second layer under an equipped bottom.
+    bottom = (appearance.get("lower") or {}).get("parts_name")
+    if bottom in (*empty, "bdl_naked", "bdl_aaa_naked"):
+        if lower.get("parts_name") in empty:
+            if inner := paired(upper, "udp_", "Underwear"):
+                changes["underwear"] = inner
+        if bottom in empty and available("bdl_naked", "Lower"):
+            changes["lower"] = {"parts_name": "bdl_naked"}
+    return dict(appearance, **changes) if changes else appearance
 
 
 def torso_slot(parts):
@@ -280,14 +329,24 @@ def torso_slot(parts):
     return "upper"
 
 
-def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None, inferred=None):
+def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None,
+                  inferred=None, bare_foot=None):
     tables_folder = cache / "body-shape"
     presets_folder = cache / "part-presets"
     for folder in (tables_folder, presets_folder):
         folder.mkdir(parents=True, exist_ok=True)
     needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
                       for s in ("underwear", "underwear_upper"))
-    needs_inner |= _split_upper(appearance)
+    from wardrobe_fit import detached_tights
+    from wardrobe import JOINED_SOCKS
+    single = (appearance.get("gender") == 1 and
+              sum(part.get("parts_name") in JOINED_SOCKS
+                  for part in (appearance.get("studio_socks") or {}).values()) == 1)
+    from npc_costumes import STATION, outfit
+    station = outfit(appearance) in STATION
+    restore_inner = ((appearance.get("underwear") or {}).get("parts_name") in (None, "", "None")
+                     and (station or single or detached_tights(appearance) is not None))
+    needs_inner |= _split_upper(appearance) or restore_inner
     required = [MAIN_TABLE, INNER_TABLE] if needs_inner else [MAIN_TABLE]
     selected = [slot for slot in ACCESSORY_SLOTS if accessory_locations is not None
                 and (appearance.get(slot) or {}).get("parts_name") not in (None, "", "None")]
@@ -300,8 +359,12 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     if needs_inner:
         rows.update(read_part_table(tables[INNER_TABLE]))
     layers = base_layers(appearance, rows)
+    if restore_inner and (layers.get("underwear") or {}).get("parts_name") in (None, "", "None"):
+        # A save made in a one-piece may have no lower inner selection.
+        # Resolve the game default for this build only, without editing it.
+        layers = dict(layers, underwear={"parts_name": "udp_vst_001_01" if station else "udp_cmn_000_00"})
     if inferred is not None and layers is not appearance:
-        inferred.update({k: layers[k] for k in ("underwear", "underwear_upper") if k in layers})
+        inferred.update({k: v for k, v in layers.items() if v is not appearance.get(k)})
     appearance = layers
     packages = saved_packages(rows, appearance, LOCATIONS)
     slot_locations = dict(LOCATIONS)
@@ -326,7 +389,7 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     for slot, cp in packages.items():
         part = equipped[slot]
         ref = outfit_mesh(slot, part, equipped, locations, slot == "hair" and appearance.get("hair_mirror"),
-                          appearance.get("studio_socks"))
+                          appearance.get("studio_socks"), bare_foot=bare_foot)
         if ref is None:
             print(f"{slot}: {cp} 未指定可见网格", flush=True)
             continue

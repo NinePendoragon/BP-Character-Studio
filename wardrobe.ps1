@@ -351,6 +351,19 @@ function Room-Option($box,$label,$key) {
     if ($key) { $option.ToolTip=$key }
     [void]$box.Items.Add($option)
 }
+function Room-Aspect {
+    $format=$s.info.formats[$c.Aspect.SelectedIndex]
+    $s.aspect=$format.name
+    $w=$c.Model.Width=$format.width
+    $h=$c.Model.Height=$format.height
+    $quality=$c.PhotoSize.SelectedIndex
+    $sizes=(Tr 'RoomQuality').Split('|')
+    $c.PhotoSize.ItemsSource=@("$($sizes[0]) $($w*2)×$($h*2)", "$($sizes[1]) $($w*3)×$($h*3)")
+    $c.PhotoSize.SelectedIndex=if ($quality -lt 0) { 1 } else { $quality }
+    if ($s.live) {
+        $c.Still.Source=$s.stream.Framing($w,$h)
+    } elseif ($s.busy -ne 'init') { Room-Queue }
+}
 function Room-SetupScene {
     Room-Option $c.Motion (Tr 'RoomMotion') ''
     Room-Option $c.Expression (Tr 'RoomFollow') '@motion'
@@ -360,9 +373,12 @@ function Room-SetupScene {
     foreach ($entry in $s.info.mouths.GetEnumerator()) { Room-Option $c.Mouth $entry.Value $entry.Key }
     $c.Mouth.SelectedIndex=0
     $c.Mouth.Add_SelectionChanged({ Room-Queue })
-    $sizes=(Tr 'RoomQuality').Split('|')
-    $c.PhotoSize.ItemsSource=@(($sizes[0]+' 1148×1512'),($sizes[1]+' 1722×2268'))
-    $c.PhotoSize.SelectedIndex=1
+    foreach ($format in $s.info.formats) {
+        [void]$c.Aspect.Items.Add($(if ($format.name) { $format.name } else { Tr 'RoomNative' }))
+    }
+    $c.Aspect.SelectedIndex=0
+    Room-Aspect
+    $c.Aspect.Add_SelectionChanged({ Room-Aspect })
     $c.Motion.IsEnabled=$false
     $c.Motion.SelectedIndex=$c.Expression.SelectedIndex=0
     $c.Motion.Add_SelectionChanged({ Room-NewClip })
@@ -502,7 +518,8 @@ $c.Zoom.Add_Click({
 $c.View.Add_MouseWheel({
     param($sender,$event)
     $pt=$event.GetPosition($c.Model)
-    Room-Zoom ($s.zoom+[math]::Sign($event.Delta)*.25) (($pt.X-287)/756) ((378-$pt.Y)/756)
+    $height=$c.Model.Height
+    Room-Zoom ($s.zoom+[math]::Sign($event.Delta)*.25) (($pt.X-$c.Model.Width/2)/$height) (($height/2-$pt.Y)/$height)
 })
 $c.View.Add_MouseDown({
     param($sender,$event)
@@ -519,7 +536,7 @@ $c.View.Add_MouseMove({
     $pt=$event.GetPosition($sender)
     $dx=$pt.X-$s.drag.X
     if ($s.panning) {
-        $scale=[math]::Max(1.,[math]::Min($sender.ActualHeight,$sender.ActualWidth*756/574)*$s.zoom)
+        $scale=[math]::Max(1.,[math]::Min($sender.ActualHeight,$sender.ActualWidth*$c.Model.Height/$c.Model.Width)*$s.zoom)
         $s.panX=[math]::Max(-2.,[math]::Min(2.,$s.startX-$dx/$scale))
         $s.panY=[math]::Max(-2.,[math]::Min(2.,$s.startY+($pt.Y-$s.drag.Y)/$scale))
         Room-Orbit
@@ -702,6 +719,7 @@ function Room-Send($action, $packPath='') {
     Room-Buttons
     $packet = @{action=$action;changes=$s.changes;extend=[bool]$c.Extend.IsChecked;light=$s.light;angle=$c.Angle.Value
                 aim=@($c.HeadYaw.Value,$c.HeadPitch.Value,$c.HeadRoll.Value,$c.EyeX.Value,$c.EyeY.Value)
+                aspect=$s.aspect
                 pitch=$s.pitch;heading=$s.heading;hd=($c.PhotoSize.SelectedIndex -eq 1);zoom=$s.zoom;pan=@($s.panX,$s.panY)
                 take=$c.Motion.SelectedItem.Tag;face=$c.Expression.SelectedItem.Tag;mouth=$c.Mouth.SelectedItem.Tag;frame=[int]$c.Moment.Value
                 actions=[bool]$c.Actions.IsChecked}

@@ -31,6 +31,7 @@
 !/tests/test_game_motion.py
 !/character_outline.py
 !/clothing_fit.py
+!/npc_costumes.py
 !/dye_textures.py
 !/ear_outline.py
 !/ear_post.py

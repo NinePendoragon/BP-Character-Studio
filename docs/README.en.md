@@ -4,7 +4,7 @@
 
 Turn a local BLUE PROTOCOL character save into an editable Blender model. Each character gets a separate `.blend` with a mesh, rig, materials and packed textures. You can change outfits, include game animations or create a VRChat PC package.
 
-**[Download v0.1.19 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.19/BP-Character-Studio-v0.1.19.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
+**[Download v0.1.20 for Windows x64](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.20/BP-Character-Studio-v0.1.20.zip)** · [Release notes](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [Plugins](#plugins) · [Troubleshooting](#troubleshooting)
 
 ## Export your first character
 
@@ -57,6 +57,8 @@ The workshop installs offline. Select the exported model and click **Send to L4D
 - Use **Head & gaze** to turn, nod or tilt the head and aim both eyes together. Reset head and gaze separately. These adjustments affect only the preview and photos.
 - Select a motion to loop it. **Follow motion** uses the game's expression events and returns to neutral when none is active. You can also override the expression. With no motion selected, a manual expression cycles to neutral and back.
 - Drag the timeline to pause and scrub. Use the two step buttons to move one frame at a time. The counter shows the current frame and total frames. **Blend** indicates added transition frames. Still mode supports manual seeking.
+- Choose **Aspect** to keep the original frame or switch to 3:4, 2:3, 9:16, 1:1, 4:3, 3:2 or 16:9. The preview and PNG dimensions update together.
+- Walk, WalkL and WalkR play in place in the fitting room.
 - Select lighting, a background image or transparency. Only selected takes load from local game files. **Photo PNG** saves the main view to `output/photos`. Quick uses preview textures. HD loads full textures for the first shot. Photo settings stay separate from the original save and model exports. The mouth follows the expression by default. Choose **Open · teeth** to show both rows of teeth while keeping the eyes and brows.
 - Choose **Save .blend** or **Export VRChat**. Wardrobe rebuilds the character from appearance data. The original files are preserved, but edits to mesh geometry, nodes and animations do not transfer.
 - Place compatible replacement `.pak` files in `Paks\~mods`. Enable mods, refresh and export from the save with the matching item equipped. Disable mods and export again to restore the original look.
