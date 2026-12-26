@@ -128,7 +128,7 @@ def apply_poses(nodes, appearance, poses, neutral=None, expression_layers=()):
     changed = set()
     layers = []
     if neutral:
-        from eyelid_fit import orbital_layers
+        from bp_character.eyelid_fit import orbital_layers
         layers.extend((tracks, 1.0) for tracks in orbital_layers(nodes, neutral))
     layers.extend(expression_layers)
     for field, category in (("eye_angle", "E"), ("eyebrow_angle", "B")):

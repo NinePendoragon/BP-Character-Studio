@@ -9,7 +9,7 @@ here = Path(__file__).resolve().parent
 if __name__ == "__main__" and sys.path[:1] != [str(here)]:
     sys.path.insert(0, str(here))
 from face_surface import build
-from hair_outline import WEIGHTS
+from bp_character.hair_outline import WEIGHTS
 import tempfile
 
 def verified_face(objects, expected_lashes):

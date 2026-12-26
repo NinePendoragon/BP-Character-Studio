@@ -39,7 +39,7 @@ def body_weights(blender_uv):
 
 def accessory_weights(mesh, eligible):
     """Keep UV1 widths on uncovered accessory faces, including sections embedded in MOD hair."""
-    from ear_outline import ACCESSORY_HULL
+    from bp_character.ear_outline import ACCESSORY_HULL
 
     count = len(mesh.loops)
     if len(mesh.uv_layers) >= 2:

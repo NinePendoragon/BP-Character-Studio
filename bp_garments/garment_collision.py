@@ -4,7 +4,7 @@ import re
 import struct
 
 import numpy as np
-from accessory_fit import B, U
+from bp_fitting.accessory_fit import B, U
 from face_surface import frames
 from part_presets import fname, names_from_header
 from player_parts import name_at, properties

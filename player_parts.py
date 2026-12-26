@@ -342,7 +342,7 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     single = (appearance.get("gender") == 1 and
               sum(part.get("parts_name") in JOINED_SOCKS
                   for part in (appearance.get("studio_socks") or {}).values()) == 1)
-    from npc_costumes import STATION, outfit
+    from bp_fitting.npc_costumes import STATION, outfit
     station = outfit(appearance) in STATION
     restore_inner = ((appearance.get("underwear") or {}).get("parts_name") in (None, "", "None")
                      and (station or single or detached_tights(appearance) is not None))

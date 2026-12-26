@@ -83,7 +83,7 @@ def surface(path, side, skin=False, *, section=None, whole=False, shoe_mask=0., 
         pos[:,1] *= -1
         indices = array(doc, buf, primitive["indices"]).reshape(-1,3)
         if (shoe_mask or glove_mask) and skin and "COLOR_0" in attrs:
-            from clothing_fit import _limb_vertices
+            from bp_fitting.clothing_fit import _limb_vertices
             color = array(doc, buf, attrs["COLOR_0"])
             if color.shape[1] == 4:
                 alpha = color[:, 3]

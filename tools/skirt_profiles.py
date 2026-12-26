@@ -15,8 +15,8 @@ from assemble import join_character, add_pose_controls
 from body_shape import apply_shape
 from character_actions import write_action
 from garment_motion import neutral_cloth_transforms, cloth_skin
-from garment_bones import linked_profile
-from kimono_sleeves import bake
+from bp_garments.garment_bones import linked_profile
+from bp_garments.kimono_sleeves import bake
 from part_presets import extract
 from vrc.garment_chains import prepare, write_bindings
 

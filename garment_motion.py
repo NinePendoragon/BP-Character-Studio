@@ -23,7 +23,7 @@ def is_cloth(mod):
 def exclude_saved_helpers(body, slot, doc, binary, garments):
     """Remove helpers already joined to an older Character, using its source vertex IDs."""
     import numpy as np
-    from garment_binding import helper_sections
+    from bp_garments.garment_binding import helper_sections
     helpers = helper_sections(doc,binary,garments)
     if not helpers:
         return 0
@@ -58,7 +58,7 @@ def exclude_saved_helpers(body, slot, doc, binary, garments):
 def equipped_collisions(asset, doc, binary, rigs, parts, load):
     """Shared physics assets can reference calf joints trimmed from a short top."""
     from face_surface import frames
-    from garment_collision import collision_shapes
+    from bp_garments.garment_collision import collision_shapes
     owners, sources, missing, binds = {}, {}, set(), {}
     def resolve(bone):
         for slot in ("lower", "shoes", "upper", "underwear"):
@@ -146,10 +146,10 @@ def install(body, *, repair_saved=False, bake_action=False, cloth_shape=None):
     from paths import CACHE, PAK_DIR, umodel, warn
     from part_presets import extract
     from player_parts import COSTUME
-    from garment_asset import config_mapping, read_clothing, read_override
-    from garment_limits import CLOTH_VERSION, install_cloth
-    from garment_binding import distinct_clothing, resolve_sections
-    from garment_collision import boot_support
+    from bp_garments.garment_asset import config_mapping, read_clothing, read_override
+    from bp_garments.garment_limits import CLOTH_VERSION, install_cloth
+    from bp_garments.garment_binding import distinct_clothing, resolve_sections
+    from bp_garments.garment_collision import boot_support
     from face_surface import load
 
     scene = bpy.context.scene
@@ -246,7 +246,7 @@ def install(body, *, repair_saved=False, bake_action=False, cloth_shape=None):
                 active = install_cloth(body,assets[name],slot,cloth_rig,skin,existing,label,shapes,bound,
                                        sections,f"bp_cloth_{slot}_{index}", fitted=fitted, owners=owners)
                 if active and bake_action:
-                    from garment_drape import bake_preview
+                    from bp_garments.garment_drape import bake_preview
                     preview_shapes = native_shapes + list(boot_support(*fit, baked=True))
                     bake_preview(body, body.modifiers[label], rigs[slot], g, preview_shapes, controls, scene, fitted=fitted, owners=owners)
                 item.update(status="已绑定" if active else "布料分区已被服装装配移除",
@@ -414,7 +414,7 @@ if __name__ == "__main__":
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from kimono_sleeves import bake_equipped
+    from bp_garments.kimono_sleeves import bake_equipped
     scene = bpy.context.scene
     rig = scene.objects.get("Character Pose")
     repair = "--repair-saved-clothing" in sys.argv

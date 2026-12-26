@@ -4,8 +4,8 @@ from functools import lru_cache
 
 import numpy as np
 
-from face_outline import outline_material
-from hair_outline import ACCESSORY_MATERIAL, PROFILE_MATERIALS, WEIGHTS
+from bp_character.face_outline import outline_material
+from bp_character.hair_outline import ACCESSORY_MATERIAL, PROFILE_MATERIALS, WEIGHTS
 from materials import hair_extension, material_chain, material_scalar
 
 PREFIX = "BP outline "
@@ -232,7 +232,7 @@ def prepare(model, folder, glove_upper=None, *, head_back=False, accessory=False
     original = source
     if glove_upper:
         from face_surface import load
-        from skin_boundaries import align_glove_ring
+        from bp_fitting.skin_boundaries import align_glove_ring
         source, vertices, gap = align_glove_ring(load(glove_upper), (model, source))
         if vertices:
             print(f"Wrist skin: aligned {vertices} bind vertices, largest correction {gap*1000:.4f} mm", flush=True)

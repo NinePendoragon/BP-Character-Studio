@@ -79,7 +79,7 @@ class StudioGuiTests(unittest.TestCase):
         files = (ROOT / 'release-files.txt').read_text(encoding='utf-8').splitlines()
         self.assertTrue({'studio-text.json', 'studio_portrait.py', 'LICENSE', 'NOTICE.txt',
                          'src/launcher.c'} <= set(files))
-        for package in ('bp_fitting', 'bp_lighting', 'bp_character'):
+        for package in ('bp_fitting', 'bp_lighting', 'bp_character', 'bp_garments'):
             self.assertIn(f'{package}/__init__.py', files)
             for path in (ROOT / package).rglob('*.py'):
                 self.assertIn(path.relative_to(ROOT).as_posix(), files)

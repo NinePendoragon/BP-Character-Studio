@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_limb_blender import GEOM, CACHE, OUT, POSES, pose, positions, load_mesh
 from check_outfit_3d import inspect, POSES as LABELS
 from player_parts import read_part, outfit_mesh, LOCATIONS
-from clothing_fit import underwear_coverage
+from bp_fitting.clothing_fit import underwear_coverage
 
 
 @lru_cache(None)

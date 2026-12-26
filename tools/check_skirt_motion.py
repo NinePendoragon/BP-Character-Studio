@@ -12,11 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_cloth_bend import animate, unity_sample
 from check_limb_blender import CACHE, OUT, part, positions
 from character import import_part
-from garment_asset import read_clothing, read_override
-from garment_binding import section_bindings
-from garment_collision import collision_shapes
-from garment_limits import install_cloth
-from garment_drape import bake_preview
+from bp_garments.garment_asset import read_clothing, read_override
+from bp_garments.garment_binding import section_bindings
+from bp_garments.garment_collision import collision_shapes
+from bp_garments.garment_limits import install_cloth
+from bp_garments.garment_drape import bake_preview
 from garment_motion import check_saved_cloth_motion
 
 

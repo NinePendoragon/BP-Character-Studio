@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
-from body_post import PARENT, WEIGHTS, body_weights, mark_body_surfaces
+from bp_character.body_post import PARENT, WEIGHTS, body_weights, mark_body_surfaces
 
 
 class BodyOutlineTests(unittest.TestCase):
@@ -41,9 +41,9 @@ class BodyOutlineTests(unittest.TestCase):
         head = part("head_back", [1., .9])
         scene = SimpleNamespace(objects=[shoe, leg, head])
         props = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarStockings.MI_CH_AvatarStockings'"
-        with patch("body_post.material_chain", return_value=[props]), \
-             patch("body_post.textures", return_value={"Packed detail": "original_DI"}) as tex, \
-             patch("body_post.bind_material", return_value=True) as bind:
+        with patch("bp_character.body_post.material_chain", return_value=[props]), \
+             patch("bp_character.body_post.textures", return_value={"Packed detail": "original_DI"}) as tex, \
+             patch("bp_character.body_post.bind_material", return_value=True) as bind:
             self.assertEqual(mark_body_surfaces(scene), [stocking.name])
             bind.assert_called_once_with(stocking, "original_DI")
             tex.assert_called_once_with(stocking.name)  # Preserve the owning mesh until lookup.
@@ -54,7 +54,7 @@ class BodyOutlineTests(unittest.TestCase):
             np.testing.assert_allclose(data.reshape(3, 3), [expected] * 3)
 
     def accessory(self, slot, materials, *, uv=True, hull=None):
-        from ear_outline import ACCESSORY_HULL
+        from bp_character.ear_outline import ACCESSORY_HULL
         obj = Mock(type="MESH")
         obj.get.return_value = slot
         mesh = obj.data
@@ -77,8 +77,8 @@ class BodyOutlineTests(unittest.TestCase):
             attr.data.__len__.return_value = size
             attr.data.foreach_get.side_effect = lambda _, dst: np.copyto(dst, np.repeat(hull, 3).astype(np.float32))
             mesh.attributes.get.side_effect = lambda k: attr if k == ACCESSORY_HULL else None
-        with patch("body_post.textures", return_value={"Packed detail": "original_DI"} if uv else {}), \
-             patch("body_post.bind_material", return_value=True) as bind:
+        with patch("bp_character.body_post.textures", return_value={"Packed detail": "original_DI"} if uv else {}), \
+             patch("bp_character.body_post.bind_material", return_value=True) as bind:
             bound = mark_body_surfaces(SimpleNamespace(objects=[obj]))
         if not bound:
             mesh.attributes.new.assert_not_called()
@@ -117,9 +117,9 @@ class BodyOutlineTests(unittest.TestCase):
             mesh.uv_layers[1].uv.foreach_get.side_effect = lambda _, dst: np.copyto(
                 dst, np.array([1., .8, .9, .4, 0., .2], np.float32))
             props = f"Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_{family}.MI_CH_{family}'"
-            with patch("body_post.material_chain", return_value=["variant", props]), \
-                 patch("body_post.textures", return_value={"Packed detail": part + "_DI"}), \
-                 patch("body_post.bind_material", return_value=True) as bind:
+            with patch("bp_character.body_post.material_chain", return_value=["variant", props]), \
+                 patch("bp_character.body_post.textures", return_value={"Packed detail": part + "_DI"}), \
+                 patch("bp_character.body_post.bind_material", return_value=True) as bind:
                 self.assertEqual(mark_body_surfaces(SimpleNamespace(objects=[obj])), [mat.name])
                 bind.assert_called_once_with(mat, part + "_DI")
                 mat.__setitem__.assert_called_once_with("bp_enpc_ink", True)
@@ -128,7 +128,7 @@ class BodyOutlineTests(unittest.TestCase):
 
     def test_enpc_hat_skips_native_hull_and_lenses(self):
         props = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_EnpcCostume.MI_CH_EnpcCostume'"
-        with patch("body_post.material_chain", return_value=[props]):
+        with patch("bp_character.body_post.material_chain", return_value=[props]):
             hat = MagicMock(use_nodes=True, surface_render_method="DITHERED")
             hat.name = "M_CH_F000_hair_hat_gca00_ex02"
             hat.get.return_value = None
@@ -159,7 +159,7 @@ class BodyOutlineTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("Requires Blender")
-        from body_post import ALBEDO, CONTROL, NORMAL
+        from bp_character.body_post import ALBEDO, CONTROL, NORMAL
 
         scene = bpy.data.scenes.new("Outline coverage test")
         self.addCleanup(bpy.data.scenes.remove, scene)
@@ -189,8 +189,8 @@ class BodyOutlineTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from blender_nodes import scene_compositor, set_modifier_input
-        from body_post import bind_face_coverage, bind_material, composite_body
-        from character_outline import add_outline_switch
+        from bp_character.body_post import bind_face_coverage, bind_material, composite_body
+        from bp_character.character_outline import add_outline_switch
 
         scene.eevee.taa_render_samples = 16
         scene.camera.data.type = "ORTHO"
@@ -255,8 +255,8 @@ class BodyOutlineTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from blender_nodes import scene_compositor, set_modifier_input
-        from body_post import bind_material, composite_body
-        from character_outline import add_outline_switch
+        from bp_character.body_post import bind_material, composite_body
+        from bp_character.character_outline import add_outline_switch
 
         scene.render.resolution_x = scene.render.resolution_y = 64
         scene.eevee.taa_render_samples = 16
@@ -340,7 +340,7 @@ class BodyOutlineTests(unittest.TestCase):
         import bpy
         import tempfile
         from pathlib import Path
-        from body_post import ALBEDO, CONTROL, NORMAL, composite_body
+        from bp_character.body_post import ALBEDO, CONTROL, NORMAL, composite_body
         composite_body(scene, layer)
         from blender_nodes import scene_compositor
         tree = scene_compositor(scene)
@@ -372,7 +372,7 @@ class BodyOutlineTests(unittest.TestCase):
 
 class CharacterControlTests(unittest.TestCase):
     def test_outline_scale_bounds(self):
-        from character_outline import _outline_scale
+        from bp_character.character_outline import _outline_scale
         for raw, expected in (("", 1), ("nan", 1), ("inf", 1), ("-1", 0), ("0", 0), (".55", .55), ("4", 2)):
             with patch.dict("os.environ", BP_SKIN_OUTLINE_SCALE=raw):
                 self.assertEqual(_outline_scale("BP_SKIN_OUTLINE_SCALE"), expected)
@@ -383,8 +383,8 @@ class CharacterControlTests(unittest.TestCase):
         except ImportError:
             self.skipTest("Requires Blender")
         from blender_nodes import set_modifier_input
-        from body_post import bind_material
-        from character_outline import add_outline_switch
+        from bp_character.body_post import bind_material
+        from bp_character.character_outline import add_outline_switch
         from vrc.surface_ink import ink_material
 
         mesh = bpy.data.meshes.new("Outline control test")
@@ -437,7 +437,7 @@ class CharacterControlTests(unittest.TestCase):
         except ImportError:
             self.skipTest("Requires Blender")
         import math
-        from character_outline import add_outline_switch
+        from bp_character.character_outline import add_outline_switch
         from blender_nodes import modifier_input_path, set_modifier_input
 
         mesh = bpy.data.meshes.new("Control test")

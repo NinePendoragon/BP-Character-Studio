@@ -9,7 +9,7 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from skirt_catalog import WORK, resource_tools, extract
 from character import export_mesh_package
-from garment_asset import read_override
+from bp_garments.garment_asset import read_override
 
 def main():
     exe, cache, pak, _ = resource_tools()

@@ -10,8 +10,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from character import resource_tools
-from garment_asset import read_clothing
-from garment_bones import animation_class
+from bp_garments.garment_asset import read_clothing
+from bp_garments.garment_bones import animation_class
 from part_presets import extract, names_from_header
 from paths import unique_asset
 from player_parts import MAIN_TABLE, read_part_table, read_part

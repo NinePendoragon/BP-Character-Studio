@@ -2,8 +2,8 @@ import unittest
 
 import numpy as np
 
-from eyelid_fit import upper_lid_shading
-from face_seams import match_nose_patch_rim
+from bp_character.eyelid_fit import upper_lid_shading
+from bp_character.face_seams import match_nose_patch_rim
 
 
 class NosePatchShadingTest(unittest.TestCase):

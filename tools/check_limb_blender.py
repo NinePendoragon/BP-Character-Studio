@@ -17,7 +17,7 @@ from character import import_part
 from paths import CACHE, unique_asset
 from player_parts import read_part, properties
 from part_presets import names_from_header
-from clothing_fit import bind_shoe_stockings, SHOE_SOCK_SLOT
+from bp_fitting.clothing_fit import bind_shoe_stockings, SHOE_SOCK_SLOT
 
 OUT = ROOT/"output"
 GEOM = OUT/"limb-check-geometry"

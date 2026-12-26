@@ -104,7 +104,7 @@ def create_preview_light(scene, *, room_preview=False):
     """Use the serialized sun transform and colors from CharaCreateMap_SKY."""
     import bpy
     from mathutils import Vector
-    from dye_textures import srgb_to_linear
+    from bp_lighting.dye_textures import srgb_to_linear
     import numpy as np
 
     pitch, yaw = map(math.radians, (-47.726448, -67.370979))

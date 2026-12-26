@@ -88,7 +88,7 @@ def settle_contacts(output, reference, shapes, motion, fixed, clearance, thresho
 
 def simulate(reference, asset, config, shapes, scale, fps, *, fitted=None):
     """shapes holds animated outward convex planes, offsets and world bounds."""
-    from garment_limits import attachment_paths, playback_limits
+    from bp_garments.garment_limits import attachment_paths, playback_limits
     reference = np.asarray(reference,dtype=float)
     faces = asset.triangles
     inv = asset.inverse_masses

@@ -330,7 +330,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_lip_occlusion_can_stay_visible_without_the_jaw_outline(self):
         from types import SimpleNamespace as NS
-        import character_outline as outline
+        from bp_character import character_outline as outline
 
         mat = Mock()
         mat.name = outline.PREFIX + "face"
@@ -350,7 +350,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_independent_sock_ignores_outfit_dye_exclusion(self):
         import numpy as np
-        from dye_textures import fabric_albedo, upper_albedo
+        from bp_lighting.dye_textures import fabric_albedo, upper_albedo
         from save_colors import fabric_inks
         fabric = np.array([[[.8, .8, .8, .75]]])
         mask = np.zeros_like(fabric)
@@ -830,7 +830,7 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(mod_owners("CP_CH_F000_bdu_001", owners), ["cp", "model", "tex"])
 
     def test_preview_dye_budget_does_not_affect_exports(self):
-        from dye_textures import dye_size
+        from bp_lighting.dye_textures import dye_size
         for size, expected in (((2048, 2048), (512, 512)), ((1024, 2048), (256, 512)),
                                ((256, 128), (256, 128)), ((4096, 1), (512, 1))):
             self.assertEqual(dye_size(*size, preview=True), expected)
@@ -838,7 +838,7 @@ class WardrobeTest(unittest.TestCase):
 
     def test_preview_filter_preserves_mask_coverage_and_source(self):
         import numpy as np
-        from dye_textures import preview_filter
+        from bp_lighting.dye_textures import preview_filter
         data = np.zeros((2048, 1024, 4), np.float32)
         data[::2, ::2, 0] = 1
         data[:, ::2, 3] = 1

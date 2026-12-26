@@ -38,7 +38,7 @@ def prepare():
     from part_presets import extract
     from paths import unique_asset
     from player_parts import read_part_table, MAIN_TABLE, read_part
-    from garment_asset import read_clothing
+    from bp_garments.garment_asset import read_clothing
     exe, cache, pak = resource_tools()[:3]
     db = read_part_table(unique_asset(cache/'body-shape', MAIN_TABLE+'.uasset'))
     folder = cache/'garment-physics'

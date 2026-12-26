@@ -48,7 +48,7 @@ class OrbitalSkinningTests(unittest.TestCase):
     def test_mouth_section_reads_bones_absent_from_first_four_influences(self):
         import struct
         import numpy as np
-        from orbital_weights import section_palette
+        from bp_character.orbital_weights import section_palette
         # Native palette order differs from both the exported joint order and
         # the four dominant influences. The fifth joint only drives soft tissue.
         header = struct.pack("<II", 24, 5) + bytes(9) + struct.pack("<III", 12, 0, 5)
@@ -62,7 +62,7 @@ class OrbitalSkinningTests(unittest.TestCase):
     def test_mouth_rest_uses_selected_part_pose_asset_including_shared_teeth_variants(self):
         from pathlib import Path
         from unittest.mock import patch
-        from eyelid_fit import neutral_poses
+        from bp_character.eyelid_fit import neutral_poses
 
         for mesh, pose in (("100", "100"), ("101", "101"), ("102", "102"), ("401", "201")):
             part = "CP_CH_F100_mou_01_" + mesh
@@ -76,7 +76,7 @@ class OrbitalSkinningTests(unittest.TestCase):
                 self.assertEqual(sources, {"mouth": asset.stem + "/M_def"})
 
     def test_mouth_pose_keeps_authored_nose_and_cheek_tracks(self):
-        from eyelid_fit import orbital_layers
+        from bp_character.eyelid_fit import orbital_layers
         nodes = [{"name": n} for n in ("mouth_root", "nose_under", "L_cheek_inside")]
         tracks = {n: i for i,n in enumerate(("nose_under", "L_cheek_inside", "missing"))}
         self.assertEqual(list(orbital_layers(nodes, {"mouth": tracks})),
@@ -86,7 +86,7 @@ class OrbitalSkinningTests(unittest.TestCase):
         import struct
         from unittest.mock import patch
         import numpy as np
-        from orbital_weights import source_weights
+        from bp_character.orbital_weights import source_weights
 
         positions = np.array([[1, 2, 3], [4, 5, 6]], dtype="<f4")
         exported = {

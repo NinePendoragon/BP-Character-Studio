@@ -64,7 +64,7 @@ def ear_normal_socket(tree, mesh, region):
 
 def ear_outputs(mat, ear, packed):
     import bpy
-    from ear_outline import EAR_REGION
+    from bp_character.ear_outline import EAR_REGION
     from materials import material_scalar
     if ear.data.attributes.get(EAR_REGION) is None:
         return

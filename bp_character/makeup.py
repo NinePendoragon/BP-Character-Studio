@@ -58,7 +58,7 @@ def swatch_index(part):
 
 
 def layers(appearance, rows, table, scar_rows=()):
-    from makeup_mapping import Mapping
+    from bp_character.makeup_mapping import Mapping
     for slot, role in SLOTS:
         part = appearance.get(slot) or {}
         part_name = (part.get("parts_name") or "").casefold()
@@ -117,7 +117,7 @@ def apply(appearance, cache, export, exe, pak):
             return []
     rows = palette("EyeColorTable") if active - {"makeup_condition"} else []
     scar_rows = palette("ScarColorTable") if "makeup_condition" in active else []
-    from makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
+    from bp_character.makeup_mapping import bind_coordinates, bind_fade, projection_node, read_table
     from materials import material_scalar
     from part_presets import extract
     table = {}

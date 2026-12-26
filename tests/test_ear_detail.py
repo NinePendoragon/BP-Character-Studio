@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ear_outline import ACCESSORY_HULL, EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
+from bp_character.ear_outline import ACCESSORY_HULL, EAR_REGION, PREFIX, WEIGHTS, append_vectors, ear_region, prepare_shells
 from face_surface import array
 
 
@@ -20,7 +20,7 @@ class EarRegionTests(unittest.TestCase):
         shell = dict(material=1, attributes=attrs.copy(), indices=append_vectors(
             doc, data, np.array([2,1,0]), indices=True))
         doc["meshes"] = [dict(primitives=[surface, shell])]
-        with patch("ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_acc"}, .0003, 1.)):
+        with patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_acc"}, .0003, 1.)):
             binary = prepare_shells(doc, bytes(data), accessory=True)
         np.testing.assert_array_equal(array(doc, binary, attrs[ACCESSORY_HULL])[:, 0], [1,1,1,0])
         np.testing.assert_array_equal(array(doc, binary, attrs["POSITION"]), xyz)
@@ -35,8 +35,8 @@ class EarRegionTests(unittest.TestCase):
         surface = dict(material=0, attributes=attrs, indices=append_vectors(
             doc, data, np.array([0,1,2]), indices=True))
         doc["meshes"] = [dict(primitives=[surface])]
-        with patch("ear_outline.hair_extension", return_value=True), \
-             patch("ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_har_C000"}, .0007, 1.)):
+        with patch("bp_character.ear_outline.hair_extension", return_value=True), \
+             patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + "M_CH_Outline_har_C000"}, .0007, 1.)):
             binary = prepare_shells(doc, bytes(data), accessory=True)
         original, shell = doc["meshes"][0]["primitives"]
         self.assertIs(original, surface)
@@ -63,7 +63,7 @@ class EarRegionTests(unittest.TestCase):
                     attrs["COLOR_0"] = append_vectors(doc, data, weights)
                 shell = {"attributes":attrs, "material":0}
                 doc["meshes"] = [{"primitives":[shell]}]
-                with patch("ear_outline.style", return_value=({"name": PREFIX + material}, .0003, 1.)):
+                with patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + material}, .0003, 1.)):
                     binary = prepare_shells(doc, bytes(data), static_accessory=static)
                 if static and material == "M_CH_Outline_acc":
                     np.testing.assert_allclose(array(doc,binary,attrs["POSITION"]), xyz-normals*weights[:,:1]*.0003)
@@ -105,7 +105,7 @@ class EarRegionTests(unittest.TestCase):
         surface = {"attributes": attrs.copy(), "material": 0, "indices": accessor(range(6), "SCALAR")}
         shell = {"attributes": attrs.copy(), "material": 1, "indices": accessor([2, 1, 0], "SCALAR")}
         model["meshes"] = [{"primitives": [surface, shell]}]
-        with patch("ear_outline.style", return_value=({"name": PREFIX + "test"}, .001, 1)):
+        with patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + "test"}, .001, 1)):
             binary = prepare_shells(model, bytes(data), head_back=True)
 
         names = (EAR_REGION, WEIGHTS)
@@ -144,7 +144,7 @@ class EarRegionTests(unittest.TestCase):
             NORMAL=append_vectors(doc, data, np.tile([0, 0, -1], (6, 1))),
             COLOR_0=append_vectors(doc, data, np.tile([.5, .25, 1], (6, 1))))
         doc["meshes"] = [dict(primitives=[skin, shell])]
-        with patch("ear_outline.style", return_value=({"name": PREFIX + "test"}, .001, 1)):
+        with patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + "test"}, .001, 1)):
             binary = prepare_shells(doc, bytes(data), head_back=True)
         weights = array(doc, binary, shell["attributes"][WEIGHTS])
         np.testing.assert_allclose(weights, [[0, 1, 1]] * 4 + [[.5, .25, 1]] * 2)
@@ -152,7 +152,7 @@ class EarRegionTests(unittest.TestCase):
         np.testing.assert_allclose(actual[:, 2] - points[:, 2], [.000001]*4 + [.000501]*2, atol=1e-8)
 
     def test_only_matching_neck_head_weights_can_share_a_seam_proxy(self):
-        from skin_boundaries import _neck_pair
+        from bp_fitting.skin_boundaries import _neck_pair
 
         for suffix in ("", "__offset"):
             def pair(value):
@@ -165,7 +165,7 @@ class EarRegionTests(unittest.TestCase):
         self.assertFalse(_neck_pair([{"Neck_J": .5, "Head_J__offset": .5}]))
 
     def test_face_anchor_candidates_require_unique_opposite_open_edges(self):
-        from skin_boundaries import skin_joins
+        from bp_fitting.skin_boundaries import skin_joins
 
         triangle = np.array([[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]])
         normals = np.tile([0., 0., 1.], (1, 3, 1))

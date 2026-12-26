@@ -53,7 +53,7 @@ def lod(data, offset):
 
 def metadata(asset):
     """Resolve UE material *slots* in serialized order, including duplicate and outline slots."""
-    from garment_asset import package_exports, override_reference
+    from bp_garments.garment_asset import package_exports, override_reference
     from player_parts import properties
     header = asset.read_bytes()
     names = names_from_header(header)
@@ -218,7 +218,7 @@ def import_static(path):
     """Apply the same outline preparation as skeletal glTF without caching material choices."""
     import base64
     import bpy
-    from ear_outline import prepare_shells
+    from bp_character.ear_outline import prepare_shells
     from paths import warn
     data = path.read_bytes()
     size, = struct.unpack_from("<I", data, 12)

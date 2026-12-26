@@ -420,7 +420,7 @@ def fit_stockings(scene, appearance):
     lower = appearance.get("lower", {}).get("parts_name")
     if inner not in ("udp_vst_001_01","udw_vst_001_01") or lower != "bdl_wnt_001_05":
         return
-    from skin_boundaries import protected_inner_edges
+    from bp_fitting.skin_boundaries import protected_inner_edges
     protected = protected_inner_edges(scene)
     for obj in scene.objects:
         if obj.type != "MESH" or obj.get("bp_slot") not in ("underwear","lower"):
@@ -576,7 +576,7 @@ def covered_leg_skin(scene):
 
 
 def covered_stockings(scene, cuts=None):
-    from skin_coverage import boot_enclosed_faces, covered_faces
+    from bp_fitting.skin_coverage import boot_enclosed_faces, covered_faces
     shoes, stockings = [], []
     for obj in scene.objects:
         slot = obj.get("bp_slot")

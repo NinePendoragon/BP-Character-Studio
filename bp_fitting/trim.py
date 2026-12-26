@@ -9,7 +9,7 @@ def _sections(mesh, cache):
     Separate closed trim (garters, bows) must instead come off with the old pair.
     """
     from paths import material_asset
-    from clothing_fit import SHOE_SOCK_SLOT
+    from bp_fitting.clothing_fit import SHOE_SOCK_SLOT
     roles = {}
     for i, mat in enumerate(mesh.materials):
         if not mat or mat.get("bp_sock_dye"):

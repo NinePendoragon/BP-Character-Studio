@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from ear_post import ear_geometry_normals
-from hair_shader import strand_light_coverage
+from bp_lighting.hair_shader import strand_light_coverage
 from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_gate
 
 
@@ -13,8 +13,8 @@ from toon_lighting import SURFACES, avatar_family, shadow_stops, skin_specular_g
 class HairPreviewTests(unittest.TestCase):
     def test_pattern_filters_each_hemisphere_before_selecting_the_color(self):
         import bpy
-        from hair_gradient import HairGradient
-        from hair_shader import surface_palette
+        from bp_lighting.hair_gradient import HairGradient
+        from bp_lighting.hair_shader import surface_palette
 
         ramp = bpy.data.images.new("Hair test pattern", width=32, height=32)
         self.addCleanup(bpy.data.images.remove, ramp)
@@ -476,7 +476,7 @@ class HairPreviewTests(unittest.TestCase):
 
     def test_ear_shading_preserves_both_palettes_when_outlines_are_disabled(self):
         import bpy
-        from ear_outline import EAR_REGION
+        from bp_character.ear_outline import EAR_REGION
         from ear_post import CONTROL
         from toon_lighting import ear_folds
 

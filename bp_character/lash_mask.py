@@ -9,7 +9,7 @@ def asset_name(appearance):
 
 
 def feature_color(appearance, feature, tables):
-    from hair_palette import lookup
+    from bp_lighting.hair_palette import lookup
     rows = tables.get("HairBaseColorLUT", [])
     selector = appearance.get(feature+"_color_index", 0)
     if not rows:

@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from makeup import layers, swatch_index
-from makeup_mapping import Mapping, MakeupRow
+from bp_character.makeup import layers, swatch_index
+from bp_character.makeup_mapping import Mapping, MakeupRow
 from toon_lighting import lip_highlight
 
 
@@ -27,14 +27,14 @@ class MakeupTests(unittest.TestCase):
         for slot in ("paint1", "paint2", "lip"):
             a["makeup_"+slot] = {"parts_name": slot, "parts_color_id": 0}
             db[slot] = MakeupRow("/Game/"+slot, Mapping())
-        with patch("makeup.row_color", return_value=(1,0,0)) as eye:
+        with patch("bp_character.makeup.row_color", return_value=(1,0,0)) as eye:
             result = list(layers(a, [], db, self.colors))
         self.assertEqual([r[0] for r in result], ["Condition","Paint1","Paint2","Lip"])
         self.assertEqual(result[0][3:], (True, Mapping()))
         self.assertEqual(eye.call_count, 3)
 
     def test_defaults_and_missing_scar_palette(self):
-        with patch("makeup.warn") as warning:
+        with patch("bp_character.makeup.warn") as warning:
             self.assertEqual(list(layers({"makeup_condition":{"parts_name":"cnd_def"}}, [], {})), [])
             warning.assert_not_called()
             self.assertEqual(list(layers({"makeup_condition":self.scar}, [], self.table)), [])

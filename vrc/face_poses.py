@@ -33,7 +33,7 @@ def menu_label(label):
 
 
 def prepare(scene):
-    from eyelid_fit import orbital_layers
+    from bp_character.eyelid_fit import orbital_layers
     from face_shape import apply_poses, pose_asset, read_poses
     from face_surface import build
     from paths import CACHE, PAK_DIR, umodel

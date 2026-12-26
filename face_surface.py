@@ -98,10 +98,10 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         return index
 
     from materials import material_double_sided, material_chain
-    from face_seams import join_patches, match_nose_patch_rim
-    from face_outline import detail_indices, outline_material
-    from ear_outline import PREFIX, prepare_shells
-    from hair_outline import WEIGHTS
+    from bp_character.face_seams import join_patches, match_nose_patch_rim
+    from bp_character.face_outline import detail_indices, outline_material
+    from bp_character.ear_outline import PREFIX, prepare_shells
+    from bp_character.hair_outline import WEIGHTS
     lash_faces = 0
     skin_pieces = defaultdict(list)
     lid_masks, nose_masks, ink_masks = {}, {}, {}
@@ -112,7 +112,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
         src, data = load(parts[slot])
         extra = {}
         if slot in (orbital_packages or {}):
-            from orbital_weights import source_weights
+            from bp_character.orbital_weights import source_weights
             from paths import warn
             try:
                 package = orbital_packages[slot]
@@ -185,7 +185,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 kind = acc["type"]
                 if key == "POSITION":
                     if slot == "eye":
-                        from eyelid_fit import fit_eye_corners
+                        from bp_character.eyelid_fit import fit_eye_corners
                         indices = fit_eye_corners(parts[slot], material, v, indices)
                     v[:] = v @ align[:3,:3].T + align[:3,3]
                 elif key in ("NORMAL","TANGENT"):
@@ -224,7 +224,7 @@ def build(save, output, parts=None, adjustments=None, neutral=None, orbital_pack
                 # Extra influences do not split the shared skin into separate primitives.
                 layout = tuple(sorted((k, f) for k, f in formats.items() if k not in ("JOINTS_1", "WEIGHTS_1")))
                 if slot == "eye":
-                    from eyelid_fit import upper_lid_shading
+                    from bp_character.eyelid_fit import upper_lid_shading
                     joint_names = [doc["nodes"][j]["name"] for j in doc["skins"][0]["joints"]]
                     values["_LID"] = upper_lid_shading(values, indices, joint_names)
                 else:

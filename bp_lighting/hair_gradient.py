@@ -64,7 +64,7 @@ def height_ramp(mesh_name, material, width, height, mapping, curve, *, transform
             position = array(doc, binary, attrs["POSITION"])
             if transform is not None:
                 # Extension meshes are local to Head_J. Match the shader's mounted bind positions.
-                from accessory_fit import B
+                from bp_fitting.accessory_fit import B
                 mounted = B.T @ transform @ B
                 position = position @ mounted[:3, :3].T + mounted[:3, 3]
             elevation = position[:, 1] * 100

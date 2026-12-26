@@ -275,7 +275,7 @@ class PhotoPose:
         from copy import deepcopy
         from character_actions import POSE_FIELDS, target_bones, pose_channels
         from face_shape import apply_poses, pose_asset, read_poses
-        from eyelid_fit import orbital_layers
+        from bp_character.eyelid_fit import orbital_layers
         nodes, appearance, adjustments, neutral = self.face_args
         if not nodes:
             raise ValueError("缺少角色脸部骨架")
@@ -314,7 +314,7 @@ class PhotoPose:
     def set_body(self, package, weights):
         import bpy
         from character_actions import body_targets, skeletal_channels, write_action
-        from kimono_sleeves import bake
+        from bp_garments.kimono_sleeves import bake
         from player_parts import SECONDARY_BONE_SLOTS
         from mathutils import Matrix
 

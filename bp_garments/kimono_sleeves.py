@@ -146,7 +146,7 @@ def solve_tip(parent, rest, predicted, colliders, radius, angle, planes=(), *, a
 def bake(action, rig, source, fps, *, cyclic=False):
     from mathutils import Matrix, Quaternion, Vector
     import bpy
-    from garment_bones import equipped_profile, chain_settings, mounted_profile
+    from bp_garments.garment_bones import equipped_profile, chain_settings, mounted_profile
     from paths import warn
     if source is None or not action.layers or action.frame_end <= action.frame_start:
         return False

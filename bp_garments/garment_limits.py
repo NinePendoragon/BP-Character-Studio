@@ -287,8 +287,8 @@ def tune_cloth(cloth, config):
 
 def install_cloth(body, asset, slot, rig, skin, existing, label, collider, native, sections, namespace, *, fitted=None, owners=None):
     import bpy
-    from garment_binding import legacy_indices
-    from garment_collision import add_collisions
+    from bp_garments.garment_binding import legacy_indices
+    from bp_garments.garment_collision import add_collisions
     xyz,faces,bindings = native.xyz,native.triangles,native.bones
     scale = float(body.get("bp_root_scale",1.))
     limits = scale*np.where(native.inverse_masses==0, 0., native.maps[1]*.01)

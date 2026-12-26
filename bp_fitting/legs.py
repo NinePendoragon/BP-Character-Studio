@@ -153,7 +153,7 @@ def _can_bind(arm, data, faces):
 def _bare_toes(scene, owner, roles, world, sign, ref, cache, exe, pak, material):
     """Use the other native foot on a mixed pair. Keep the shoe shell and its rig."""
     from character import export_mesh_package
-    from clothing_fit import SHOE_SOCK_SLOT
+    from bp_fitting.clothing_fit import SHOE_SOCK_SLOT
     path = cache / (ref.lstrip("/") + ".gltf")
     if not path.is_file():
         export_mesh_package(exe, cache, pak, ref)

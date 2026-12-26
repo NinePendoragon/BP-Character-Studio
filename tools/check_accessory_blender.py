@@ -14,14 +14,14 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from accessory_fit import mount, bind_accessory
+from bp_fitting.accessory_fit import mount, bind_accessory
 from character import import_part
 from paths import CACHE, PAK_DIR, mesh_file, quality_notes
 
 
 def verify_outline(obj, expected):
     """Check the actual Blender switch and the VRC converter's separate hull."""
-    from character_outline import add_outline_switch, count_outline_faces, mark_surfaces
+    from bp_character.character_outline import add_outline_switch, count_outline_faces, mark_surfaces
     from vrc.export import separate_outline
     obj["bp_slot"] = "accessory1"
     mark_surfaces(bpy.context.scene)

@@ -10,19 +10,19 @@ from xml.etree import ElementTree
 
 import numpy as np
 
-from accessory_fit import read_offset
-from garment_bones import plane_limits
-from kimono_sleeves import accessory_capsule_fit, constrained_direction, fit_accessory_limits
+from bp_fitting.accessory_fit import read_offset
+from bp_garments.garment_bones import plane_limits
+from bp_garments.kimono_sleeves import accessory_capsule_fit, constrained_direction, fit_accessory_limits
 from part_presets import fname
 from player_parts import (ACCESSORY_TABLE, MAIN_TABLE, Part, accessory_packages,
                           body_variant, mesh_list, resolve_parts)
-from static_mesh import accessory_package, convert, sections
+from bp_character.static_mesh import accessory_package, convert, sections
 from vrc.garment_chains import prepare
 
 
 class AccessoryTests(unittest.TestCase):
     def test_socket_scale_preserves_original_profile_and_transforms_plane(self):
-        from garment_bones import mounted_profile
+        from bp_garments.garment_bones import mounted_profile
         cfg = dict(dummy=.5, dummy_direction={"end": [0,0,1]}, Radius=.06,
                    planes=[("base", [1,0,0], [1,0,1])],
                    colliders=[("base", [0,0,0], [0,0,1], .1)])
@@ -94,7 +94,7 @@ class AccessoryTests(unittest.TestCase):
         from materials import accessory_effects
         values = {"Opacity": .5, "EmissiveStrength": 2., "Emissive2Strength": 0.}
         with patch("materials.material_scalar", side_effect=lambda n,k,d: values.get(k,d)), \
-                patch("iris_material.emission_color", return_value=[.2,.3,.4]):
+                patch("bp_lighting.iris_material.emission_color", return_value=[.2,.3,.4]):
             item = accessory_effects("Sphere", "CostumeBlend")
             self.assertEqual(item["opacity"], .5)
             self.assertEqual(item["glow"], [.4,.6,.8])
@@ -270,7 +270,7 @@ class AccessoryTests(unittest.TestCase):
         names = ["F100", "StructProperty", "Translation", "Vector"]
         tag = fname(names,"Translation")+fname(names,"StructProperty")+struct.pack("<ii",12,0)
         row = tag+fname(names,"Vector")+bytes(17)+struct.pack("<3f",1,2,3)
-        with TemporaryDirectory() as tmp, patch("accessory_fit.names_from_header", return_value=names):
+        with TemporaryDirectory() as tmp, patch("bp_fitting.accessory_fit.names_from_header", return_value=names):
             path = Path(tmp) / "offset.uasset"
             path.touch()
             path.with_suffix(".uexp").write_bytes(fname(names,"F100")+fname(names,"StructProperty")+
@@ -317,7 +317,7 @@ class AccessoryTests(unittest.TestCase):
             cached.parent.mkdir(parents=True)
             cached.touch()
             cached.with_suffix(".uexp").touch()
-            with patch("static_mesh.extract", return_value={}) as save:
+            with patch("bp_character.static_mesh.extract", return_value={}) as save:
                 self.assertEqual(accessory_package(folder, "SM_Old", None, None), cached)
                 save.assert_not_called()
                 self.assertIsNone(accessory_package(folder, "SM_Missing", None, None))
@@ -353,11 +353,11 @@ class AccessoryTests(unittest.TestCase):
             out = asset.with_suffix(".glb")
             for ext in (".ubulk", ".uexp"):
                 asset.with_suffix(ext).write_bytes(struct.pack("<I",12))
-            with patch("static_mesh.lod", return_value=stale):
+            with patch("bp_character.static_mesh.lod", return_value=stale):
                 with self.assertRaisesRegex(ValueError, "LOD0"):
                     convert(asset, out, info)
                 self.assertFalse(out.exists())
-            with patch("static_mesh.lod", side_effect=[stale, matching]):
+            with patch("bp_character.static_mesh.lod", side_effect=[stale, matching]):
                 self.assertTrue(convert(asset, out, info))
             self.assertTrue(out.is_file())
 
@@ -368,7 +368,7 @@ class AccessoryTests(unittest.TestCase):
         uv = np.arange(18,dtype="f").reshape(3,3,2)
         colors = np.arange(12,dtype="u1").reshape(3,4)
         lod = (np.eye(3), np.eye(3), uv, np.array([[0,1,2]]), colors)
-        with TemporaryDirectory() as tmp, patch("static_mesh.lod",return_value=lod):
+        with TemporaryDirectory() as tmp, patch("bp_character.static_mesh.lod",return_value=lod):
             path = Path(tmp)/"ears.uasset"
             path.with_suffix(".uexp").write_bytes(struct.pack("<I",12))
             out = path.with_suffix(".glb")
@@ -385,8 +385,8 @@ class AccessoryTests(unittest.TestCase):
     def test_plane_faces_rest_side(self):
         props = {"DrivingBone": ("",b""), "OffsetLocation": ("", struct.pack("<3f",0,0,5)),
                  "OffsetRotation": ("",bytes(12))}
-        with patch("garment_bones.properties", return_value=(props, 0)), \
-                patch("garment_bones.bone_name", return_value="Root_J"):
+        with patch("bp_garments.garment_bones.properties", return_value=(props, 0)), \
+                patch("bp_garments.garment_bones.bone_name", return_value="Root_J"):
             planes = plane_limits([], struct.pack("<i",1), {"Root_J":np.eye(4),"tail":np.eye(4)}, "tail")
         self.assertEqual(planes[0][0],"Root_J")
         np.testing.assert_allclose(planes[0][1],[0,0,.05])
@@ -403,7 +403,7 @@ class AccessoryTests(unittest.TestCase):
                    Stiffness=.005, Damping=.2, target_fps=30, WorldDampingLocation=.5, WorldDampingRotation=.5,
                    curves={"LimitAngle":[(0,0,0,0.,.4),(0,0,0,1.,.8)]})
         with patch("face_surface.load", return_value=(doc,None)), \
-                patch("garment_bones.linked_profile", return_value=("AB_test",{"a":cfg},points)) as profile:
+                patch("bp_garments.garment_bones.linked_profile", return_value=("AB_test",{"a":cfg},points)) as profile:
             result = prepare(scene)
             profile.assert_called_once_with("CP_tail","tail")
         self.assertFalse(result["skipped"])

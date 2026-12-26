@@ -2,12 +2,12 @@
 import re
 import numpy as np
 
-from dye_textures import linear_to_srgb
+from bp_lighting.dye_textures import linear_to_srgb
 from materials import material_chain, material_scalar
 
 
 def iris_inks(part, rows):
-    from makeup import row_color
+    from bp_character.makeup import row_color
     # EyeLeft/RightColor1..4 are sent to Black, Blue, Green, Red.
     # The material setter applies the row's signed step and clamps the resulting HSV.
     return [row_color(part, rows, f"parts_color_{i}", limit_steps=False) for i in (1, 4, 3, 2)]

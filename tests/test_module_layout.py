@@ -33,3 +33,25 @@ assert sys.path == paths
                 if isinstance(node, ast.Import):
                     for name in node.names:
                         self.assertNotIn(name.name, siblings, f"{path.name}:{node.lineno}")
+
+    def test_portable_modules_do_not_depend_on_old_flat_paths(self):
+        files = set((ROOT / 'release-files.txt').read_text().splitlines())
+        modules = {Path(f).stem for f in files if f.startswith('bp_') and '/' in f and f.endswith('.py')}
+        modules.discard('__init__')
+        for name in modules:
+            self.assertNotIn(name + '.py', files)
+        for filename in files:
+            if not filename.endswith('.py'):
+                continue
+            for node in ast.walk(ast.parse((ROOT / filename).read_bytes())):
+                if isinstance(node, ast.ImportFrom) and not node.level:
+                    imports = [node.module]
+                elif isinstance(node, ast.Import):
+                    imports = [item.name for item in node.names]
+                else:
+                    continue
+                for name in imports:
+                    where = f'{filename}:{node.lineno}'
+                    self.assertNotIn(name, modules, where)
+                    if name.startswith(('bp_', 'vrc.')) and '.' in name:
+                        self.assertIn(name.replace('.', '/') + '.py', files, where)

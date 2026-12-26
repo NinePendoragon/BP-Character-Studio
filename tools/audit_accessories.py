@@ -10,15 +10,15 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from accessory_fit import ANCHORS, U, mount
+from bp_fitting.accessory_fit import ANCHORS, U, mount
 from face_surface import load
-from garment_asset import package_exports
-from garment_bones import bone_name, chain_settings, node_profiles
-from kimono_sleeves import accessory_capsule_fit
+from bp_garments.garment_asset import package_exports
+from bp_garments.garment_bones import bone_name, chain_settings, node_profiles
+from bp_garments.kimono_sleeves import accessory_capsule_fit
 from part_presets import fname, names_from_header
 from paths import CACHE, PAK_DIR, mesh_file, unique_asset
 from player_parts import ACCESSORY_TABLE, accessory_packages, name_at, properties, read_part_table, read_part
-from static_mesh import convert
+from bp_character.static_mesh import convert
 
 
 def skeleton(path):

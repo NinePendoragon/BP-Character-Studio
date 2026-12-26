@@ -9,12 +9,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_limb_blender import CACHE, OUT, POSES, part, positions, pose
 from character import import_part
-from garment_asset import read_clothing, read_override
-from garment_binding import section_bindings
-from garment_limits import install_cloth
-from garment_collision import boot_support, collision_shapes
-from garment_drape import bake_preview
-from clothing_fit import equipment_opacity_mask
+from bp_garments.garment_asset import read_clothing, read_override
+from bp_garments.garment_binding import section_bindings
+from bp_garments.garment_limits import install_cloth
+from bp_garments.garment_collision import boot_support, collision_shapes
+from bp_garments.garment_drape import bake_preview
+from bp_fitting.clothing_fit import equipment_opacity_mask
 
 
 def animate(rig):

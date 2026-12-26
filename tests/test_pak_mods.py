@@ -178,8 +178,8 @@ class ModMeshTests(unittest.TestCase):
         from pak_mods import skeletal_materials
         refs = {-1: ("/Game/Hair/M_Hair", "M_Hair"), -2: (path, "M_Flower")}
         with patch("part_presets.names_from_header", return_value=["None"]), \
-             patch("garment_asset.package_exports", return_value={1: ("SkeletalMesh", asset.stem, data)}), \
-             patch("garment_asset.override_reference", side_effect=lambda h, n, r: refs[r]):
+             patch("bp_garments.garment_asset.package_exports", return_value={1: ("SkeletalMesh", asset.stem, data)}), \
+             patch("bp_garments.garment_asset.override_reference", side_effect=lambda h, n, r: refs[r]):
             return skeletal_materials(asset, model)
 
     def disabled(self, *, flag=1, ref=0, first=0, named=False, broken=False, pairs=3):
@@ -227,8 +227,8 @@ class ModMeshTests(unittest.TestCase):
             path = "/Game/Character/Enpc/F000_gca00/Material/" + variant
             model["materials"] = [dict(name=base), dict(name="M_CH_F000_bdu_other_000")]
             with patch("part_presets.names_from_header", return_value=["None"]), \
-                 patch("garment_asset.package_exports", return_value={1: ("SkeletalMesh", asset.stem, data)}), \
-                 patch("garment_asset.override_reference", return_value=(path, variant)):
+                 patch("bp_garments.garment_asset.package_exports", return_value={1: ("SkeletalMesh", asset.stem, data)}), \
+                 patch("bp_garments.garment_asset.override_reference", return_value=(path, variant)):
                 self.assertEqual(skeletal_materials(asset, model), {0:path})
                 model["materials"][0]["name"] = variant
                 self.assertEqual(skeletal_materials(asset, model), {})
@@ -317,7 +317,7 @@ class ModMaterialTests(unittest.TestCase):
         cloth = self.npc_fixture()
         package = "/Game/Character/Enpc/Test/Model/SK_CH_Test_body"
         with patch("part_presets.extract", return_value={package:"body"}) as extract, \
-             patch("garment_asset.read_clothing", return_value=[cloth]):
+             patch("bp_garments.garment_asset.read_clothing", return_value=[cloth]):
             hidden = set()
             self.bind(hidden=hidden)
             self.assertEqual(extract.call_args.args[0], [package])
@@ -360,7 +360,7 @@ class ModMaterialTests(unittest.TestCase):
 
     def test_resized_npc_cage_needs_full_correspondence(self):
         import numpy as np
-        from garment_binding import helper_sections
+        from bp_garments.garment_binding import helper_sections
         xyz = np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1],[.3,.2,.1]], dtype="<f4")
         triangles = np.array([[0,1,4],[1,2,4],[2,3,4],[3,0,4]])
         cloth = SimpleNamespace(xyz=xyz, triangles=triangles)
@@ -470,7 +470,7 @@ class ModMaterialTests(unittest.TestCase):
 
     def test_gca_palette_only_changes_red_cloth_and_keeps_shadows(self):
         import numpy as np
-        from dye_textures import gca_cloak_albedo, srgb_to_linear
+        from bp_lighting.dye_textures import gca_cloak_albedo, srgb_to_linear
         from save_colors import fabric_inks
         from wardrobe import item
         part = dict(item("bdu_gud_001_01", 4), studio_tint=True)
@@ -506,7 +506,7 @@ class ModMaterialTests(unittest.TestCase):
 
     def test_npc_dye_respects_trim_detail_and_reset(self):
         import numpy as np
-        from dye_textures import upper_albedo
+        from bp_lighting.dye_textures import upper_albedo
         from save_colors import fabric_inks, PALETTE
         from wardrobe import item
         part = item("bdu_gud_001_01")
@@ -579,7 +579,7 @@ class ModMaterialTests(unittest.TestCase):
     def test_enpc_black_default_does_not_multiply_painted_colors(self):
         from save_colors import fabric_inks, PALETTE
         from wardrobe import item
-        from dye_textures import upper_albedo, linear_to_srgb
+        from bp_lighting.dye_textures import upper_albedo, linear_to_srgb
         import numpy as np
         authored = {key: (0., 0., 0.) for key in ("Red", "Green", "Blue", "Black")}
         args = (authored, {}, False, (), False, False, True, {"Base Color": "upper_D.tga"})

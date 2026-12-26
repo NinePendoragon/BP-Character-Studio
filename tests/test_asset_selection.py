@@ -10,7 +10,7 @@ import paths
 from part_presets import fname
 from player_parts import Part, outfit_mesh, read_part, read_part_table, saved_packages
 from character import prepare_textures
-from makeup import mask_path
+from bp_character.makeup import mask_path
 from materials import textures
 
 
@@ -204,7 +204,7 @@ class AssetSelectionTests(unittest.TestCase):
         import base64
         import json
         import numpy as np
-        from clothing_fit import filter_gloved_arms, glove_opacity_mask
+        from bp_fitting.clothing_fit import filter_gloved_arms, glove_opacity_mask
         from face_surface import array
 
         source = paths.mesh_file("SK_CH_F000_bdu_jun_000_01", required=False)
@@ -294,7 +294,7 @@ class AssetSelectionTests(unittest.TestCase):
 
     def test_shoe_sock_sections_follow_only_an_enabled_garment_material(self):
         from types import SimpleNamespace
-        from clothing_fit import bind_shoe_stockings
+        from bp_fitting.clothing_fit import bind_shoe_stockings
 
         class MeshObject(dict):
             type = "MESH"
@@ -417,7 +417,7 @@ class AssetSelectionTests(unittest.TestCase):
 
     def test_upper_shader_preserves_base_and_prioritizes_red_last(self):
         import numpy as np
-        from dye_textures import upper_albedo, srgb_to_linear
+        from bp_lighting.dye_textures import upper_albedo, srgb_to_linear
         base = np.array([[[.25, .4, .6, .8]] * 3], dtype=np.float32)
         mask = np.array([[[1, 1, 1], [0, 0, 1], [.5, .5, .5]]])
         detail = np.array([[[0, 0, 0], [1, 1, 1], [.2, .8, .5]]])

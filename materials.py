@@ -457,7 +457,7 @@ def apply_outer_cutout(mat, shader):
 
 
 def accessory_effects(name, family):
-    from iris_material import emission_color
+    from bp_lighting.iris_material import emission_color
     blend = family in {"CostumeBlend", "WeaponBlend"}
     opacity = material_scalar(name, "Opacity", 1.) if blend else 1.
     def glow(key):
@@ -554,7 +554,7 @@ def apply_face_detail(mat, maps, *, ear=None):
         tree.links.new(regions.outputs["Vector"], masks.inputs[0])
     ink = None
     if white:
-        from face_outline import outline_material
+        from bp_character.face_outline import outline_material
         ink = outline_material("M_CH_Outline_nose_C000", material_chain("M_CH_Outline_nose_C000"))
         if ink is not None:
             # Blender has no BP toon composition pass. Use the native face ink

@@ -68,8 +68,8 @@ def restore_mod_materials(asset, model, export, hidden_helpers=None):
 def npc_cloth_sections(asset, model, package):
     """Verify a repacked NPC's dummy sections against the original physical mesh."""
     import struct
-    from garment_asset import read_clothing
-    from garment_binding import helper_sections
+    from bp_garments.garment_asset import read_clothing
+    from bp_garments.garment_binding import helper_sections
     from part_presets import extract
     if package.lstrip("/").casefold() in MODS.owners:
         return set()
@@ -155,7 +155,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
     import bpy
     replaced = rebuilding_face and slot in {"line", "eye", "nose", "mouth", "brow"}
     if slot.startswith("accessory") and asset.name.endswith("-sections.glb"):
-        from static_mesh import import_static
+        from bp_character.static_mesh import import_static
         import_static(asset)
         return True
     if asset.suffix.lower() != ".gltf" or replaced:
@@ -163,13 +163,13 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         return True
     import tempfile
     model = json.loads(asset.read_text(encoding="utf-8"))
-    from ear_outline import prepare
+    from bp_character.ear_outline import prepare
     from player_parts import COSTUME
     hidden_helpers = set()
     if (slot in COSTUME and model.get("accessors") and len(model["meshes"])==1
             and any(m.get("name","").startswith("dummy_material_") for m in model.get("materials",[]))):
-        from garment_binding import helper_sections
-        from garment_asset import read_clothing
+        from bp_garments.garment_binding import helper_sections
+        from bp_garments.garment_asset import read_clothing
         from part_presets import extract
         from paths import CACHE, PAK_DIR, umodel, warn
         import struct
@@ -209,18 +209,18 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
         model, asset.parent, glove_upper, head_back=slot == "head_back", accessory=accessory, export=export)
     if (slot == "upper" and asset.stem == "SK_CH_F000_bdu_gud_001_01" and mod_mesh(asset)
             and not (glove_mask or shoe_mask)):
-        from clothing_fit import fit_gacha_costume
+        from bp_fitting.clothing_fit import fit_gacha_costume
         raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
         if fit_gacha_costume(model, raw):
             prepared = True
             print("扭蛋娘服装：调整袖口、肩部和腿部内层间距", flush=True)
     if slot == "shoes" and outer_parts and asset.stem == "SK_CH_F000_sho_cmn_002":
-        from clothing_fit import fit_boot_buckle
+        from bp_fitting.clothing_fit import fit_boot_buckle
         raw = (asset.parent / model["buffers"][0]["uri"]).read_bytes()
         prepared = fit_boot_buckle(model, raw, outer_parts.get("lower")) or prepared
     empty_sections = set()
     if source is not None:
-        from clothing_fit import filter_limb_faces
+        from bp_fitting.clothing_fit import filter_limb_faces
         removed_faces, empty_sections = filter_limb_faces(
             model, source, glove_mask=glove_mask, shoe_mask=shoe_mask, cuts=cuts, outer_parts=outer_parts)
         hidden_helpers.update(empty_sections)
@@ -228,7 +228,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
             prepared = True
             print(f"{slot} 遮挡分区（手套 {glove_mask:g}，鞋靴 {shoe_mask:g}），移除 {removed_faces} 个内层面", flush=True)
     if slot in COSTUME:
-        from garment_binding import tag_render_vertices
+        from bp_garments.garment_binding import tag_render_vertices
         prepared = tag_render_vertices(model,slot) or prepared
     restored = any(m.get("name", "").startswith("BP outline ") for m in model.get("materials", []))
     outlines = {i for i, mat in enumerate(model.get("materials", []))
@@ -264,7 +264,7 @@ def import_part(asset, slot, *, rebuilding_face=False, glove_upper=None, glove_m
 
 
 def prepare_textures(appearance, parts, cache, export):
-    from lash_mask import asset_name as eyelash_asset
+    from bp_character.lash_mask import asset_name as eyelash_asset
     lash = eyelash_asset(appearance)
     requests = []
     if lash:

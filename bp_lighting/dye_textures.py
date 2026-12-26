@@ -179,7 +179,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         return resample_uv(native_pixels(image, raw), width, height)
 
     def configure_hair_image(image, path):
-        from hair_shader import hair_srgb
+        from bp_lighting.hair_shader import hair_srgb
         image.alpha_mode = "CHANNEL_PACKED"
         image.colorspace_settings.name = "sRGB" if hair_srgb(path) else "Non-Color"
 
@@ -190,7 +190,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     base = hair_image_pixels(source, maps["Base Color"]) if tint_from_mask else native_pixels(source)
     strand_light = None
     if tint_from_mask and shadows is not None:
-        from hair_shader import strand_light_coverage
+        from bp_lighting.hair_shader import strand_light_coverage
         strand_light = resample_uv(strand_light_coverage(base[..., 0])[..., None], width, height)[..., 0]
     base = resample_uv(base, width, height)
     if mask_image is None:
@@ -203,7 +203,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
     mapping = None
     patterned = False
     if gradient:
-        from hair_gradient import HairGradient
+        from bp_lighting.hair_gradient import HairGradient
         mapping = HairGradient.from_material(name, height_setting, range_setting)
         patterned = gradient.stem.lower() != "c000_gra_000_mask"
         gradient_image = bpy.data.images.load(str(gradient), check_existing=True)
@@ -212,7 +212,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
             # Only the saved solid-view texture and atlas need its UV projection.
             configure_hair_image(gradient_image, gradient)
         elif hair_mesh:
-            from hair_gradient import height_ramp
+            from bp_lighting.hair_gradient import height_ramp
             import re
             material = re.sub(r"\.\d{3}$", "", name)
             atlas = hair_image_pixels(gradient_image, gradient)[::-1, :, 0]
@@ -227,7 +227,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         base[..., :3] = 1.0
         mask = hair_dye_weights(mask, switches, weight)
     if iris and mask_image:
-        from iris_material import bake_iris
+        from bp_lighting.iris_material import bake_iris
         return bake_iris(mat, maps, inks, base, mask, pixels, width, height)
     shadow_pixels = None
     if shadows is not None:
@@ -288,7 +288,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         daylight = bpy.context.scene.get("bp_creation_daylight", True)
         if daylight:
             tree.links.new(key_factor(tree, hair=True), mix.inputs[0])
-        from hair_shader import strand_coverage, surface_palette
+        from bp_lighting.hair_shader import strand_coverage, surface_palette
         if mask_image and (hair_mesh or gradient is None):
             bright_color, shadow_color = surface_palette(
                 tree, mask_image, gradient_image if gradient else None,
@@ -346,7 +346,7 @@ def bake(mat, maps, inks, *, tint_from_mask=False, gradient=None,
         tree.links.new(mix.outputs[0], hair_surface.inputs["Color"])
         surface = hair_surface.outputs[0]
         if highlight:
-            from hair_highlight import highlight_mask
+            from bp_lighting.hair_highlight import highlight_mask
             texture = bpy.data.images.load(str(highlight),check_existing=True)
             strength = highlight_mask(tree, texture, highlight_uv, name)
             glossy = tree.nodes.new("ShaderNodeBsdfGlossy")

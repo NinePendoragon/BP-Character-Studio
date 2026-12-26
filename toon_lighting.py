@@ -197,7 +197,7 @@ def lip_highlight(tree, shader, enabled):
 
 def ear_folds(tree, palette):
     """Tint the inner ear in both palettes, independently of DI alpha ink."""
-    from ear_outline import EAR_REGION
+    from bp_character.ear_outline import EAR_REGION
     from ear_post import CONTROL
 
     # The back of the head and the ear share a material. Only ear islands

@@ -6,8 +6,8 @@ class GarmentProvenanceTests(unittest.TestCase):
         from dataclasses import replace
         import struct
         import numpy as np
-        from garment_asset import ClothAsset
-        from garment_binding import RECORD, resolve_sections
+        from bp_garments.garment_asset import ClothAsset
+        from bp_garments.garment_binding import RECORD, resolve_sections
         triangle = np.eye(3)
         mapping = np.zeros(3,dtype=RECORD)
         mapping['weight'] = 1.
@@ -39,7 +39,7 @@ class GarmentProvenanceTests(unittest.TestCase):
 
     def test_near_static_band_preserves_pins_and_mobile_panels(self):
         import numpy as np
-        from garment_limits import near_static_band
+        from bp_garments.garment_limits import near_static_band
         d = np.array([0.,.01,.01,.01,.01,.01,20.])
         inv = np.array([0.,0.,1.,1.,1.,1.,1.])
         np.testing.assert_array_equal(near_static_band(d,inv),[2,3,4,5])
@@ -48,7 +48,7 @@ class GarmentProvenanceTests(unittest.TestCase):
 
     def test_fast_contact_settles_in_skin_space_without_crossing_obstacles(self):
         import numpy as np
-        from garment_drape import settle_contacts
+        from bp_garments.garment_drape import settle_contacts
         skin = np.zeros((12,3,3))
         skin[:,:,0] = np.arange(12)[:,None]*.2
         path = skin.copy()
@@ -71,7 +71,7 @@ class GarmentProvenanceTests(unittest.TestCase):
 
     def test_close_loop_only_smooths_stationary_tail(self):
         import numpy as np
-        from garment_drape import close_loop
+        from bp_garments.garment_drape import close_loop
         skin = np.zeros((28,2,3))
         skin[1:5,:,0] = .1
         output = skin.copy()
@@ -87,7 +87,7 @@ class GarmentProvenanceTests(unittest.TestCase):
         import numpy as np
         from types import SimpleNamespace as NS
         from garment_motion import cloth_skin
-        from garment_asset import ClothAsset
+        from bp_garments.garment_asset import ClothAsset
         class Rig:
             def __init__(self,name):
                 self.data = NS(bones={name:None})
@@ -114,8 +114,8 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_only_equivalent_lod0_solvers_are_shared(self):
         from dataclasses import replace
         import numpy as np
-        from garment_binding import distinct_clothing
-        from garment_asset import ClothAsset
+        from bp_garments.garment_binding import distinct_clothing
+        from bp_garments.garment_asset import ClothAsset
         xyz=np.eye(3)
         a=ClothAsset("one","legs",{},xyz,np.array([[0,1,2]]),{1:np.ones(3)},
                      [[("hip",1.)]]*3,np.ones(3),np.arange(3),xyz,b"sections")
@@ -129,7 +129,7 @@ class GarmentProvenanceTests(unittest.TestCase):
         from types import SimpleNamespace
         import numpy as np
         from garment_motion import fitted_particles
-        from garment_drape import simulate
+        from bp_garments.garment_drape import simulate
         xyz = np.array([[0.,0.,0.],[.3,0.,0.],[0.,.1,0.]])
         asset = SimpleNamespace(xyz=xyz.copy(), triangles=np.array([[0,1,2]]),
                                 bones=[[("root",1.)], [("hip",.75),("root",.25)], [("root",1.)]],
@@ -147,7 +147,7 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_playback_bound_does_not_change_source_or_light_fabric(self):
         from types import SimpleNamespace
         import numpy as np
-        from garment_limits import playback_limits
+        from bp_garments.garment_limits import playback_limits
         a = SimpleNamespace(name="SK_CH_F000_bdu_test", inverse_masses=np.array([0.,1.,1.,1.]),
                             maps={1:np.array([40.,40.,40.,.5]),2:np.full(4,50.),
                                   3:np.array([48.,48.,0.,48.])})
@@ -158,7 +158,7 @@ class GarmentProvenanceTests(unittest.TestCase):
 
     def test_damped_coat_retains_moving_pins_and_loops(self):
         from types import SimpleNamespace
-        from garment_drape import simulate
+        from bp_garments.garment_drape import simulate
         import numpy as np
         xyz=np.array([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.]])
         a=SimpleNamespace(name="SK_CH_F000_bdu_test", xyz=xyz, triangles=np.array([[0,1,2]]),
@@ -178,8 +178,8 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_action_drape_starts_outside_the_leg_and_repeats_at_the_loop(self):
         import numpy as np
         from types import SimpleNamespace
-        from garment_collision import capsule
-        from garment_drape import animated_planes, simulate
+        from bp_garments.garment_collision import capsule
+        from bp_garments.garment_drape import animated_planes, simulate
 
         vertices = np.array([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.]])
         asset = SimpleNamespace(xyz=vertices, triangles=np.array([[0,1,2]]),
@@ -201,7 +201,7 @@ class GarmentProvenanceTests(unittest.TestCase):
     def test_source_indices_survive_filtering_a_same_material_section(self):
         import base64
         import numpy as np
-        from garment_binding import tag_render_vertices
+        from bp_garments.garment_binding import tag_render_vertices
         model = {"meshes":[{"primitives":[{"material":0,"attributes":{"POSITION":i}} for i in range(2)]}],
                  "accessors":[{"count":3},{"count":4}], "buffers":[{}], "bufferViews":[]}
         self.assertTrue(tag_render_vertices(model,"lower"))
@@ -213,7 +213,7 @@ class GarmentProvenanceTests(unittest.TestCase):
         np.testing.assert_array_equal(ids[:,0],[4,5,6,7])
 
     def test_tether_stays_on_connected_surface(self):
-        from garment_limits import attachment_paths
+        from bp_garments.garment_limits import attachment_paths
         import numpy as np
         xyz = np.array([[0.,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,.001],[1,0,.001],[0,1,.001]])
         faces = np.array([[0,1,2],[1,3,2],[4,5,6]])
@@ -222,7 +222,7 @@ class GarmentProvenanceTests(unittest.TestCase):
         np.testing.assert_allclose(length,[0,1,1,2,-1,-1,-1])
 
     def test_self_collision_respects_rest_layers_and_scene_scale(self):
-        from garment_limits import rest_self_distance
+        from bp_garments.garment_limits import rest_self_distance
         import numpy as np
         layer = np.array([[0.,0.,0.],[1,0,0],[0,1,0]])
         xyz = np.vstack((layer,layer*.1+[.25,.25,.02]))
@@ -236,7 +236,7 @@ class GarmentProvenanceTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("requires Blender")
-        from garment_limits import moving_frame_tree
+        from bp_garments.garment_limits import moving_frame_tree
         from mathutils import Vector
         objects = []
         group = None
@@ -275,7 +275,7 @@ class GarmentProvenanceTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("requires Blender")
-        from garment_limits import displacement_tree
+        from bp_garments.garment_limits import displacement_tree
         rest = [(0,0,0),(1,0,0),(0,1,0),(0,-1,0)]
         objects = []
         tree = None
@@ -316,7 +316,7 @@ class GarmentProvenanceTests(unittest.TestCase):
             import bpy
         except ImportError:
             self.skipTest("requires Blender")
-        from garment_limits import displacement_tree
+        from bp_garments.garment_limits import displacement_tree
         objects = []
         for name,pts in [("reference",[(0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,0,1),(0,1,1)]),
                          ("sim",[(0,0,-.3),(1,0,-.3),(0,1,-.3)]),
@@ -352,7 +352,7 @@ class GarmentProvenanceTests(unittest.TestCase):
 class CookedKimonoTests(unittest.TestCase):
     def test_current_game_physical_surface(self):
         from pathlib import Path
-        from garment_asset import read_clothing
+        from bp_garments.garment_asset import read_clothing
         from paths import CACHE
         path = next((CACHE/"garment-physics").rglob("SK_CH_F000_bdu_jpn_001_04.uasset"), None)
         if path is None:
@@ -367,7 +367,7 @@ class CookedKimonoTests(unittest.TestCase):
         self.assertTrue(all(abs(sum(w for _, w in row)-1) < .01 for row in weights))
 
     def test_wrist_chains_reference_game_collision_bones(self):
-        from garment_bones import linked_profile
+        from bp_garments.garment_bones import linked_profile
         from paths import CACHE,unique_asset
         if not unique_asset(CACHE/"garment-physics","AB_F000_bdu_jpn_001.uasset"):
             self.skipTest("requires cooked animation blueprint")
@@ -383,7 +383,7 @@ class CookedKimonoTests(unittest.TestCase):
 
 class NativeGarmentTests(unittest.TestCase):
     def test_tapered_capsule_radii_follow_unreal_axes(self):
-        from garment_collision import capsule
+        from bp_garments.garment_collision import capsule
         vertices,_ = capsule(30.,8.,4.)
         self.assertAlmostEqual(vertices[:,2].min(),-19.)
         self.assertAlmostEqual(vertices[:,2].max(),23.)
@@ -397,7 +397,7 @@ class NativeGarmentTests(unittest.TestCase):
     def test_rotated_cloth_triangle_preserves_folds_and_static_skinning(self):
         import numpy as np
         import struct
-        from garment_binding import RECORD, section_bindings
+        from bp_garments.garment_binding import RECORD, section_bindings
         tri = np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
         points = np.array([[.2,.3,.04],[.4,.4,-.01],[.3,.2,0.]])
         gltf = points[:,[0,2,1]].copy()
@@ -431,9 +431,9 @@ class NativeGarmentTests(unittest.TestCase):
         import numpy as np
         from collections import Counter
         from face_surface import load
-        from garment_binding import section_bindings
-        from garment_collision import collision_shapes
-        from garment_asset import read_clothing
+        from bp_garments.garment_binding import section_bindings
+        from bp_garments.garment_collision import collision_shapes
+        from bp_garments.garment_asset import read_clothing
         from paths import CACHE
         folder = CACHE / "garment-physics"
         for name,count,influences,static,shapes,hz in (
@@ -470,8 +470,8 @@ class NativeGarmentTests(unittest.TestCase):
 
 
     def test_outfits_outside_the_original_two(self):
-        from garment_asset import read_clothing
-        from garment_binding import helper_sections,section_bindings
+        from bp_garments.garment_asset import read_clothing
+        from bp_garments.garment_binding import helper_sections,section_bindings
         from face_surface import load
         from paths import CACHE,unique_asset
         for name,count,particles,hz in (("SK_CH_F000_bdu_jpn_001_05",2324,608,150),
@@ -488,9 +488,9 @@ class NativeGarmentTests(unittest.TestCase):
             self.assertEqual(set(cloth.maps),{1,2,3})
 
     def test_winter_variant_uses_external_config_and_separate_render_section(self):
-        from garment_asset import read_clothing,read_override
-        from garment_binding import helper_sections,section_bindings
-        from garment_collision import collision_shapes
+        from bp_garments.garment_asset import read_clothing,read_override
+        from bp_garments.garment_binding import helper_sections,section_bindings
+        from bp_garments.garment_collision import collision_shapes
         from face_surface import load
         from part_presets import extract
         from paths import CACHE
@@ -507,7 +507,7 @@ class NativeGarmentTests(unittest.TestCase):
         (section,base,_,mapping), = section_bindings(cloth.render_data,doc,binary,cloth.xyz)
         self.assertEqual((section,base,len(mapping[0]),len(cloth.xyz)),(2,25861,8468,334))
         self.assertEqual(int((mapping[-1].sum(1)>0).sum()),7846)
-        from garment_limits import attachment_paths,rest_self_distance
+        from bp_garments.garment_limits import attachment_paths,rest_self_distance
         anchors,lengths = attachment_paths(cloth.xyz,cloth.triangles,cloth.inverse_masses==0)
         self.assertTrue((cloth.inverse_masses[anchors]==0).all())
         self.assertEqual(int((lengths==0).sum()),128)

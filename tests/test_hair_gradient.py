@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from hair_gradient import HairGradient, height_ramp
+from bp_lighting.hair_gradient import HairGradient, height_ramp
 
 
 class HairGradientTests(unittest.TestCase):

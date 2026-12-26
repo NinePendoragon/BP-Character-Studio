@@ -35,7 +35,7 @@ def load_game_palette(cache, exe, pak):
             raise ValueError(f"Unsupported {field} encoding in {asset.name}")
         result[group] = {str(i):rgb for i,rgb in enumerate(colors)}
     PALETTE.update(result)
-    from makeup import color_rows
+    from bp_character.makeup import color_rows
     return color_rows(asset)
 
 
@@ -56,7 +56,7 @@ VECTOR = re.compile(r"Name=BaseColor_(Black|Red|Green|Blue)\s*\}\s*ParameterValu
 
 
 def skin_rgb(part):
-    from makeup import swatch_index
+    from bp_character.makeup import swatch_index
     index = swatch_index(part)
     return PALETTE["skin"].get(str(index)) if index is not None else None
 
@@ -217,7 +217,7 @@ def fabric_inks(part, authored, palette, primary, ranges, stocking, sock, mod_fa
 def refresh_fabric(appearance, changed, recipes):
     """Update the image used by both toon passes without replacing nodes or rejoining meshes."""
     import numpy as np
-    from dye_textures import bake
+    from bp_lighting.dye_textures import bake
     if not changed or not changed.issubset(recipes):
         return False
     for slot in changed:
@@ -239,7 +239,7 @@ def refresh_fabric(appearance, changed, recipes):
 def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=None, occupied_by=None, preview_dyes=None):
     import bpy
     import numpy as np
-    from dye_textures import bake
+    from bp_lighting.dye_textures import bake
     from part_presets import costume_ranges
     ranges = costume_ranges(CACHE)
     meshes = meshes or {}
@@ -286,10 +286,10 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                         if path:
                             maps[role] = path
                 source = "saved iris HSV, game mask order Black/Blue/Green/Red"
-                from iris_material import iris_inks
+                from bp_lighting.iris_material import iris_inks
                 inks = iris_inks(part, eye_rows)
             elif slot == "face_surface" and ("eyelash" in lower or "_brw_" in lower):
-                from lash_mask import feature_color
+                from bp_character.lash_mask import feature_color
                 feature = "eyelash" if "eyelash" in lower else "eyebrow"
                 rgb = feature_color(a, feature, hair_tables)
                 inks = [rgb] * 4
@@ -300,9 +300,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 authored = authored_colors(name)
                 inks = [base] + [authored.get(k,base) for k in CHANNELS[1:]]
             elif hair:
-                from hair_palette import hair_channels
+                from bp_lighting.hair_palette import hair_channels
                 if extension:
-                    from hair_shader import bind_coordinates
+                    from bp_lighting.hair_shader import bind_coordinates
                     if not obj.data.attributes.get("bp_hair_bind_cm"):
                         bind_coordinates(obj)
                     part = a.get("hair", {})

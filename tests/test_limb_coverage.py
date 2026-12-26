@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from character import import_part
-from clothing_fit import covered_stockings, filter_limb_faces, occupied_locations, resolve_limb_coverage
+from bp_fitting.clothing_fit import covered_stockings, filter_limb_faces, occupied_locations, resolve_limb_coverage
 from gltf_arrays import array
 from part_presets import fname
 
@@ -69,15 +69,15 @@ class LimbCoverageTests(unittest.TestCase):
         parts = dict(upper="dress", underwear_upper="top", underwear="bottom")
         packages = dict(upper="CP_dress", underwear_upper="CP_top", underwear="CP_bottom")
         owners = {}
-        with patch("clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
-             patch("clothing_fit.occupied_locations", return_value={"UnderwearUpper"}):
+        with patch("bp_fitting.clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
+             patch("bp_fitting.clothing_fit.occupied_locations", return_value={"UnderwearUpper"}):
             resolve_limb_coverage(parts, packages, Path("."), occupied_by=owners)
         self.assertEqual(owners, {"upper":{"underwear_upper"}})
         self.assertEqual(parts, dict(upper="dress", underwear="bottom"))
         self.assertNotIn("underwear_upper", packages)
 
     def test_station_uniform_rebuilds_inner_without_unlocking_latent_gloves(self):
-        from npc_costumes import replacements
+        from bp_fitting.npc_costumes import replacements
         from wardrobe import compose, item
         for key in ("bdu_lqd_001_01", "bdu_npc_lqd_01"):
             a = dict(gender=1, upper=item(key), gloves=item("glv_naked"), shoes=item("sho_naked"))
@@ -94,9 +94,9 @@ class LimbCoverageTests(unittest.TestCase):
         parts = dict(upper="dress", gloves="hand", shoes="foot", lower="legs")
         packages = dict(parts)
         owners = {}
-        with patch("clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
-             patch("clothing_fit.occupied_locations", return_value={"Gloves", "Shoes", "Lower"}), \
-             patch("clothing_fit.equipment_opacity_mask", return_value=.4):
+        with patch("bp_fitting.clothing_fit.unique_asset", return_value=Path("dress.uasset")), \
+             patch("bp_fitting.clothing_fit.occupied_locations", return_value={"Gloves", "Shoes", "Lower"}), \
+             patch("bp_fitting.clothing_fit.equipment_opacity_mask", return_value=.4):
             masks = resolve_limb_coverage(parts, packages, Path("."), occupied_by=owners, replace={"shoes"})
         self.assertEqual(parts, {"upper": "dress", "shoes": "foot"})
         self.assertEqual(owners, {"upper": {"lower", "gloves"}})
@@ -123,7 +123,7 @@ class LimbCoverageTests(unittest.TestCase):
             self.assertEqual(_trim_faces(mesh, {0: "trim"}, pts, -1, .85), set())
 
     def test_only_the_split_cloth_boundary_moves(self):
-        from clothing_fit import inset_rims
+        from bp_fitting.clothing_fit import inset_rims
         angle=np.arange(8)*np.pi/4
         center=np.array([.12,.5,0.])
         ring=center+.04*np.column_stack((np.cos(angle),np.zeros(8),np.sin(angle)))
@@ -209,9 +209,9 @@ class LimbCoverageTests(unittest.TestCase):
     def test_occupied_slots_cannot_drive_masks(self):
         parts = dict(upper="dress", lower="pants", gloves="glove", shoes="boot")
         packages = parts.copy()
-        with patch("clothing_fit.unique_asset", return_value="dress"), \
-             patch("clothing_fit.occupied_locations", return_value={"Lower", "Gloves"}), \
-             patch("clothing_fit.equipment_opacity_mask", return_value=.4) as mask:
+        with patch("bp_fitting.clothing_fit.unique_asset", return_value="dress"), \
+             patch("bp_fitting.clothing_fit.occupied_locations", return_value={"Lower", "Gloves"}), \
+             patch("bp_fitting.clothing_fit.equipment_opacity_mask", return_value=.4) as mask:
             result = resolve_limb_coverage(parts, packages, Path("."))
         self.assertEqual(parts, {"upper": "dress", "shoes": "boot"})
         self.assertEqual(packages, parts)
@@ -227,7 +227,7 @@ class LimbCoverageTests(unittest.TestCase):
         self.assertEqual(covered_stockings(scene, {"upper": {"M_CH_F000_bdl_dress_socks": 88}}), 0)
 
     def test_gacha_fit_matches_entire_variant_and_preserves_shared_positions(self):
-        from clothing_fit import fit_gacha_costume
+        from bp_fitting.clothing_fit import fit_gacha_costume
         names = ["thigh", "arms", "other_thigh"] + [
             f"M_CH_F000_{part}_gca_000_ex02" for part in ("bdu", "bdl", "cloak")]
         model, raw = fixture(names, [255] * 6)
@@ -257,7 +257,7 @@ class LimbCoverageTests(unittest.TestCase):
             self.assertLess(delta[i], .006)
 
     def test_buckle_keeps_original_sock_opening_and_only_changes_matching_shoe(self):
-        from clothing_fit import fit_boot_buckle
+        from bp_fitting.clothing_fit import fit_boot_buckle
         model, _ = fixture(['M_CH_F000_sho_cmn_002'], [255]*6)
         source = np.array([[.162,.433,.01],[-.162,.433,.01],[.12,.433,.01],
                            [.162,.02,.01],[.162,.60,.01],[.162,.433,.01]], '<f4')
@@ -272,7 +272,7 @@ class LimbCoverageTests(unittest.TestCase):
         self.assertEqual(model['accessors'][attrs['POSITION']]['count'],len(source))
 
     def test_folded_cuff_falloff_preserves_axis_and_split_vertices(self):
-        from clothing_fit import taper_rim
+        from bp_fitting.clothing_fit import taper_rim
         angles = np.arange(8)*np.pi/4
         center = [.25,1.3,0]
         rim = center+.04*np.column_stack([np.cos(angles),np.zeros(8),np.sin(angles)])
@@ -290,7 +290,7 @@ class LimbCoverageTests(unittest.TestCase):
 
 class UnlockedLowerTests(unittest.TestCase):
     def test_only_fully_coincident_leg_faces_are_masked(self):
-        from clothing_fit import coincident_faces
+        from bp_fitting.clothing_fit import coincident_faces
         tri = np.array([[0.,0.,0.], [1.,0.,0.], [0.,1.,1.]])
         shifted = tri.copy()
         shifted[0,1] += .001

@@ -279,7 +279,7 @@ def mod_material_candidate(name):
 
 
 def _skeletal_table(asset):
-    from garment_asset import package_exports
+    from bp_garments.garment_asset import package_exports
     from part_presets import names_from_header
     from player_parts import properties
     header = asset.read_bytes()
@@ -347,7 +347,7 @@ def disabled_sections(asset, model):
 
 def skeletal_materials(asset, model):
     """Verify glTF placeholders and NPC variant slots against FSkeletalMaterial imports."""
-    from garment_asset import override_reference
+    from bp_garments.garment_asset import override_reference
     header, names, data, pos, count = _skeletal_table(asset)
     slots = _section_slots(data, pos + count * 40, model, count)
     result = {}

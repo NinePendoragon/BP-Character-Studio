@@ -319,7 +319,7 @@ def smooth_body_seams(scene):
 def align_glove_ring(upper, glove, tolerance=8e-5):
     """Snap only a closed loop of matching skin edges in the common bind frame."""
     from face_surface import array
-    from ear_outline import append_vectors
+    from bp_character.ear_outline import append_vectors
 
     def boundary(doc, buf):
         nodes = [n for n in doc["nodes"] if "mesh" in n]

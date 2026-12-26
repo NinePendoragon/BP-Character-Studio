@@ -5,14 +5,14 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from ear_outline import PREFIX, prepare_shells
+from bp_character.ear_outline import PREFIX, prepare_shells
 from face_surface import array
-from hair_outline import WEIGHTS, read_profile
+from bp_character.hair_outline import WEIGHTS, read_profile
 
 
 class HairOutlineTests(unittest.TestCase):
     def test_hair_bake_keeps_alternating_texels_at_native_width(self):
-        from dye_textures import bake
+        from bp_lighting.dye_textures import bake
 
         size = (2048, 2)
         source = MagicMock(size=size, is_float=True)
@@ -38,7 +38,7 @@ class HairOutlineTests(unittest.TestCase):
         np.testing.assert_allclose(result[..., 0], values[..., 0], atol=1e-6)
 
     def test_dye_bake_keeps_both_axes_of_rectangular_sources(self):
-        from dye_textures import bake, linear_to_srgb
+        from bp_lighting.dye_textures import bake, linear_to_srgb
 
         source = MagicMock(size=(1, 3), is_float=True)
         source.pixels.foreach_get.side_effect = lambda buf: np.copyto(
@@ -65,7 +65,7 @@ class HairOutlineTests(unittest.TestCase):
         np.testing.assert_allclose(rgb[:, 1::2, 0], np.tile(expected[:, None], (1, 1024)))
 
     def test_strands_use_di_red_and_saved_shadow_palette(self):
-        from dye_textures import bake, linear_to_srgb
+        from bp_lighting.dye_textures import bake, linear_to_srgb
 
         di = np.array([[0, 1, 1, 1], [linear_to_srgb(.55), 0, 1, 1], [1, 0, 0, 1]], dtype=np.float32)
         source = MagicMock(size=(3, 1), is_float=False)
@@ -93,7 +93,7 @@ class HairOutlineTests(unittest.TestCase):
         self.assertEqual(mask.colorspace_settings.name, "Non-Color")
 
     def test_live_strands_sample_native_di_before_the_clamped_ramp(self):
-        from hair_shader import STRAND_TAPS, strand_coverage
+        from bp_lighting.hair_shader import STRAND_TAPS, strand_coverage
 
         tree = MagicMock()
         nodes = {}
@@ -124,7 +124,7 @@ class HairOutlineTests(unittest.TestCase):
         self.assertIs(result, mean.outputs[0])
 
     def test_bake_filters_packed_channels_at_wrapped_texel_centers(self):
-        from dye_textures import resample_uv
+        from bp_lighting.dye_textures import resample_uv
 
         pixels = np.float32([[[0, 1], [1, 0]]])
         expected = np.float32([.25, .25, .75, .75])
@@ -136,7 +136,7 @@ class HairOutlineTests(unittest.TestCase):
     def test_cooked_hair_color_spaces_and_explicit_texture_override(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from hair_shader import hair_srgb
+        from bp_lighting.hair_shader import hair_srgb
 
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -148,7 +148,7 @@ class HairOutlineTests(unittest.TestCase):
             self.assertFalse(hair_srgb(root / "custom_DI.tga"))
 
     def test_highlight_checks_alpha_of_the_two_filtered_samples(self):
-        from hair_highlight import highlight_mask
+        from bp_lighting.hair_highlight import highlight_mask
         from collections import defaultdict
 
         tree = MagicMock()
@@ -169,7 +169,7 @@ class HairOutlineTests(unittest.TestCase):
         self.assertEqual(same.inputs[2].default_value, 0)
 
     def test_sloping_strand_edges_have_smaller_steps_without_shifting_the_strand(self):
-        from hair_shader import strand_light_coverage
+        from bp_lighting.hair_shader import strand_light_coverage
 
         y, x = np.indices((96, 128))
         for slope in (0.25, -0.25):
@@ -197,7 +197,7 @@ class HairOutlineTests(unittest.TestCase):
         values = dict(DistanceNear=0.5, DistanceMiddle=400, DistanceFar=1000,
                       WeightNear=0.07, WeightMiddle=0.4, WeightFar=0.5,
                       VertexPower=1.0, Z_Shift=-4.5)
-        with patch("hair_outline.material_scalar", side_effect=lambda _, key, default: values.get(key, default)):
+        with patch("bp_character.hair_outline.material_scalar", side_effect=lambda _, key, default: values.get(key, default)):
             profile = read_profile("instance")
             self.assertEqual(profile.distances, (0.005, 4, 10))
             np.testing.assert_allclose(profile.widths, (0.0007, 0.004, 0.005))
@@ -229,7 +229,7 @@ class HairOutlineTests(unittest.TestCase):
         surface = dict(material=1, attributes=shell["attributes"].copy(), indices=indices)
         original = copy.deepcopy(surface)
         model["meshes"] = [dict(primitives=[surface, shell])]
-        with patch("ear_outline.style", return_value=({"name": PREFIX + name}, .0007, 1)):
+        with patch("bp_character.ear_outline.style", return_value=({"name": PREFIX + name}, .0007, 1)):
             baked = prepare_shells(model, bytes(data))
         self.assertEqual(surface, original)
         self.assertEqual(shell["indices"], indices)

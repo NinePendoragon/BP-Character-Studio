@@ -12,11 +12,11 @@ from skirt_catalog import WORK, resource_tools
 from check_cloth_bend import animate, unity_sample
 from check_limb_blender import positions
 from character import import_part
-from garment_asset import read_clothing, read_override
-from garment_binding import distinct_clothing, resolve_sections
-from garment_collision import collision_shapes
-from garment_limits import install_cloth
-from garment_drape import bake_preview
+from bp_garments.garment_asset import read_clothing, read_override
+from bp_garments.garment_binding import distinct_clothing, resolve_sections
+from bp_garments.garment_collision import collision_shapes
+from bp_garments.garment_limits import install_cloth
+from bp_garments.garment_drape import bake_preview
 from garment_motion import check_saved_cloth_motion, equipped_collisions
 
 def rows(file):

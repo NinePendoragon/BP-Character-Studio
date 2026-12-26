@@ -476,7 +476,7 @@ def compose(original, changes, categories, allowed):
             a[slot] = dict(a[slot], parts_name=key)
         else:
             a[slot] = part
-    from npc_costumes import ARMS, BOOTS, outfit
+    from bp_fitting.npc_costumes import ARMS, BOOTS, outfit
     for slot, suits in (("shoes", BOOTS), ("gloves", ARMS)):
         if slot in changes and outfit(a) in suits:
             a[slot]["studio_replace"] = True

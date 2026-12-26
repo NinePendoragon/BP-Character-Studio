@@ -2,8 +2,8 @@
 import re
 
 from blender_nodes import modifier_input_path, set_modifier_input
-from ear_outline import EAR_REGION, PREFIX, style
-from hair_outline import PROFILE_MATERIALS, WEIGHTS, connect_displacement, read_profile
+from bp_character.ear_outline import EAR_REGION, PREFIX, style
+from bp_character.hair_outline import PROFILE_MATERIALS, WEIGHTS, connect_displacement, read_profile
 from paths import warn
 
 NATIVE = "bp_native_outline"
@@ -120,7 +120,7 @@ def _outline_part(mat):
 
 def add_width_controls(body, modifier):
     """Drive just the width input of body AOVs. Do not edit UVs or the face mask."""
-    from body_post import CONTROL
+    from bp_character.body_post import CONTROL
     tree = modifier.node_group
     source = next(n for n in tree.nodes if n.type == "GROUP_INPUT")
     output = next(n for n in tree.nodes if n.type == "GROUP_OUTPUT")
@@ -203,7 +203,7 @@ def add_outline_switch(body, enabled, *, turn_root=None):
     switch.input_type = "GEOMETRY"
     link(source.outputs[option.name], switch.inputs["Switch"])
     off_geometry = clean.outputs["Geometry"]
-    from body_post import WEIGHTS as BODY_WEIGHTS
+    from bp_character.body_post import WEIGHTS as BODY_WEIGHTS
     if body.data.attributes.get(EAR_REGION) is not None:
         # Preserve the ear's skin mask in Y. A second shader attribute can
         # displace the face normal on meshes near EEVEE's attribute limit.

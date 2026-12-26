@@ -7,7 +7,7 @@ import unittest
 class JawProfileTests(unittest.TestCase):
     def test_room_profile_ignores_hull_sample_spacing_and_depth(self):
         import numpy as np
-        from face_lighting import _jaw_profile
+        from bp_lighting.face_lighting import _jaw_profile
         points = np.array([(-.5, 0, .12), (-.3, 0, 0), (.3, 0, 0), (.5, 0, .12),
                            (-.2, .04, .05), (0, 0, .05), (.15, -.07, .05),
                            (0, 0, 0), (.48, 0, .32), (0, .15, .10)])
@@ -54,7 +54,7 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_jaw_transition_preserves_skin_threshold_and_nose(self):
         import bpy
-        from face_lighting import _jaw_transition
+        from bp_lighting.face_lighting import _jaw_transition
         tree = bpy.data.node_groups.new("Jaw transition", "ShaderNodeTree")
         try:
             band = tree.nodes.new("ShaderNodeMapRange")
@@ -80,7 +80,7 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_high_sun_does_not_relight_downward_chin_normals(self):
         import bpy
-        from face_lighting import _face_incidence
+        from bp_lighting.face_lighting import _face_incidence
 
         tree = bpy.data.node_groups.new("Under chin", "ShaderNodeTree")
         try:
@@ -103,8 +103,8 @@ class FaceLightingTests(unittest.TestCase):
     def test_skin_joins_share_only_valid_vectors_and_keep_authored_creases(self):
         import bpy
         import numpy as np
-        from face_lighting import _body_normals
-        from skin_boundaries import _SHADING, share_shading, skin_joins
+        from bp_lighting.face_lighting import _body_normals
+        from bp_fitting.skin_boundaries import _SHADING, share_shading, skin_joins
 
         mesh = bpy.data.meshes.new("Body crease")
         try:
@@ -132,7 +132,7 @@ class FaceLightingTests(unittest.TestCase):
     def test_body_preserves_authored_gradients_on_both_sides(self):
         import bpy
         import numpy as np
-        from face_lighting import _body_normals
+        from bp_lighting.face_lighting import _body_normals
 
         mesh = bpy.data.meshes.new("Mirrored skin with submillimeter folds")
         try:
@@ -153,8 +153,8 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_body_without_a_face_uses_the_same_joint_for_matched_edges(self):
         import bpy
-        from face_lighting import MODIFIER, NORMAL, install
-        from skin_boundaries import _BIND_ANCHOR, _SHADING, _align_bindings, _same_weights
+        from bp_lighting.face_lighting import MODIFIER, NORMAL, install
+        from bp_fitting.skin_boundaries import _BIND_ANCHOR, _SHADING, _align_bindings, _same_weights
 
         self.assertFalse(_same_weights([{}, {}]))
         self.assertFalse(_same_weights([{"A": 1.}, {"B": 1.}]))
@@ -204,7 +204,7 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_shared_skin_normals_follow_rotation_but_not_translation(self):
         import bpy
-        from face_lighting import INDEX, NORMAL, MODIFIER, install
+        from bp_lighting.face_lighting import INDEX, NORMAL, MODIFIER, install
 
         scene = bpy.context.scene
         bpy.ops.object.armature_add()
@@ -254,7 +254,7 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_jaw_falloff_is_local_and_scales_with_the_head(self):
         import numpy as np
-        from face_lighting import _jaw_falloff
+        from bp_lighting.face_lighting import _jaw_falloff
 
         points = np.array([(-.5, 0, 0), (.5, 0, 0), (0, 0, 0),
                            (0, .03, 0), (0, .06, 0), (0, .2, 0)], dtype=np.float32)
@@ -266,7 +266,7 @@ class FaceLightingTests(unittest.TestCase):
 
     def test_jaw_falloff_rejects_high_cheek_in_either_projection(self):
         import numpy as np
-        from face_lighting import _jaw_falloff
+        from bp_lighting.face_lighting import _jaw_falloff
 
         # Two segments rise directly above the lower edge in one view only.
         points = np.array([(-.5, -.5, 0), (.5, .5, 0), (0, 0, 0),
@@ -279,7 +279,7 @@ class FaceLightingTests(unittest.TestCase):
     def test_jaw_visibility_follows_face_size_and_only_gates_upper_skin(self):
         import bpy
         import numpy as np
-        from face_lighting import _neck_shadow
+        from bp_lighting.face_lighting import _neck_shadow
         from toon_lighting import _daylight_group
 
         mat = bpy.data.materials.new("M_CH_skin_F000_bdu_000")
@@ -313,7 +313,7 @@ class FaceLightingTests(unittest.TestCase):
     def test_under_ear_shadow_crosses_split_skin_vertices(self):
         import bpy
         import numpy as np
-        from face_lighting import _neck_shadow
+        from bp_lighting.face_lighting import _neck_shadow
         from toon_lighting import _daylight_group
 
         mesh = bpy.data.meshes.new("Split neck")
@@ -354,7 +354,7 @@ class FaceLightingTests(unittest.TestCase):
 class NapeShadowTests(unittest.TestCase):
     def test_slope_follows_both_ear_roots_without_reaching_the_cheeks(self):
         import numpy as np
-        from face_lighting import _nape_field
+        from bp_lighting.face_lighting import _nape_field
 
         points = np.array([(-.5, -.1, .4), (.5, -.1, .4),
                            (-.4, 0, 0), (.4, 0, 0),
@@ -380,7 +380,7 @@ class NapeShadowTests(unittest.TestCase):
 
     def test_nape_boundary_tracks_ear_to_chin_in_both_profiles(self):
         import numpy as np
-        from face_lighting import _nape_field
+        from bp_lighting.face_lighting import _nape_field
 
         # Samples along the observed edge in face-width coordinates.
         edge = np.array([[.290, -.014, -.032], [.260, -.070, -.105],
@@ -397,7 +397,7 @@ class NapeShadowTests(unittest.TestCase):
     def test_fold_mask_excludes_back_islands_without_splitting_an_ear(self):
         from types import SimpleNamespace
         import numpy as np
-        from face_lighting import _ear_backs
+        from bp_lighting.face_lighting import _ear_backs
 
         faces = [SimpleNamespace(vertices=t) for t in
                  [(0, 1, 2), (1, 3, 2), (4, 5, 6), (6, 1, 7)]]
@@ -411,7 +411,7 @@ class NapeShadowTests(unittest.TestCase):
 
     def test_ear_light_is_local_symmetric_and_scale_independent(self):
         import numpy as np
-        from face_lighting import _ear_light_normals
+        from bp_lighting.face_lighting import _ear_light_normals
 
         points = np.array([(-.5, 0, .4), (.5, 0, .4), (-.29, -.08, -.1), (.29, -.08, -.1),
                            (.02, -.21, -.2), (.25, -.1, .1), (.22, -.4, -.22), (.31, 0, 0)])

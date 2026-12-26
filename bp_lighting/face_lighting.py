@@ -251,7 +251,7 @@ def _ear_light_normals(points, normals, ear, width, shadow):
 
 def _shape_nape(mesh, positions, face, head_skin, width, values, normals):
     """Keep a continuous shadow from the hairline to the collar in bind space."""
-    from ear_outline import EAR_REGION
+    from bp_character.ear_outline import EAR_REGION
 
     region = mesh.attributes.get(EAR_REGION)
     if not region or region.domain != 'POINT' or region.data_type != 'FLOAT_VECTOR':
@@ -599,7 +599,7 @@ def install(body, *, room_preview=False):
     source = _skin_vectors(body, vertices, normals, armature)
     lookup = np.full(len(ids), -2, np.int32)
     lookup[vertices] = np.arange(len(vertices), dtype=np.int32) * 2
-    from skin_boundaries import share_shading
+    from bp_fitting.skin_boundaries import share_shading
     share_shading(mesh, lookup)
     mesh.attributes.new(INDEX, 'INT', 'POINT').data.foreach_set("value", lookup)
     _transfer(body, source)

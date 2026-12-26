@@ -15,10 +15,10 @@ from mathutils import Matrix
 from studio_progress import progress
 from bp_commands import facial_anchor
 from bp_stance import idle_sources, standing_order
-from accessory_fit import B, U
+from bp_fitting.accessory_fit import B, U
 from face_shape import apply_poses, pose_asset, read_poses, rotation
 from face_surface import load
-from eyelid_fit import orbital_layers
+from bp_character.eyelid_fit import orbital_layers
 from game_motion import curve_samples, continuous, inverse, product, read_psa, sequence_curves, sequence_settings, translation_modes, facial_events
 from game_motion import M01_TRANSITIONS, creation_transition
 from vrc.emotes import gait_sources, gait_actions, jump_sources, jump_actions
@@ -320,7 +320,7 @@ def skeletal_channels(name, tracks, targets, policies, report):
 
 
 def import_creation_transition(name, assets, controls, body, fps, report, skeletons):
-    from kimono_sleeves import bake_equipped
+    from bp_garments.kimono_sleeves import bake_equipped
 
     source, _, path = assets[name]
     skeleton, duration, speed = sequence_settings(path)
@@ -377,7 +377,7 @@ def import_batch(batch, assets, folder, run, controls, face, body, fps, report, 
                             samples = [(p, prop, v[::-1]) for p, prop, v in samples]
                         action = write_action(controls, name, source, samples, times, report, facial.get(name))
                         if not face_clip:
-                            from kimono_sleeves import bake_equipped
+                            from bp_garments.kimono_sleeves import bake_equipped
                             bake_equipped(action, controls, bpy.context.scene)
                         try:
                             events = facial_events(path)

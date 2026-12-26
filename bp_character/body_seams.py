@@ -6,8 +6,8 @@ import re
 def align_lower_body(scene):
     import bmesh
     from mathutils import Vector
-    from skin_coverage import covered_faces, limit_displacement, tuck_crossings
-    from skin_boundaries import protected_inner_edges
+    from bp_fitting.skin_coverage import covered_faces, limit_displacement, tuck_crossings
+    from bp_fitting.skin_boundaries import protected_inner_edges
     protected = protected_inner_edges(scene)
     lower_faces = set()
     outer_triangles = []

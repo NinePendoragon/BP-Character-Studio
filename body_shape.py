@@ -160,7 +160,7 @@ def load_shape(appearance, cache, exe, pak):
 def local_factors(source_rest, blender_rest, factors):
     """Map UE scale axes through UModel's glTF conversion and Blender's bone roll."""
     import numpy as np
-    from accessory_fit import B, U
+    from bp_fitting.accessory_fit import B, U
     # Columns describe the same source joint in Blender world coordinates.
     # Blender's glTF importer may choose a different local +Y for each bone.
     axes = (B @ source_rest @ U)[:3, :3]

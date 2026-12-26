@@ -6,8 +6,8 @@ from paths import warn
 
 def configure_workspace(body, *, daylight, outlines_enabled, ear_pass, body_ink_materials):
     import bpy
-    from character_outline import count_outline_faces
-    from body_post import WEIGHTS as BODY_OUTLINE_UV
+    from bp_character.character_outline import count_outline_faces
+    from bp_character.body_post import WEIGHTS as BODY_OUTLINE_UV
 
     # Keep the authored face normals at higher precision in EEVEE close-ups.
     bpy.context.scene.render.use_high_quality_normals = True
