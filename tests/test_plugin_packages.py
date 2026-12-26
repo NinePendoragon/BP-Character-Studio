@@ -68,6 +68,25 @@ class PluginPackages(unittest.TestCase):
                 with self.subTest(name=name, offset=offset), self.assertRaises(ValueError):
                     check_launcher(reference, changed)
 
+    def test_portable_candidate_uses_only_named_build_outputs(self):
+        import shutil
+        import tempfile
+        from tools.package_release import package
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ('bpface', 'l4d2'):
+                for ext in ('zip', 'json'):
+                    shutil.copyfile(ROOT / f'plugin-packages/{name}.{ext}', folder / f'{name}.{ext}')
+            launcher = 'BP-Character-Studio.exe'
+            (folder / launcher).write_bytes(b'compiled launcher fixture')
+            (folder / 'unrelated.exe').write_bytes(b'excluded')
+            with ZipFile(package(ROOT, folder, rebuilt=True)) as archive:
+                self.assertEqual(archive.read('bp-character-studio/' + launcher), b'compiled launcher fixture')
+                self.assertFalse(any('unrelated.exe' in n for n in archive.namelist()))
+            (folder / 'bpface.zip').write_bytes(b'corrupt')
+            with self.assertRaises(ValueError):
+                package(ROOT, folder, rebuilt=True)
+
     def test_l4d2_sources_match_every_distributed_file(self):
         folder = ROOT / 'plugin-packages/l4d2'
         spec = json.loads(folder.with_suffix('.json').read_bytes())

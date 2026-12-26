@@ -43,10 +43,13 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
           if not defined VS_PATH exit /b 1
           call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cl /nologo /O1 /utf-8 /GS- /Fo"%RUNNER_TEMP%\studio-launcher.obj" src\launcher.c /link /subsystem:windows /entry:studio_start /out:"%RUNNER_TEMP%\BP-Character-Studio.exe" kernel32.lib shell32.lib user32.lib
+          cl /nologo /O1 /utf-8 /GS- /Fo"%RUNNER_TEMP%\studio-launcher.obj" src\launcher.c /link /subsystem:windows /entry:studio_start /out:"%RUNNER_TEMP%\StudioPluginBuild\BP-Character-Studio.exe" kernel32.lib shell32.lib user32.lib
+      - name: Package a separate portable candidate with all three rebuilt launchers
+        shell: powershell
+        run: python tools/package_release.py --rebuilt "$env:RUNNER_TEMP\StudioPluginBuild"
       - name: Test both launchers, portable updates and rollback
         shell: powershell
-        run: ./tests/test-update.ps1 -BuiltLauncher "$env:RUNNER_TEMP\BP-Character-Studio.exe"
+        run: ./tests/test-update.ps1 -BuiltLauncher "$env:RUNNER_TEMP\StudioPluginBuild\BP-Character-Studio.exe"
       - name: Test plugin installation and the face adapter
         shell: powershell
         run: ./tests/test-plugins.ps1
