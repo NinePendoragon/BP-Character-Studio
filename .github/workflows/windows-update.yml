@@ -1,72 +1,55 @@
-name: Windows updater test
+name: Studio checks
 on: [push, pull_request]
+
 permissions:
   contents: read
+
 jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tests, vrc/tests]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --only-binary=numpy -r requirements-dev.txt
+      - name: Run offline tests
+        env:
+          PYTHONPATH: .:vrc
+        run: python -m unittest discover -v -s "${{ matrix.suite }}"
+
   check-update:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Build portable package
         run: python tools/package_release.py
-      - name: Test portable updates in Windows PowerShell
-        shell: powershell
-        run: ./tests/test-update.ps1
-
-  publish-stable:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.1.2'
-    needs: check-update
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Publish and verify the stable Windows release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build a separate x64 launcher from source
+        shell: cmd
         run: |
-          set -euo pipefail
-          tag=$(cat VERSION)
-          test "$tag" = v0.1.2
-          python3 tools/package_release.py
-          asset="BP-Character-Studio-$tag.zip"
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Windows x64 稳定版。请下载 BP-Character-Studio-v0.1.2.zip，完整解压后运行 BP-Character-Studio.exe。
-
-          ### VRChat 蹲姿和趴姿
-          1. 勾选 VRChat PC 试穿包和「包含游戏动作包」，重新导出。已有带游戏动作的 Studio .blend 也可以重新转包。
-          2. 将新的 .unitypackage 导入 Unity，在 Assets/BPCharacterStudio/Exports 下选中本次生成的 surface21 角色目录，选择「Tools → BP Character Studio → 打开导出的 VRChat 角色」。
-          3. 在 VRChat 的「动作切换」中分别设置「蹲下」和「趴下」。移动时沿用蹲走或爬行，停下后恢复所选姿势。选择「VRC 默认」可单独重置。可选姿势取决于包内动作。
-
-          ### 其他更新
-          - 调整手掌和手指的动作转换，改善「成长」动作双手交叠。
-          - 更新 Blender 日光着色、角色旋转滑块和女款埃德尔铠甲裙摆染色。请从 JSON 重新导出以应用这些改动。
-          - 旧版请点击「检查更新」。新版启动时默认在后台检查 GitHub，确认后才会下载安装。可在「依赖与路径」关闭启动检查。
-
-          已在 Blender 4.4.1 和 Unity 2022.3.22f1 中检查导出和动作切换，尚未在 VRChat 客户端试穿。下载包不含 BPO、游戏资源、玩家存档或 MOD。
-
-          日本語 · [ご利用ガイド](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.2/docs/README.ja.md)　モーションパックを含めて再出力すると、VRChat の「动作切换」でしゃがみと伏せを個別に設定できます。起動時の更新通知も追加しました。
-
-          English · [User guide](https://github.com/NinePendoragon/BP-Character-Studio/blob/v0.1.2/docs/README.en.md)　Re-export with the animation pack to choose crouching and prone poses independently in VRChat under **动作切换**. Studio now checks for updates on startup.
-
-          BP Character Studio 可读取 BPO 离线模式保存的本地角色 JSON 并导出 Blender 模型。导出需准备 Blender 4.4、兼容的 UModel 和本机游戏资源。VRChat PC 试穿另需 VCC Avatars 项目和客户端。详见 [依赖与使用说明](https://github.com/NinePendoragon/BP-Character-Studio/blob/main/README.md#需要准备什么)。
-
-          本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，游戏资源与第三方软件另行授权。
-
-          ### 致谢
-
-          感谢 epstomai 及各位贡献者开发和维护《蓝色协议》离线启动器 BPO。
-          NOTES
-          gh release create "$tag" "../$asset" --target "$GITHUB_SHA" --latest \
-            --title "BP Character Studio $tag · 稳定版" \
-            --notes-file "$RUNNER_TEMP/notes.md"
-          gh release download "$tag" --pattern "$asset" --dir "$RUNNER_TEMP"
-          cmp "../$asset" "$RUNNER_TEMP/$asset"
-          sha256sum "$RUNNER_TEMP/$asset"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
-          jq '{html_url,tag_name,draft,prerelease,assets:[.assets[] | {name,size,digest,browser_download_url}]}' "$RUNNER_TEMP/release.json"
-          jq -e --arg name "$asset" --arg commit "$GITHUB_SHA" --arg digest "sha256:$(sha256sum "../$asset" | cut -d' ' -f1)" '
-            .draft == false and .prerelease == false and .target_commitish == $commit and
-            any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)
-          ' "$RUNNER_TEMP/release.json"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_PATH=%%i"
+          if not defined VS_PATH exit /b 1
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /O1 /utf-8 /GS- /Fo"%RUNNER_TEMP%\studio-launcher.obj" src\launcher.c /link /subsystem:windows /entry:studio_start /out:"%RUNNER_TEMP%\BP-Character-Studio.exe" kernel32.lib shell32.lib user32.lib
+      - name: Test both launchers, portable updates and rollback
+        shell: powershell
+        run: ./tests/test-update.ps1 -BuiltLauncher "$env:RUNNER_TEMP\BP-Character-Studio.exe"
+      - name: Test plugin installation and the face adapter
+        shell: powershell
+        run: ./tests/test-plugins.ps1
+      - name: Test plugin updates
+        shell: powershell
+        run: ./tests/test-plugin-update.ps1
+      - name: Test ChillBP with offline fixtures
+        shell: powershell
+        run: ./tests/test-chillbp.ps1

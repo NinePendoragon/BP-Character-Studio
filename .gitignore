@@ -3,6 +3,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/CONTRIBUTING.md
+!/requirements-dev.txt
 !/src/
 !/BP-Character-Studio.exe
 !/README.txt

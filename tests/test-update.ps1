@@ -1,8 +1,31 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([string]$BuiltLauncher)
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'studio-update.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Assert($condition, $message) { if (!$condition) { throw $message } }
+function Test-StudioLauncher($binary, $directory) {
+    # Run beside an isolated stub, never open the real Studio or user files.
+    [void][IO.Directory]::CreateDirectory($directory)
+    $exe = Join-Path $directory 'BP-Character-Studio.exe'
+    [IO.File]::Copy($binary, $exe)
+    $probe = Join-Path $directory 'probe.txt'
+    [IO.File]::WriteAllText((Join-Path $directory 'export-character.ps1'), @'
+param([switch]$Gui)
+if ($Gui) {
+    [IO.File]::WriteAllText("$PSScriptRoot\result.tmp", $env:BP_SAVE)
+    [IO.File]::Move("$PSScriptRoot\result.tmp", "$PSScriptRoot\probe.txt")
+}
+'@)
+    $save = Join-Path $directory '角色 测试 [1].json'
+    $proc = Start-Process -FilePath $exe -ArgumentList ('"' + $save + '"') -PassThru
+    Assert ($proc.WaitForExit(15000) -and $proc.ExitCode -eq 0) 'launcher failed'
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while (![IO.File]::Exists($probe) -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    Assert ([IO.File]::Exists($probe) -and [IO.File]::ReadAllText($probe) -ceq $save) 'launcher arguments'
+}
 function Mock-Release($tag, $prerelease) {
     @{ tag_name=$tag; draft=$false; prerelease=$prerelease; assets=@(@{
         state='uploaded'; name="BP-Character-Studio-$tag.zip"; size=100; digest=('sha256:' + 'a' * 64)
@@ -31,6 +54,8 @@ try {
     $version = [IO.File]::ReadAllText((Join-Path $root 'VERSION')).Trim()
     $package = Join-Path (Split-Path -Parent $root) "BP-Character-Studio-$version.zip"
     [IO.Compression.ZipFile]::ExtractToDirectory($package, $stage)
+    Test-StudioLauncher (Join-Path $tree 'BP-Character-Studio.exe') (Join-Path $temp 'portable')
+    if ($BuiltLauncher) { Test-StudioLauncher $BuiltLauncher (Join-Path $temp 'compiled') }
     Copy-Item -LiteralPath $tree -Destination $installed -Recurse
     [void][IO.Directory]::CreateDirectory((Join-Path $installed 'output'))
     [IO.File]::WriteAllText((Join-Path $installed 'output/personal.blend'), 'preserve')

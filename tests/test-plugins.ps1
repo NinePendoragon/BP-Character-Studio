@@ -78,6 +78,38 @@ try {
         Assert (![IO.File]::Exists((Join-Path $root $name))) "left behind $name"
     }
     foreach ($path in $sentinels) { Assert ([IO.File]::ReadAllText($path) -eq 'keep') "changed $path" }
+
+    # Exercise the adapter without downloading or redistributing the upstream package.
+    $face = Get-StudioPlugins | Where-Object { $_.id -eq 'bpface' }
+    Set-PluginInstalled $face $true
+    $adapter = Join-Path $pluginHome 'bpface'
+    $compiled = Join-Path $temp 'Rebuilt.exe'
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /optimize /target:winexe "/out:$compiled" "$adapter\Studio.cs"
+    Assert ($LASTEXITCODE -eq 0) 'face adapter failed to compile'
+    $fixture = @'
+BPExpressionStudio09
+static D Selected()
+using(new EditorGUI.DisabledScope(!mesh
+var regions=new Regions(m);
+public Regions(Mesh m)
+v=m.vertices;count=v.Length;
+if(original.isLoaded)SceneManager.SetActiveScene(original);
+'@
+    $expected = $null
+    foreach ($binary in $compiled, (Join-Path $adapter $face.entry)) {
+        $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($binary))
+        $method = $assembly.GetType('Studio', $true).GetMethod('Adapt', [Reflection.BindingFlags]'Static,NonPublic')
+        $result = $method.Invoke($null, @($fixture))
+        foreach ($token in 'BPStudioFaceTracking', 'bool optIn;', '!optIn || !mesh', 'Must(!write || optIn',
+                            'new Regions(m,1.4355f-z)', 'float shiftZ', 'v[i].z+=shiftZ',
+                            'EditorSceneManager.CloseScene(original,true)') {
+            Assert ($result.Contains($token)) "missing face adapter change: $token"
+        }
+        if ($expected) { Assert ($expected -ceq $result) 'packaged adapter differs from source' }
+        $expected = $result
+    }
+    Set-PluginInstalled $face $false
+    Write-Host 'PASS face adapter compilation and offline patch comparison'
     Write-Host 'PASS plugin lifecycle, validation, conflicts, locks, recovery and data retention'
 } finally {
     $env:BP_STUDIO_HOME = $original

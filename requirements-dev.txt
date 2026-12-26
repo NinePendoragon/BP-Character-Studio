@@ -1,0 +1,2 @@
+# Offline test suite on CPython 3.12. Blender supplies its own NumPy.
+numpy==1.26.4

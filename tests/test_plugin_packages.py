@@ -46,6 +46,12 @@ class PluginPackages(unittest.TestCase):
                         self.assertTrue(all(re.fullmatch(r'[\w][\w. -]*', part) for part in name.split('/')))
                         self.assertEqual(sha256(archive.read(name)).hexdigest(), digest)
 
+    def test_face_adapter_includes_current_sources(self):
+        folder = ROOT / 'plugin-packages/bpface'
+        with ZipFile(folder.with_suffix('.zip')) as archive:
+            for name in ('Studio.cs', 'README.txt', 'package.py'):
+                self.assertEqual(archive.read(name), (folder / name).read_bytes(), name)
+
     def test_workshop_is_portable_and_source_included(self):
         with ZipFile(ROOT / 'plugin-packages/l4d2.zip') as archive:
             names = set(archive.namelist())
