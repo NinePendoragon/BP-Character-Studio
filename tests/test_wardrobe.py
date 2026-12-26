@@ -1220,7 +1220,7 @@ class WardrobeMeshTest(unittest.TestCase):
         from wardrobe import unavailable_parts
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            with patch("wardrobe.scan_meshes", side_effect=[None, {"cp": ["/game/sk_ch_x"]}]) as scan:
+            with patch("bp_wardrobe.catalogue.scan_meshes", side_effect=[None, {"cp": ["/game/sk_ch_x"]}]) as scan:
                 def check():
                     return unavailable_parts(__file__, root, root, {}, {"key": "CP"})
                 self.assertEqual(check(), {})
@@ -1237,7 +1237,7 @@ class WardrobeMeshTest(unittest.TestCase):
         from wardrobe import unavailable_parts
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            with patch("wardrobe.scan_meshes", return_value={"cp_f": ["/game/sk_ch_absent"]}):
+            with patch("bp_wardrobe.catalogue.scan_meshes", return_value={"cp_f": ["/game/sk_ch_absent"]}):
                 for cp in ("CP_F", "CP_M"):
                     unavailable = unavailable_parts(__file__, root, root, {}, {"pants": cp})
                     self.assertEqual(bool(unavailable), cp == "CP_F")

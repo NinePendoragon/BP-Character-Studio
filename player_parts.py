@@ -338,7 +338,7 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
     needs_inner = any((appearance.get(s) or {}).get("parts_name") not in (None, "None")
                       for s in ("underwear", "underwear_upper"))
     from wardrobe_fit import detached_tights
-    from wardrobe import JOINED_SOCKS
+    from bp_wardrobe.catalogue import JOINED_SOCKS
     single = (appearance.get("gender") == 1 and
               sum(part.get("parts_name") in JOINED_SOCKS
                   for part in (appearance.get("studio_socks") or {}).values()) == 1)

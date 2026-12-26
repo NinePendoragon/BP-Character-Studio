@@ -30,6 +30,10 @@
 !/bp_character/scene.py
 !/character_actions.py
 !/wardrobe_pose.py
+!/bp_wardrobe/
+!/bp_wardrobe/__init__.py
+!/bp_wardrobe/catalogue.py
+!/bp_wardrobe/metadata.py
 !/bp_fitting/
 !/bp_fitting/__init__.py
 !/bp_fitting/accessory_fit.py
@@ -205,6 +209,7 @@
 !/studio_portrait.py
 !/NOTICE.txt
 !/tests/test_studio_gui.py
+!/tests/test_module_layout.py
 !/tests/test_costume_colors.py
 !/tools/skirt_catalog.py
 !/tools/skirt_meshes.py
@@ -272,5 +277,3 @@
 !/blender-addons/BP-Pose-Studio.zip
 !/tools/package_pose_addon.py
 !/tests/test_pose_studio.py
-
-!/tests/test_module_layout.py
