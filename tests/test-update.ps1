@@ -26,6 +26,29 @@ if ($Gui) {
     }
     Assert ([IO.File]::Exists($probe) -and [IO.File]::ReadAllText($probe) -ceq $save) 'launcher arguments'
 }
+function Test-StudioCommands($source, $directory) {
+    # Use only the entry scripts and a recording stub. Never start an actual export.
+    [void][IO.Directory]::CreateDirectory($directory)
+    Copy-Item -LiteralPath (Join-Path $source 'commands') -Destination $directory -Recurse
+    Copy-Item -LiteralPath (Join-Path $source 'export-character.cmd') -Destination $directory
+    [IO.File]::WriteAllText((Join-Path $directory 'export-character.ps1'), @'
+param([switch]$Gui)
+$mode = if ($Gui) { 'GUI' } else { $env:BP_OUTLINE }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'received.txt'), "$mode|$env:BP_SAVE")
+'@)
+    $save = Join-Path $directory '角色 测试 [1].json'
+    $inputFile = Join-Path $directory 'input.txt'
+    [IO.File]::WriteAllText($inputFile, "x`r`n")
+    $modes = @{'角色导出工具' = 'GUI'; '开启描边导出' = '1'; '关闭描边导出' = '0'}
+    foreach ($key in $modes.Keys) {
+        $scriptFile = Join-Path $directory "commands\$key.cmd"
+        $proc = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c ""' + $scriptFile + '" "' + $save + '""') -PassThru -RedirectStandardInput $inputFile -WindowStyle Hidden
+        [void]$proc.Handle  # Keep the exit code available with redirected stdin on PowerShell 5.1.
+        Assert ($proc.WaitForExit(15000) -and $proc.ExitCode -eq 0) "command failed: $key"
+        $value = [IO.File]::ReadAllText((Join-Path $directory 'received.txt'))
+        Assert ($value -ceq ($modes[$key] + '|' + $save)) "command arguments: $key"
+    }
+}
 function Mock-Release($tag, $prerelease) {
     @{ tag_name=$tag; draft=$false; prerelease=$prerelease; assets=@(@{
         state='uploaded'; name="BP-Character-Studio-$tag.zip"; size=100; digest=('sha256:' + 'a' * 64)
@@ -55,6 +78,7 @@ try {
     $package = Join-Path (Split-Path -Parent $root) "BP-Character-Studio-$version.zip"
     [IO.Compression.ZipFile]::ExtractToDirectory($package, $stage)
     Test-StudioLauncher (Join-Path $tree 'BP-Character-Studio.exe') (Join-Path $temp 'portable')
+    Test-StudioCommands $tree (Join-Path $temp 'commands test')
     if ($BuiltLauncher) { Test-StudioLauncher $BuiltLauncher (Join-Path $temp 'compiled') }
     Copy-Item -LiteralPath $tree -Destination $installed -Recurse
     [void][IO.Directory]::CreateDirectory((Join-Path $installed 'output'))

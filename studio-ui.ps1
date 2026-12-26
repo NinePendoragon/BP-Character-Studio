@@ -388,7 +388,12 @@ $ui.ApplyPlugins.Add_Click({
 })
 
 function Restart-Studio {
-    Start-Process -FilePath (Join-Path $env:BP_STUDIO_HOME 'BP-Character-Studio.exe') -ErrorAction Stop
+    $launcher = Join-Path $env:BP_STUDIO_HOME 'BP-Character-Studio.exe'
+    if (![IO.File]::Exists($launcher)) {
+        # A source checkout can run the GUI without building the portable launcher.
+        $launcher = Join-Path $env:BP_STUDIO_HOME 'commands\角色导出工具.cmd'
+    }
+    Start-Process -FilePath $launcher -ErrorAction Stop
     $window.Close()
 }
 
