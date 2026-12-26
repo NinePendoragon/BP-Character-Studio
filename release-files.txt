@@ -15,6 +15,10 @@ bp_character/scene.py
 wardrobe.py
 wardrobe_fit.py
 bp_fitting/__init__.py
+bp_fitting/cuffs.py
+bp_fitting/legs.py
+bp_fitting/tights.py
+bp_fitting/trim.py
 bp_fitting/surfaces.py
 bp_fitting/waist.py
 npc_costumes.py

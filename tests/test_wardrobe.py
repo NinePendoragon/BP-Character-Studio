@@ -610,10 +610,10 @@ class WardrobeTest(unittest.TestCase):
         from wardrobe_fit import _cuff_patch
         sock, skin = NS(top=.493), NS()
         owner = NS(find_armature=lambda: True)
-        with patch("wardrobe_fit._split_cuff", return_value=True), \
-             patch("wardrobe_fit.surface", return_value=skin), \
-             patch("wardrobe_fit._match_cuff", return_value=object()) as match, \
-             patch("wardrobe_fit._install_cuff", return_value={4, 5}):
+        with patch("bp_fitting.cuffs._split_cuff", return_value=True), \
+             patch("bp_fitting.cuffs.surface", return_value=skin), \
+             patch("bp_fitting.cuffs._match_cuff", return_value=object()) as match, \
+             patch("bp_fitting.cuffs._install_cuff", return_value={4, 5}):
             ids = _cuff_patch(None, owner, [], {0:"sock"}, 1, sock, None, "L", None, .755)
             self.assertEqual(ids, {4, 5})
             self.assertEqual(match.call_count, 1)
