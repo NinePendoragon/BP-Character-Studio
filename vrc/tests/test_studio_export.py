@@ -360,9 +360,25 @@ class StudioExportTests(unittest.TestCase):
 
     def test_blender_converter_modules_ship_together(self):
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
-        for name in ("export", "rig_export", "atlas_mesh", "atlas_bake"):
-            self.assertIn(f"vrc/{name}.py", release)
-            self.assertTrue((studio.HERE / f"{name}.py").is_file())
+        from unittest.mock import patch
+        from vrc import package_tryon
+
+        # The old preview copies text assets to an isolated Blender process.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(package_tryon, "write_package") as write:
+            model = Path(tmp) / "model.blend"
+            model.write_bytes(b"BLENDER")
+            package_tryon.package(model, Path(tmp) / "preview.unitypackage")
+            assets, _ = write.call_args.args
+
+        expected = {"Editor/Converter.txt": "vrc/export.py"}
+        for name in ("rig_export", "atlas_mesh", "atlas_bake"):
+            expected[f"Editor/{name}.txt"] = f"vrc/{name}.py"
+        for name in package_tryon.CONVERTER_SUPPORT:
+            expected[f"Editor/Support/{name}.txt"] = f"{name}.py"
+        for key, path in expected.items():
+            self.assertIn(path, release)
+            self.assertEqual(assets[key], studio.HERE.parent / path)
+            self.assertTrue(assets[key].is_file())
 
     def test_daylight_extension_is_complete_in_both_package_modes(self):
         from vrc.package_tryon import ROOT

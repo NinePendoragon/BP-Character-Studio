@@ -19,6 +19,14 @@ LILTOON_FILES = {"lilToon-2.4.1.bytes": HERE / "jp.lilxyzw.liltoon-2.4.1.zip",
                  "lilToon-NOTICE.txt": HERE / "lilToon-NOTICE.txt"}
 VERSION = "0.1.1-preview.27"
 
+# The old character preview runs Blender from a standalone Unity scratch folder.
+# Keep the converter self-contained for prepared pose and garment recipes.
+CONVERTER_SUPPORT = (
+    "assemble", "garment_motion", "blender_nodes", "toon_lighting", "materials", "paths", "pak_mods",
+    "bp_lighting/__init__", "bp_lighting/daylight", "bp_lighting/preview",
+    "hand_contact", "game_motion", "face_shape", "part_presets", "player_parts", "body_shape",
+)
+
 
 def package(model, target, face_poses=None, garment_chains=None, emotes=None, commands=None):
     files = {
@@ -42,6 +50,7 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPGarmentPhysics.cs": HERE / "Editor/BPGarmentPhysics.cs",
         "Editor/BPWinterHem.cs": HERE / "Editor/BPWinterHem.cs",
         "Editor/Converter.txt": HERE / "export.py",
+        **{f"Editor/Support/{name}.txt": HERE.parent / f"{name}.py" for name in CONVERTER_SUPPORT},
         **{f"Editor/{name}.txt": HERE / f"{name}.py"
            for name in ("rig_export", "atlas_mesh", "atlas_bake")},
         "Editor/BPCharacterOneTryOn.cs": HERE / "Editor/BPCharacterOneTryOn.cs",
