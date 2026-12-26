@@ -5,8 +5,9 @@ from pathlib import Path
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_outfit_3d import OUT, crossings
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.check_outfit_3d import OUT, crossings
 
 
 def tree(points, faces):

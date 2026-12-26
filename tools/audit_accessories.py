@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bp_fitting.accessory_fit import ANCHORS, U, mount
 from face_surface import load
 from bp_garments.garment_asset import package_exports

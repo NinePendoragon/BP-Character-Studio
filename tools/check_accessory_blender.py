@@ -13,7 +13,8 @@ from mathutils import Matrix, Quaternion
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(ROOT))
 from bp_fitting.accessory_fit import mount, bind_accessory
 from character import import_part
 from paths import CACHE, PAK_DIR, mesh_file, quality_notes

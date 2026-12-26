@@ -109,6 +109,7 @@ bp_lighting/daylight.py
 角色导出工具.cmd
 feedback-config.json
 vrc/export.py
+vrc/__init__.py
 vrc/rig_export.py
 vrc/atlas_mesh.py
 vrc/atlas_bake.py

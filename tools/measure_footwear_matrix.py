@@ -9,8 +9,9 @@ from pathlib import Path
 import sys
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_cloth_bend import OUT, tree, crossings, unity_data
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.measure_cloth_bend import OUT, tree, crossings, unity_data
 
 
 def frames(xyz, faces):

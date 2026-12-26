@@ -7,10 +7,11 @@ import time
 import numpy as np
 import bpy
 
-sys.path.insert(0,str(Path(__file__).resolve().parent))
-from skirt_catalog import WORK, resource_tools
-from check_cloth_bend import animate, unity_sample
-from check_limb_blender import positions
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.skirt_catalog import WORK, resource_tools
+from tools.check_cloth_bend import animate, unity_sample
+from tools.check_limb_blender import positions
 from character import import_part
 from bp_garments.garment_asset import read_clothing, read_override
 from bp_garments.garment_binding import distinct_clothing, resolve_sections

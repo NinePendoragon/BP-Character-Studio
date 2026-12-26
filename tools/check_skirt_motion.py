@@ -8,9 +8,10 @@ import traceback
 import bpy
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_cloth_bend import animate, unity_sample
-from check_limb_blender import CACHE, OUT, part, positions
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.check_cloth_bend import animate, unity_sample
+from tools.check_limb_blender import CACHE, OUT, part, positions
 from character import import_part
 from bp_garments.garment_asset import read_clothing, read_override
 from bp_garments.garment_binding import section_bindings

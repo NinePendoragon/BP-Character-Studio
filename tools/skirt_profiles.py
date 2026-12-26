@@ -9,8 +9,9 @@ import bpy
 import numpy as np
 from mathutils import Quaternion
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from skirt_sweep import WORK, rows, resource_tools, import_part, read_clothing, distinct_clothing
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.skirt_sweep import WORK, rows, resource_tools, import_part, read_clothing, distinct_clothing
 from assemble import join_character, add_pose_controls
 from body_shape import apply_shape
 from character_actions import write_action

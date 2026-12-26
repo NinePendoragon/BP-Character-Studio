@@ -122,6 +122,7 @@
 !/studio-update.ps1
 !/release-files.txt
 !/tools/
+!/tools/__init__.py
 !/tools/package_release.py
 !/tests/test-update.ps1
 !/.github/
@@ -142,6 +143,7 @@
 !feedback-service/feedback-issue.yml
 
 !/vrc/
+!/vrc/__init__.py
 !/vrc/Editor/
 !/vrc/legacy_role1/
 !/vrc/tests/

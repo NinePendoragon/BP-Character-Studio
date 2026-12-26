@@ -8,7 +8,8 @@ import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(ROOT))
 from character import resource_tools
 from bp_garments.garment_asset import read_clothing
 from bp_garments.garment_bones import animation_class

@@ -19,6 +19,7 @@ sys.path.insert(0, sys.argv[1])
 paths = sys.path.copy()
 import character, wardrobe, tail_fit
 from vrc import studio_export, garment_chains
+from tools import audit_accessories, skirt_meshes
 assert sys.path == paths
 """, str(ROOT)], check=True, cwd=ROOT.parent)
 

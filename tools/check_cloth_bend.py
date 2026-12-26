@@ -6,8 +6,9 @@ import sys
 import bpy
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_limb_blender import CACHE, OUT, POSES, part, positions, pose
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.check_limb_blender import CACHE, OUT, POSES, part, positions, pose
 from character import import_part
 from bp_garments.garment_asset import read_clothing, read_override
 from bp_garments.garment_binding import section_bindings

@@ -6,8 +6,9 @@ import shutil
 import sys
 import tempfile
 import time
-sys.path.insert(0,str(Path(__file__).resolve().parent))
-from skirt_catalog import WORK, resource_tools, extract
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.skirt_catalog import WORK, resource_tools, extract
 from character import export_mesh_package
 from bp_garments.garment_asset import read_override
 

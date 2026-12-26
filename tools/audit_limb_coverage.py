@@ -11,7 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bp_fitting.clothing_fit import filter_limb_faces, occupied_locations, resolve_limb_coverage
 from bp_garments.garment_binding import tag_render_vertices
 from gltf_arrays import array

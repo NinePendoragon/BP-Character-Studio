@@ -10,7 +10,8 @@ import numpy as np
 from mathutils import Quaternion
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(ROOT))
 from bp_fitting.accessory_fit import bind_accessory, mount
 from assemble import add_pose_controls, join_character
 from character import import_part, resource_tools, export_mesh_package
