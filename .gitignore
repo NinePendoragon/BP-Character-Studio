@@ -142,6 +142,8 @@
 !/tools/
 !/tools/__init__.py
 !/tools/package_release.py
+!/tools/check_release_ci.py
+!/tests/test_release_ci.py
 !/tools/compare_game_actions.py
 !/tests/test-update.ps1
 !/.github/
