@@ -380,41 +380,109 @@ def _sections(mesh, cache):
     return roles
 
 
+def _paired_band(faces, positions):
+    """A double-sided garter is a connected strip with two closed rims."""
+    from collections import Counter, defaultdict
+
+    # Weld UV splits by position, but preserve winding to reject duplicate
+    # triangles facing the same way. A flat double-sided panel has only one rim.
+    pairs = defaultdict(set)
+    for face in faces:
+        tri = tuple(positions[i] for i in face.vertices)
+        if len(tri) != 3 or len(set(tri)) != 3:
+            return False
+        key = tuple(sorted(tri))
+        winding = tri[(tri.index(key[0]) + 1) % 3]
+        if winding in pairs[key]:
+            return False
+        pairs[key].add(winding)
+    if not pairs or any(len(sides) != 2 for sides in pairs.values()):
+        return False
+
+    edges = Counter(edge for a, b, c in pairs for edge in ((a, b), (b, c), (a, c)))
+    sheet, rims = defaultdict(set), defaultdict(set)
+    for (a, b), uses in edges.items():
+        if uses > 2:
+            return False
+        sheet[a].add(b)
+        sheet[b].add(a)
+        if uses == 1:
+            rims[a].add(b)
+            rims[b].add(a)
+
+    def components(graph):
+        remaining = set(graph)
+        count = 0
+        while remaining:
+            count += 1
+            stack = [remaining.pop()]
+            while stack:
+                adjacent = graph[stack.pop()] & remaining
+                remaining.difference_update(adjacent)
+                stack.extend(adjacent)
+        return count
+
+    return (all(len(neighbors) == 2 for neighbors in rims.values())
+            and components(rims) == 2 and components(sheet) == 1
+            and len(sheet) - len(edges) + len(pairs) == 0)
+
+
+def _boot_span(low, high):
+    # The bind-pose foot extends below the ankle. An ornament at the ankle
+    # alone must not shorten the restored leg.
+    return low < .12 and high - low >= .18
+
+
+def _boot_cut(mesh, roles, world):
+    """Only cut where a boot actually overlaps the old stocking's lower edge."""
+    from collections import defaultdict
+
+    heights = defaultdict(list)
+    for face in mesh.polygons:
+        if roles.get(face.material_index) in ("trim", "sock"):
+            for i in face.vertices:
+                p = world[i]
+                heights[face.material_index, p.x > 0].append(p.z)
+    bottoms = []
+    for side in (False, True):
+        bottom = min((min(z) for (i, leg), z in heights.items()
+                      if leg == side and roles[i] == "sock"), default=0.)
+        if bottom <= .12 or not any(leg == side and roles[i] == "trim" and
+                                    _boot_span(min(z), max(z)) and max(z) >= bottom
+                                    for (i, leg), z in heights.items()):
+            return 0.
+        bottoms.append(bottom)
+    # Only a matching pair can shorten the shared donor mesh. Allow a
+    # millimetre for rounding at the common calf ring.
+    return min(bottoms) - .001 if abs(bottoms[0] - bottoms[1]) <= .001 else 0.
+
+
 def _trim_faces(mesh, roles, world, sign, sock_top):
-    """Remove only isolated, closed accessories confined to the old stocking's leg.
-    Never delete a shared skirt panel or an open band that forms part of the leg.
-    """
+    """Keep boots, shared skirt panels and open bands attached to the leg."""
     if not sock_top or "trim" not in roles.values():
         return set()
     from collections import defaultdict, Counter
     groups = defaultdict(list)
     for face in mesh.polygons:
         if roles.get(face.material_index) == "trim":
-            # The caravan attendant's closed boots share the lower-body
-            # naming convention with removable bows.
-            if mesh.materials[face.material_index].name.split(".")[0] != "M_CH_F000_bdl_mnt_000_00":
+            name = mesh.materials[face.material_index].name.split(".")[0].lower()
+            if not name.endswith(("_out", "_outer")):
                 groups[face.material_index].append(face)
     hidden = set()
-    for index, faces in groups.items():
+    for faces in groups.values():
         verts = {i for f in faces for i in f.vertices}
-        if max(world[i].z for i in verts) > min(HIP + .01, sock_top + .10):
+        high = max(world[i].z for i in verts)
+        if high > min(HIP + .01, sock_top + .10) or _boot_span(min(world[i].z for i in verts), high):
             continue
-        edges = Counter()
         positions = {v: tuple(round(x, 5) for x in world[v]) for v in verts}
-        subset = []
-        for f in faces:
-            if all(sign * world[i].x > 0 for i in f.vertices):
-                subset.append(f.index)
-                edges.update(tuple(sorted((positions[a], positions[b]))) for a, b in f.edge_keys)
-        if subset and all(count == 2 for count in edges.values()):
-            hidden.update(subset)
-        elif (len(subset) == len(faces) == 96 and
-              mesh.materials[index].name.split(".")[0] == "M_CH_F000_bdl_spf_002_03"):
-            # Star River's right garter has two coincident sides, so
-            # interior edges have four uses. Verify every triangle pair.
-            pairs = Counter(tuple(sorted(positions[i] for i in f.vertices)) for f in faces)
-            if len(pairs) == 48 and all(n == 2 for n in pairs.values()):
-                hidden.update(subset)
+        subset = [f for f in faces if all(sign * world[i].x > 0 for i in f.vertices)]
+        if not subset:
+            continue
+        edges = Counter(tuple(sorted((positions[a], positions[b])))
+                        for f in subset for a, b in f.edge_keys)
+        if all(count == 2 for count in edges.values()) or (
+                len(subset) == len(faces) and _paired_band(subset, positions)):
+            hidden.update(f.index for f in subset)
     return hidden
 
 
@@ -732,13 +800,11 @@ def _bare_toes(scene, owner, roles, world, sign, ref, cache, exe, pak, material)
     return _hide_faces(owner.data, old)
 
 
-def _restore_legs(scene, owner, roles, path, cache, shoe_mask, boots):
+def _restore_legs(scene, owner, roles, path, cache, shoe_mask, bottom):
     """Replace the old shell as a unit. Skin UVs stop at the thigh seam."""
     import bpy
     from paths import bind_material
     skin = surface(path, "L", skin=True, whole=True, shoe_mask=shoe_mask)
-    # The mount outfit owns its boots through the 12-vertex calf ring.
-    bottom = .348 if boots else 0.
     faces = [f for f in skin.faces if all(bottom <= skin.vertices[i].z <= HIP for i in f)]
     old = [f.index for f in owner.data.polygons if roles.get(f.material_index) == "sock"]
     arm = owner.find_armature()
@@ -821,8 +887,8 @@ def dress_legs(scene, appearance, cache, exe, pak, *, inner_replaced=False, bare
                     trim = _trim_faces(mesh, roles, world, sign, HIP)
                     if trim:
                         hidden += _hide_faces(mesh, trim)
-            obj, count, restored = _restore_legs(scene, obj, roles, bare, cache, shoe_mask,
-                                       appearance[detached]["parts_name"] == "bdu_mnt_000_00")
+            bottom = _boot_cut(mesh, roles, world)
+            obj, count, restored = _restore_legs(scene, obj, roles, bare, cache, shoe_mask, bottom)
             hidden += count
             mesh, roles = obj.data, {0: "skin"}
         if category == "underwear" and joined and not inner_replaced and not detached:

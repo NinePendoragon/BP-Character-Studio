@@ -414,6 +414,33 @@ class WardrobeTest(unittest.TestCase):
         material.name = "M_CH_F000_bdl_spf_002_03_out"
         self.assertFalse(_trim_faces(mesh, {0: "trim"}, points, -1, .885))
 
+        material.name = "M_CH_F200_bdl_other_001_04"
+        self.assertEqual(_trim_faces(mesh, {0: "trim"}, points, -1, .885), set(range(96)))
+        # Two coincident panels with an open seam do not form a leg ring.
+        mesh.polygons = faces[:-4]
+        self.assertFalse(_trim_faces(mesh, {0: "trim"}, points, -1, .885))
+        mesh.polygons = faces[:]
+        mesh.polygons[1] = faces[0]
+        self.assertFalse(_trim_faces(mesh, {0: "trim"}, points, -1, .885))
+
+    def test_both_boots_must_overlap_the_tights_before_shortening_bare_legs(self):
+        from types import SimpleNamespace as NS
+        from wardrobe_fit import _boot_cut, _trim_faces
+        from collections import namedtuple
+        Point = namedtuple("Point", "x y z")
+        points = [Point(x, 0, z) for x in (-.1, .1) for z in (.01, .41, .35, .72)]
+        mesh = NS(materials=[NS(name="M_CH_F000_bdl_custom")],
+                  polygons=[NS(material_index=0, vertices=(0, 1, 4, 5)),
+                            NS(material_index=1, vertices=(2, 3, 6, 7))])
+        roles = {0: "trim", 1: "sock"}
+        self.assertAlmostEqual(_boot_cut(mesh, roles, points), .349)
+        self.assertFalse(_trim_faces(mesh, roles, points, 1, .885))
+        points[5] = Point(.1, 0, .32)
+        self.assertEqual(_boot_cut(mesh, roles, points), 0.)
+        points[5] = Point(.1, 0, .41)
+        points[6] = Point(.1, 0, .20)
+        self.assertEqual(_boot_cut(mesh, roles, points), 0.)
+
     def test_replacement_requires_weights_and_bones_for_all_used_vertices(self):
         from types import SimpleNamespace as NS
         from wardrobe_fit import _can_bind
