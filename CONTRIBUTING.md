@@ -11,7 +11,9 @@
 | 头发和面部 | `bp_lighting/`、`bp_character/` | 颜色、眼睛和化妆、接缝、描边和合成 |
 | 试衣间动作 | `wardrobe_pose.py`、`wardrobe_turn.py`、`WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
 | 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
-| Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/scene.py` | 部件导入、MOD 材质、骨骼、描边和视口 |
+| Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/face.py`、`bp_character/scene.py` | 部件装配、面部重建、来源记录、视口与打包保存 |
+| 游戏动作库 | `character_actions.py`、`bp_actions/` | 动作来源、通道映射、表情曲线、播放检查 |
+| 材质 | `materials.py`、`bp_lighting/material_nodes.py` | 材质参数读取、服装和面部节点构建。独立转换器只带读取部分 |
 | 捏脸光照 | `toon_lighting.py`、`bp_lighting/preview.py`、`bp_lighting/daylight.py` | 游戏阴影色表、主光朝向、材质响应和固定日光下的旋转 |
 | VRChat 转换 | `vrc/export.py`、`vrc/rig_export.py`、`vrc/atlas_mesh.py`、`vrc/atlas_bake.py` | 骨架和蒙皮、描边、UV 和贴图烘焙 |
 | Unity 封装和导入 | `vrc/studio_export.py`、`vrc/package_tryon.py`、`vrc/Editor/` | 衣橱与直接导出、Unity 导入、客户端实测分别记录 |
@@ -71,6 +73,16 @@ python tools/package_release.py
 ```
 
 [自动检查](.github/workflows/windows-update.yml) 在推送和拉取请求时执行。Windows 任务用 MSVC 将 [启动器](src/launcher.c) 编译到临时目录，通过 `test-update.ps1 -BuiltLauncher <路径>` 分别检查包内和新编译的启动器。面捕测试从插件内的 C# 源码复编，使用本地样例比对适配结果。测试不下载第三方面捕包。上游版本变化时，还需用对应原版包验证适配和 Unity 导入。
+
+## 比对 Blender 游戏动作
+
+使用同一角色、装备、动作选项和 Blender 版本在改动前后各导出一份带游戏动作库的文件。在项目根目录用新的后台进程读取两份可信的本地样本。
+
+```sh
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python tools/compare_game_actions.py -- old.blend new.blend
+```
+
+工具按动作名核对来源、帧范围、曲线通道及顺序、外推方式、关键帧坐标和插值类型，并检查预览动作、跳过项、未匹配轨道和事件。动作库缺失、文件相同或比对失败时命令会返回非零退出码。结果仅覆盖导出报告列出的游戏动作，骨骼求值、衣物物理和 VRChat 包仍需另行验证。
 
 ## 提交和发布
 
