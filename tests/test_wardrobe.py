@@ -209,8 +209,15 @@ class WardrobeTest(unittest.TestCase):
         struct.pack_into("<i", view.map, 96, 0)
         view.pose.count = 257
         drawn.clear()
-        view.prepare_loop(False)
-        self.assertEqual(drawn, [250, 252, 254, 256, 2, 4, 6])
+        with patch("wardrobe_turn.time.monotonic", side_effect=[0., 1.3]):
+            view.prepare_loop(False)
+        boundary = [250, 252, 254, 256, 2, 4, 6]
+        self.assertEqual(drawn, boundary)
+        drawn.clear()
+        with patch("wardrobe_turn.time.monotonic", return_value=0.):
+            view.prepare_loop(False)
+        self.assertEqual(drawn, boundary + [8, 248, 10, 246, 12, 244, 14, 242, 16, 240, 18, 238])
+        self.assertEqual(struct.unpack_from("<i", view.map, 64)[0], 0)
 
     def test_orthographic_closeup_limits_outline_distance(self):
         from wardrobe_turn import camera_distance

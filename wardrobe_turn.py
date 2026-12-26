@@ -6,6 +6,7 @@ import os
 import re
 import struct
 import sys
+import time
 import traceback
 import zlib
 from collections import OrderedDict
@@ -385,12 +386,22 @@ class LiveView:
         count = self.pose.count
         stride = max(1, round(self.pose.rate / 30))
         sequence = range(0, count, stride)
-        frames = range(count) if gait else dict.fromkeys((*sequence[-4:], *sequence[:4]))
+        if gait:
+            frames = range(count)
+        else:
+            # Cover the original four samples on each side first. On fast
+            # machines extend the seam outwards, without preparing a whole dance.
+            frames = dict.fromkeys((*sequence[-4:], *sequence[:4]))
+            for start, end in zip(sequence[4:10], reversed(sequence[-10:-4])):
+                frames[start] = frames[end] = None
+            deadline = time.monotonic() + 1.25
         camera = self.camera(True, True)
         index = self.pose.index
         self.preparing = True
         try:
             for step, frame in enumerate(frames):
+                if not gait and step >= 8 and time.monotonic() >= deadline:
+                    break
                 if (not self.map[136] or self.camera(True, True) != camera or
                         struct.unpack_from("<i", self.map, 96)[0] != index):
                     return
