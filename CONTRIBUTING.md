@@ -8,11 +8,15 @@
 | --- | --- | --- |
 | 试衣间动作 | `wardrobe_pose.py`、`wardrobe_turn.py`、`WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
 | 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/surfaces.py`、`bp_fitting/waist.py` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
-| Blender 角色生成 | `character.py`、`assemble.py` | 原始动作、材质、比例和骨骼 |
-| VRChat 转换 | `vrc/studio_export.py`、`vrc/export.py`、`vrc/Editor/` | 衣橱与直接导出、Unity 导入、客户端实测分别记录 |
+| Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/scene.py` | 部件导入、MOD 材质、骨骼、描边和视口 |
+| 捏脸光照 | `toon_lighting.py`、`bp_lighting/preview.py`、`bp_lighting/daylight.py` | 游戏阴影色表、主光朝向、材质响应和固定日光下的旋转 |
+| VRChat 转换 | `vrc/export.py`、`vrc/rig_export.py`、`vrc/atlas_mesh.py`、`vrc/atlas_bake.py` | 骨架和蒙皮、描边、UV 和贴图烘焙 |
+| Unity 封装和导入 | `vrc/studio_export.py`、`vrc/package_tryon.py`、`vrc/Editor/` | 衣橱与直接导出、Unity 导入、客户端实测分别记录 |
 | 启动和更新 | `src/launcher.c`、`studio-update.ps1`、`studio-plugins.ps1` | 中文路径、更新、回退、插件安装和卸载 |
 
 试衣间从 `vrc.emotes.gait_sources` 读取步态清单。原地播放只在试衣间处理轨迹副本，保持源动作和正式导出的移动数据完整。换装时先检查网格、材质和骨骼提供的信息。若需要针对某件装备单独处理，请附上相邻款式的回归用例。
+
+测量动作播放时，请分别记录启动耗时、第一次转到新角度、转回原角度和循环接缝的显示帧间隔。两次测试使用同一角色、服装、动作和画幅，保持光照、头部和视线一致。切换衣服后检查画面是否残留旧搭配。
 
 ## 离线测试
 
