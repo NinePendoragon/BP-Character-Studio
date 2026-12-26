@@ -306,6 +306,22 @@ class NativeFaceTest(unittest.TestCase):
         np.testing.assert_equal(selected, source)
         np.testing.assert_allclose(axes, np.eye(3), atol=1e-9)
 
+    def test_solid_wig_avoids_opaque_neighbor_and_keeps_custom_dyes(self):
+        from vrc.native_face import solid_wig_coverage
+        rgba = np.ones((64, 64, 4))
+        rgba[:32, :32, 1] = 0
+        donor = [[.6, .7], [.8, .7], [.6, .8]]
+        missing = [[.1, .1], [.1, .2], [.11, .15]]
+        uv = np.array([missing] + [donor] * 100)
+        mask = solid_wig_coverage(uv, rgba)
+        self.assertFalse(mask[8, 8])
+        fixed = recover_opaque_uvs(uv, uv, mask, [np.arange(len(uv))])
+        self.assertTrue(np.all(fixed[0] >= .6))
+        np.testing.assert_equal(fixed[1:], uv[1:])
+        self.assertIsNone(solid_wig_coverage(uv[:2], rgba))
+        no_donor = recover_opaque_uvs(uv, uv, mask, [np.array([0])], required=False)
+        np.testing.assert_equal(no_donor, uv)
+
     def test_opaque_lid_recovers_inside_its_own_material(self):
         alpha = np.ones((64,64))
         alpha[:32,:32] = 0

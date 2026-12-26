@@ -132,8 +132,23 @@ def face_mapping(ids, target, neutral, outlines=None):
     return selected, source, transform[:3]
 
 
-def recover_opaque_uvs(atlas_uv, native_uv, opacity, groups):
-    """Recover uncovered opaque facial triangles from the same material's native UV neighborhood.
+def solid_wig_coverage(uv, rgba):
+    """Mask atlas padding and neighboring colors for a single-swatch hair material."""
+    height, width = rgba.shape[:2]
+    x, y = (uv.mean(axis=1) * (width, height)).astype(int).T
+    samples = rgba[y % height, x % width]
+    swatch = np.median(samples, axis=0)
+    # An edited blend may have painted streaks. Leave nonuniform materials alone.
+    if swatch[3] < .99 or np.mean(np.all(samples == swatch, axis=1)) < .99:
+        return None
+    valid = rgba[:, :, 3] >= .99
+    for i in range(3):
+        valid &= rgba[:, :, i] == swatch[i]
+    return valid
+
+
+def recover_opaque_uvs(atlas_uv, native_uv, opacity, groups, *, required=True):
+    """Recover uncovered opaque triangles from the same material's native UV neighborhood.
 
     Smart-project can give a folded eyelid less than one texel in neutral. Only
     reuse donor triangles whose interior samples survive bilinear alpha testing.
@@ -164,6 +179,8 @@ def recover_opaque_uvs(atlas_uv, native_uv, opacity, groups):
         src = native_uv[indices]
         donor = np.flatnonzero(valid)
         if not len(donor):
+            if not required:
+                continue
             raise ValueError("面部不透明材质缺少可恢复颜色的图集区域")
         centers = src[donor].mean(axis=1)
         for i in np.flatnonzero(~valid):

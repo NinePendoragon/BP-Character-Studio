@@ -329,6 +329,30 @@ def bake(obj, dest):
                 # Older blends have no vertex mask. Preserve their baked visibility.
                 shade[:, :, 2] = -4 - shade[:, :, 2]
             face_palette = corners[ids].ravel(), lit.reshape(-1, 3), shade.reshape(-1, 3)
+    # Very thin braids can sample a neighboring island even with opaque alpha.
+    # Repair only the dye UV. Native DI and highlights keep their original UVs.
+    for slot_index, slot in enumerate(obj.material_slots):
+        mat = slot.material
+        if mat not in hair_materials or not hair_materials[mat][0]["atlasOpaque"] or not mat.get("bp_solid_wig"):
+            continue
+        from vrc.native_face import recover_opaque_uvs, solid_wig_coverage
+        ids = [t.index for t in mesh.loop_triangles if t.material_index == slot_index]
+        if not ids:
+            continue
+        uv = triangles[ids]
+        coverage = solid_wig_coverage(uv, rgba.reshape(size, size, 4))
+        if coverage is None:
+            continue
+        native = np.empty_like(coords)
+        mesh.uv_layers[original].uv.foreach_get("vector", native)
+        corners = indices.reshape(-1, 3)[ids]
+        fixed = recover_opaque_uvs(uv, native.reshape(-1, 2)[corners], coverage, [np.arange(len(ids))],
+                                   required=False)
+        changed = np.any(fixed != uv, axis=(1, 2))
+        if changed.any():
+            coords.reshape(-1, 2)[corners[changed]] = fixed[changed]
+            mesh.uv_layers[atlas_name].uv.foreach_set("vector", coords)
+            print(f"Restored solid wig atlas coverage on {changed.sum()} triangles", flush=True)
     finish_atlas_mesh(obj, atlas_name, original, hair_materials, dest, eyes, ink, accessories)
     if face_palette is not None:
         loops, lit, shade = face_palette
