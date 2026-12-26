@@ -7,7 +7,7 @@
 | 功能 | 入口 | 重点检查 |
 | --- | --- | --- |
 | 试衣间动作 | `wardrobe_pose.py`、`wardrobe_turn.py`、`WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
-| 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/surfaces.py`、`bp_fitting/waist.py` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
+| 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
 | Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/scene.py` | 部件导入、MOD 材质、骨骼、描边和视口 |
 | 捏脸光照 | `toon_lighting.py`、`bp_lighting/preview.py`、`bp_lighting/daylight.py` | 游戏阴影色表、主光朝向、材质响应和固定日光下的旋转 |
 | VRChat 转换 | `vrc/export.py`、`vrc/rig_export.py`、`vrc/atlas_mesh.py`、`vrc/atlas_bake.py` | 骨架和蒙皮、描边、UV 和贴图烘焙 |
@@ -17,6 +17,25 @@
 试衣间从 `vrc.emotes.gait_sources` 读取步态清单。原地播放只在试衣间处理轨迹副本，保持源动作和正式导出的移动数据完整。换装时先检查网格、材质和骨骼提供的信息。若需要针对某件装备单独处理，请附上相邻款式的回归用例。
 
 测量动作播放时，请分别记录启动耗时、第一次转到新角度、转回原角度和循环接缝的显示帧间隔。两次测试使用同一角色、服装、动作和画幅，保持光照、头部和视线一致。切换衣服后检查画面是否残留旧搭配。
+
+腿部装配从 `wardrobe_fit.dress_legs` 开始。材质和可移除腿饰判断在 [trim.py](bp_fitting/trim.py)，皮肤、脚和蒙皮在 [legs.py](bp_fitting/legs.py)，袜口在 [cuffs.py](bp_fitting/cuffs.py)，单双腿裤袜在 [tights.py](bp_fitting/tights.py)。表面投影和腰口拼接仍由 `surfaces.py` 和 `waist.py` 负责。改动时分别核对单腿与双腿的内搭覆盖、袜口权重及左右靴筒。
+
+## 从源码重建插件
+
+[L4D2 工坊源码](plugin-packages/l4d2/)与离线 ZIP 中的非可执行文件逐字节对应，包含集成后的 `studio.ps1` 和原有声明。更新上游试用版时，先在独立副本使用 [导入工具](tools/package_l4d2_plugin.py)，再核对源码及清单的变更。请勿重复插入启动钩子。
+
+[BPFace 适配器](plugin-packages/bpface/)有独立的版本号。适配器验证上游原包、每处修改的命中数量和生成脚本的哈希。变更适配规则时，先用匹配的原包在本地核对生成结果和 Unity 导入，再更新已验证脚本的摘要。第三方工作台由用户取得，不随插件分发。
+
+在 Windows x64 的 VS 开发者命令提示符中，从干净源码目录运行。下面的输出目录应当尚未创建。
+
+```cmd
+set "BUILD=%TEMP%\StudioPluginBuild-%RANDOM%"
+python tools\build_plugins.py "%BUILD%"
+cl /nologo /O1 /utf-8 /GS- /Fo"%BUILD%\launcher.obj" src\launcher.c /link /subsystem:windows /entry:studio_start /out:"%BUILD%\BP-Character-Studio.exe" kernel32.lib shell32.lib user32.lib
+python tools\package_release.py --rebuilt "%BUILD%"
+```
+
+重建工具使用系统 .NET Framework 编译器。对比两份托管 EXE 时只忽略编译时间戳和模块 GUID，其他差异会中止构建。安装器仍核对 ZIP 和各文件的完整 SHA-256。候选包写入构建目录，保留原离线包、源码和当前安装。普通打包命令继续使用仓库内已验证的版本。两种构建都不自动发布。
 
 ## 离线测试
 
