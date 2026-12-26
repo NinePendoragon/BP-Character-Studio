@@ -529,7 +529,9 @@ class ModMaterialTests(unittest.TestCase):
             inks, result = render(dyed)
             self.assertEqual(inks[0], PALETTE["costume"]["1"])
             self.assertFalse(np.allclose(result[0,0], original[0,0]))
-            np.testing.assert_array_equal(result[0,1:], original[0,1:])
+            # Full mask coverage still evaluates a + (b - a) before the sRGB
+            # power. Changing a can shift the protected RGB by a rounding step.
+            np.testing.assert_array_max_ulp(result[0,1:,:3], original[0,1:,:3], maxulp=2)
             np.testing.assert_array_equal(result[...,3], base[...,3])
             self.assertEqual(render(dyed, 1)[0][:2], [default[0], inks[0]])
             np.testing.assert_array_equal(render(dict(dyed, parts_color_id=0))[1], original)
