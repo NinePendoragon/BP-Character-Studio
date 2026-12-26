@@ -2,33 +2,41 @@
 
 使用便携版无需安装开发依赖。以下命令从源码根目录执行。建议将存档、游戏缓存、Unity 项目和输出保存在源码目录外。
 
+## 从源码运行
+
+Windows 上可直接双击 [角色导出工具](commands/角色导出工具.cmd)。开启和关闭描边的拖放快捷方式也在 `commands/`。根目录的 `export-character.cmd` 继续提供描边选项。玩家下载的便携包仍从根目录的 `BP-Character-Studio.exe` 启动。源码仓库只跟踪 [C 启动器源码](src/launcher.c)。
+
+`character.py` 和 `wardrobe.py` 是 Blender 的两个入口。保留根目录的 `export-character.ps1`、`studio-update.ps1`、`studio-ui.ps1` 和 `studio.xaml`，以兼容已有启动器和旧版更新器对文件路径的检查。衣橱界面、旋转控件和插件管理脚本位于 `ui/`。
+
 ## 先找改动入口
 
 | 功能 | 入口 | 重点检查 |
 | --- | --- | --- |
+| 游戏资源与存档 | `bp_assets/paths.py`、`bp_assets/pak_mods.py`、`bp_assets/save_input.py` | 资源根目录、缓存、MOD 优先级、存档读取 |
 | 试衣间物品 | `bp_wardrobe/metadata.py`、`bp_wardrobe/catalogue.py`、`wardrobe.py` | 名称和图标、装备表、可用部件、选择和重置 |
-| 衣物物理 | `bp_garments/`、`garment_motion.py` | 物理网格绑定、裙摆、袖口、碰撞和动作 |
+| 衣物物理 | `bp_garments/`、`bp_garments/garment_motion.py` | 物理网格绑定、裙摆、袖口、碰撞和动作 |
 | 头发和面部 | `bp_lighting/`、`bp_character/` | 颜色、眼睛和化妆、接缝、描边和合成 |
-| 试衣间动作 | `wardrobe_pose.py`、`wardrobe_turn.py`、`WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
-| 换装和腿部 | `wardrobe_fit.py`、`bp_fitting/` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
-| Blender 角色生成 | `character.py`、`bp_character/parts.py`、`assemble.py`、`bp_character/face.py`、`bp_character/scene.py` | 部件装配、面部重建、来源记录、视口与打包保存 |
-| 游戏动作库 | `character_actions.py`、`bp_actions/` | 动作来源、通道映射、表情曲线、播放检查 |
-| 材质 | `materials.py`、`bp_lighting/material_nodes.py` | 材质参数读取、服装和面部节点构建。独立转换器只带读取部分 |
-| 捏脸光照 | `toon_lighting.py`、`bp_lighting/preview.py`、`bp_lighting/daylight.py` | 游戏阴影色表、主光朝向、材质响应和固定日光下的旋转 |
+| 试衣间动作 | `bp_wardrobe/wardrobe_pose.py`、`bp_wardrobe/wardrobe_turn.py`、`ui/WardrobeTurn.cs` | 原地播放、首尾衔接、换视角、逐帧暂停 |
+| 换装和腿部 | `bp_fitting/wardrobe_fit.py`、`bp_fitting/` | 左右混搭、赤脚与露趾鞋、腰部边界和权重 |
+| Blender 角色生成 | `character.py`、`bp_character/parts.py`、`bp_character/assemble.py`、`bp_character/face.py`、`bp_character/scene.py` | 部件装配、面部重建、来源记录、视口与打包保存 |
+| 游戏动作库 | `bp_actions/character_actions.py`、`bp_actions/commands.py`、`bp_actions/stance.py` | 动作来源、通道映射、表情曲线、播放检查 |
+| 材质 | `bp_lighting/materials.py`、`bp_lighting/material_nodes.py` | 材质参数读取、服装和面部节点构建。独立转换器只带读取部分 |
+| 捏脸光照 | `bp_lighting/toon_lighting.py`、`bp_lighting/preview.py`、`bp_lighting/daylight.py` | 游戏阴影色表、主光朝向、材质响应和固定日光下的旋转 |
 | VRChat 转换 | `vrc/export.py`、`vrc/rig_export.py`、`vrc/atlas_mesh.py`、`vrc/atlas_bake.py` | 骨架和蒙皮、描边、UV 和贴图烘焙 |
 | Unity 封装和导入 | `vrc/studio_export.py`、`vrc/package_tryon.py`、`vrc/Editor/` | 衣橱与直接导出、Unity 导入、客户端实测分别记录 |
-| 启动和更新 | `src/launcher.c`、`studio-update.ps1`、`studio-plugins.ps1` | 中文路径、更新、回退、插件安装和卸载 |
+| 启动和更新 | `src/launcher.c`、`studio-update.ps1`、`ui/studio-plugins.ps1` | 中文路径、更新、回退、插件安装和卸载 |
 
 试衣间从 `vrc.emotes.gait_sources` 读取步态清单。原地播放只在试衣间处理轨迹副本，保持源动作和正式导出的移动数据完整。换装时先检查网格、材质和骨骼提供的信息。若需要针对某件装备单独处理，请附上相邻款式的回归用例。
 
 测量动作播放时，请分别记录启动耗时、第一次转到新角度、转回原角度和循环接缝的显示帧间隔。两次测试使用同一角色、服装、动作和画幅，保持光照、头部和视线一致。切换衣服后检查画面是否残留旧搭配。
 
-腿部装配从 `wardrobe_fit.dress_legs` 开始。材质和可移除腿饰判断在 [trim.py](bp_fitting/trim.py)，皮肤、脚和蒙皮在 [legs.py](bp_fitting/legs.py)，袜口在 [cuffs.py](bp_fitting/cuffs.py)，单双腿裤袜在 [tights.py](bp_fitting/tights.py)。表面投影和腰口拼接仍由 `surfaces.py` 和 `waist.py` 负责。改动时分别核对单腿与双腿的内搭覆盖、袜口权重及左右靴筒。
+腿部装配从 `bp_fitting.wardrobe_fit.dress_legs` 开始。材质和可移除腿饰判断在 [trim.py](bp_fitting/trim.py)，皮肤、脚和蒙皮在 [legs.py](bp_fitting/legs.py)，袜口在 [cuffs.py](bp_fitting/cuffs.py)，单双腿裤袜在 [tights.py](bp_fitting/tights.py)。表面投影和腰口拼接仍由 `surfaces.py` 和 `waist.py` 负责。改动时分别核对单腿与双腿的内搭覆盖、袜口权重及左右靴筒。
 
 ## 添加 Python 模块
 
 - 在相应包内添加内部模块，使用限定包名或包内相对导入。比如从 `bp_fitting.clothing_fit` 导入服装遮罩，从 `vrc.emotes` 导入动作。单独执行的 Blender 脚本只在入口处设置搜索路径。导入模块和每次执行导出时都应保持 `sys.path` 不变。
-- 将公开文件逐个列入 `.gitignore` 的例外。便携版运行需要的模块还要列入 `release-files.txt`，包括包的 `__init__.py`。插件源码、开发依赖和诊断工具留在源码树。第三方脚本引用内部模块时也需更新导入名，模块名可在对应的子目录查找。
+- 便携包的源文件只需登记在 `release-files.txt`，包括包的 `__init__.py`。运行 `python tools/sync_release_files.py` 后提交两份清单的改动。仅供开发使用的文件单独写在 `.gitignore` 的生成区上方。请勿在清单中使用通配符。
+- 迁移自 1.0.0-beta.1 的自用脚本需要更新内部导入。例如 `from bp_actions import commands, stance` 替代原先的 `bp_commands` 和 `bp_stance`，`from bp_assets import paths` 用于资源路径。姿态插件 ZIP 内的模块名保持不变。
 - 检查独立入口的依赖。旧 Unity 预览在临时目录只展开 `vrc/package_tryon.py` 指定的文件，另外从该目录执行 Blender。验证时应使用解压后的便携包，并将开发目录移出 Python 搜索路径。对照两种 VRChat 导出入口时，使用相同的存档、装备和动作开关。
 
 ## 从源码重建插件
@@ -46,7 +54,7 @@ cl /nologo /O1 /utf-8 /GS- /Fo"%BUILD%\launcher.obj" src\launcher.c /link /subsy
 python tools\package_release.py --rebuilt "%BUILD%"
 ```
 
-重建工具使用系统 .NET Framework 编译器。对比两份托管 EXE 时只忽略编译时间戳和模块 GUID，其他差异会中止构建。安装器仍核对 ZIP 和各文件的完整 SHA-256。候选包写入构建目录，保留原离线包、源码和当前安装。普通打包命令继续使用仓库内已验证的版本。两种构建都不自动发布。
+重建工具使用系统 .NET Framework 编译器。对比两份托管 EXE 时只忽略编译时间戳和模块 GUID，其他差异会中止构建。安装器仍核对 ZIP 和各文件的完整 SHA-256。候选包写入构建目录，保留原离线包、源码和当前安装。普通打包会在临时目录编译主启动器并使用仓库中的两个已验证插件包。两种构建都不自动发布。
 
 ## 离线测试
 
@@ -62,7 +70,7 @@ python3 -m unittest discover -v -s vrc/tests
 
 在 Windows PowerShell 中，将命令中的 `python3` 换为 `python`。从项目根目录运行，无需另外设置 PYTHONPATH。检查输出中的跳过原因。需要 Blender 或本地游戏资源的测试在缺少对应环境时会跳过。
 
-在 Windows PowerShell 5.1 中检查便携包。打包脚本会在源码目录的上一级写入或替换当前 VERSION 对应的 ZIP，请使用独立工作副本。
+普通打包需要 x64 MSVC 和 Windows SDK，或提供 `x86_64-w64-mingw32-gcc` 的 MinGW-w64。使用 MSVC 时，在 x64 VS 开发者命令提示符中启动 Windows PowerShell 5.1 后执行下列命令。使用 WSL 交叉编译时，先运行 `python3 tools/package_release.py`，再到 Windows 执行下面四项测试。打包脚本会在源码目录的上一级写入或替换当前 VERSION 对应的 ZIP，请使用独立工作副本。
 
 ```powershell
 python tools/package_release.py
@@ -87,7 +95,7 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 ## 提交和发布
 
 - 让每个提交只处理一个可独立验证的改动。将对应回归测试放在同一提交，纯移动代码与行为修改分开。
-- 新文件需检查 `.gitignore` 的允许清单。运行时文件还需登记在 `release-files.txt`，并从解压后的 ZIP 验证导入。测试、开发依赖和本地数据留在便携包外。
+- 按上文同步清单，并从解压后的 ZIP 验证导入。测试、开发依赖和本地数据留在便携包外。
 - 界面文字同步更新 `studio-text.json` 的中、日、英三种语言。说明用户可见的变化和验证范围，标明尚未实测的环境。
 - 持续集成只有仓库读取权限。正式发布由维护者单独执行，版本取自 `VERSION`。发布前核对更新和回滚、插件清单、附件校验值及版本说明。
 - 维护者先推送版本提交到 main，确认通过后单独推送与 `VERSION` 同名的标签。等待标签的 CI 完成，在干净的版本提交上使用已登录的 GitHub CLI，运行 `python tools/check_release_ci.py`。退出码为 0 后再公开 GitHub Release。这个只读检查会核对远端标签指向、同一提交上 main 和标签各自最新的 push 运行，以及两组 Python 测试和 Windows 任务。出现失败、跳过、缺项或无法查询时，先查清原因。不要移动已发布的标签。
