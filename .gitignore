@@ -270,3 +270,5 @@
 !/blender-addons/BP-Pose-Studio.zip
 !/tools/package_pose_addon.py
 !/tests/test_pose_studio.py
+
+!/tests/test_module_layout.py

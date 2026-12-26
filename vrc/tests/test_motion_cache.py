@@ -102,7 +102,7 @@ class MotionCacheTests(unittest.TestCase):
             Path(filepath).write_bytes(b"body curves")
         fake_bpy.ops.export_scene.fbx.side_effect = fbx
         fake_bpy.data.libraries.write.side_effect = library
-        mocks = {"bpy":fake_bpy, "emotes":sdk, "mathutils":Mock()}
+        mocks = {"bpy":fake_bpy, "vrc.emotes":sdk, "mathutils":Mock()}
         with TemporaryDirectory() as tmp, patch.dict(sys.modules, mocks), redirect_stdout(io.StringIO()):
             root = Path(tmp)
             output = root/"Motion01.bytes"

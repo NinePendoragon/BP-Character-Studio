@@ -3,7 +3,8 @@ from pathlib import Path
 import json
 import sys
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
+    sys.path.insert(0, str(HERE))
 from face_surface import array, frames, load
 from paths import mesh_file
 from character import resolve

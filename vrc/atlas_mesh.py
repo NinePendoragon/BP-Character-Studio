@@ -113,7 +113,7 @@ def finish_atlas_mesh(obj, atlas_name, original, hair, dest, eyes=None, ink=None
                 corners = slice(face.loop_start, face.loop_start + face.loop_total)
                 highlight_uv[corners] = native_layers[uv][corners]
     if ink:
-        from surface_ink import accessory_edges, detail_channels, streams
+        from vrc.surface_ink import accessory_edges, detail_channels, streams
         widths = np.ones(len(mesh.loops), np.float32)
         if len(mesh.uv_layers) > 2:
             source_uv = np.empty((len(mesh.loops),2), np.float32)
@@ -178,7 +178,7 @@ def outline_parameters(mat):
 
 def separate_outline(obj, dest):
     import bmesh
-    from surface_ink import outline_topology
+    from vrc.surface_ink import outline_topology
 
     mesh = obj.data
     flags = mesh.attributes.get("bp_native_outline")
@@ -275,7 +275,7 @@ def separate_outline(obj, dest):
 def pack_atlas(mesh, original, atlas, size):
     """Pack each leg material in one rectangle, even across disconnected mesh rings."""
     import bmesh
-    from surface_ink import continuous_leg_uv
+    from vrc.surface_ink import continuous_leg_uv
     slots = {i: [] for i, mat in enumerate(mesh.materials) if mat and
              "_bdl_" in mat.name.lower() and ("_socks" in mat.name.lower() or "_skin_" in mat.name.lower())}
     bpy.ops.uv.select_all(action="SELECT")

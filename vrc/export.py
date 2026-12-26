@@ -10,7 +10,11 @@ import numpy as np
 
 # Blender can execute this file directly or load it through vrc.studio_export.
 if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    scripts = Path(__file__).resolve().parent
+    sys.path.insert(0, str(scripts.parent))
+    if "--unity-import" in sys.argv:
+        # The legacy Unity preview stages ear_post and gltf_arrays beside this script.
+        sys.path.insert(1, str(scripts))
 
 from vrc.atlas_bake import bake
 from vrc.atlas_mesh import (finish_atlas_mesh, native_eye_material, native_hair, outline_parameters,
@@ -33,7 +37,7 @@ def face_pose_channels(body, rig):
     """Use the selected face's Blender actions or the same cooked pose in game axes."""
     from mathutils import Matrix
 
-    from face_poses import POSES
+    from vrc.face_poses import POSES
     labels = [label for options in POSES.values() for label in options]
     controls = bpy.data.objects[body["bp_pose_controls"]]
     result = {}
@@ -68,9 +72,7 @@ def face_pose_channels(body, rig):
     if recipe_path.is_file():
         recipe = matching_face_recipe(recipe_path)
     elif Path(__file__).with_name("face_poses.py").is_file():
-        folder = Path(__file__).resolve().parent
-        sys.path[:0] = [str(folder), str(folder.parent)]
-        from face_poses import prepare
+        from vrc.face_poses import prepare
         try:
             recipe = prepare(bpy.context.scene)
         except (ImportError, OSError, KeyError, ValueError) as exc:
@@ -116,7 +118,7 @@ def bake_face_shapes(obj, rig, poses, stage, native=None):
     basis = obj.shape_key_add(name="Basis", from_mix=False)
     original = np.empty_like(rest)
     basis.data.foreach_get("co", original.ravel())
-    from face_poses import menu_label
+    from vrc.face_poses import menu_label
     records = []
     for label, channels in poses.items():
         if native:
@@ -162,8 +164,7 @@ def main(destination=None, command_pack=False):
         raise FileExistsError(f"Output already exists: {dest}")
     recipe = None
     if not rig_only:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from garment_chains import recipe_for, write_bindings
+        from vrc.garment_chains import recipe_for, write_bindings
         recipe = recipe_for(bpy.context.scene)
     obj, rig = convert_rig(body, live_cloth=not rig_only, garment_recipe=recipe)
     with TemporaryDirectory(dir=dest.parent) as temp:
@@ -184,8 +185,7 @@ def main(destination=None, command_pack=False):
                     area.spaces.active.overlay.show_bones = True
             bpy.ops.wm.save_as_mainfile(filepath=str(stage / "Rig.blend"), copy=True)
         else:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from cloth_export import footwear_points, move_cloth_sections
+            from vrc.cloth_export import footwear_points, move_cloth_sections
             from assemble import facial_placeholders, remove_facial_placeholders
             shell = separate_outline(obj, stage)
             # Older Studio files still contain the origin marker. Detect it
@@ -201,8 +201,8 @@ def main(destination=None, command_pack=False):
             if scene.get("bp_native_face_skin"):
                 import base64
                 import zlib
-                from native_face import FaceSurface, face_mapping
-                from face_poses import prepare
+                from vrc.native_face import FaceSurface, face_mapping
+                from vrc.face_poses import prepare
                 from gltf_arrays import brow_ink_uvs
                 glb = zlib.decompress(base64.b85decode(bpy.data.texts[scene["bp_native_face_skin"]].as_string()))
                 surface = FaceSurface(glb)
@@ -234,9 +234,9 @@ def main(destination=None, command_pack=False):
             else:
                 bake_face_shapes(obj, rig, face_pose_channels(body, rig), stage)
             if command_pack:
-                from studio_export import export_commands
+                from vrc.studio_export import export_commands
                 export_commands(body, rig, stage)
-            from emotes import install
+            from vrc.emotes import install
             has_emotes = (destination is None or command_pack) and install(body, rig, human_names(), stage)
             if has_emotes:
                 # FBX steps the scene through every take. The original Blender
@@ -262,7 +262,7 @@ def main(destination=None, command_pack=False):
             raise RuntimeError("FBX export failed")
         if normal_bake:
             import importlib
-            from native_face import set_fbx_shape_normals, write_face_normals, write_fbx_tree
+            from vrc.native_face import set_fbx_shape_normals, write_face_normals, write_fbx_tree
             addon = next(name.rsplit(".",1)[0] for name in sys.modules if name.endswith("io_scene_fbx.export_fbx_bin"))
             path = stage / "Avatar.fbx"
             tree, version = importlib.import_module(addon + ".parse_fbx").parse(str(path))

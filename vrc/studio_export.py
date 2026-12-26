@@ -49,7 +49,7 @@ def motion_context(controls, rig, rename, rest, scene):
 
 def load_motion_actions(path, expected, rig, frame):
     import bpy
-    from emotes import attach_action
+    from vrc.emotes import attach_action
 
     loaded = []
     try:
@@ -74,7 +74,7 @@ def load_motion_actions(path, expected, rig, frame):
 
 def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, humanoid, skeleton):
     import bpy
-    from emotes import install
+    from vrc.emotes import install
     from vrc.motion_cache import batch_signature, restore, signature, store
 
     expected = set(recipe["clips"])
@@ -129,9 +129,9 @@ def export_motion_batch(body, rig, rename, stage, cache, output, label, recipe, 
 
 def export_commands(body, rig, stage):
     import bpy
-    from emotes import read_library
+    from vrc.emotes import read_library
     from paths import CACHE
-    from export import human_names, select
+    from vrc.export import human_names, select
 
     original = bpy.context.scene
     appearance = json.loads(original["bp_appearance"])

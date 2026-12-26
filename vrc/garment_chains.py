@@ -65,7 +65,6 @@ def recipe_for(scene):
         return payload
     if "--unity-import" in sys.argv:
         return {"chains": [], "skipped": ["No portable garment recipe in this trial"]}
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     return prepare(scene)
 
 

@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
+    sys.path.insert(0, str(HERE))
 from save_input import appearances, character_records
 from studio_progress import progress
 from bp_character.parts import (bind_mod_slots, import_part, mod_mesh, npc_cloth_sections,

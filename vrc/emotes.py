@@ -388,8 +388,8 @@ if __name__ == "__main__":
     # Blender --background <Studio action library.blend> --python emotes.py -- <target.blend> <recipe.json>
     import bpy
     import sys
-    sys.path.insert(0,str(Path(__file__).resolve().parent))
-    from export import human_names
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from vrc.export import human_names
     model, destination = map(Path,sys.argv[sys.argv.index("--")+1:])
     body = bpy.data.objects["Character"]
     recipe = read_library(bpy.data.objects[body["bp_pose_controls"]],human_names())

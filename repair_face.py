@@ -6,7 +6,8 @@ import json
 import numpy as np
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here))
+if __name__ == "__main__" and sys.path[:1] != [str(here)]:
+    sys.path.insert(0, str(here))
 from face_surface import build
 from hair_outline import WEIGHTS
 import tempfile

@@ -36,7 +36,7 @@ def bake(obj, dest):
     triangles = coords.reshape(-1, 2)[indices.reshape(-1, 3)]
     face_points = mesh.attributes.get("bp_makeup_bind_cm")
     if face_points is not None:
-        from native_face import allocate_face_charts, recover_opaque_uvs
+        from vrc.native_face import allocate_face_charts, recover_opaque_uvs
         points = np.empty((len(mesh.vertices), 3), dtype=np.float32)
         face_points.data.foreach_get("vector", points.ravel())
         verts = np.empty(len(mesh.loop_triangles)*3, dtype=np.int32)
@@ -63,7 +63,7 @@ def bake(obj, dest):
     accessories = {}
     eyes = {}
     opaque_face = set()
-    from surface_ink import accessory_matcap, atlas_opaque, ink_material, skin_specular, native_detail
+    from vrc.surface_ink import accessory_matcap, atlas_opaque, ink_material, skin_specular, native_detail
     ink, ink_maps, skin_maps = {}, {}, {}
     face_skin = set()
     if face_points is not None:
@@ -311,7 +311,7 @@ def bake(obj, dest):
                      if slot.material in opaque_face and slot.material not in (ink.keys() | eyes.keys() | hair_materials.keys())]
         ids = np.concatenate(protected) if protected else []
         if len(ids):
-            from native_face import face_corner_palette, face_palette_tags
+            from vrc.native_face import face_corner_palette, face_palette_tags
             shadows = np.empty_like(rgba)
             shadow_image.pixels.foreach_get(shadows)
             lit = face_corner_palette(fixed[ids], rgba.reshape(size, size, 4), byte_srgb=not image.is_float)

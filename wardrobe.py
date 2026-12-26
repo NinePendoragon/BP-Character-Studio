@@ -7,7 +7,8 @@ from copy import deepcopy
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+if __name__ == "__main__" and sys.path[:1] != [str(HERE)]:
+    sys.path.insert(0, str(HERE))
 SLOTS = {"Hat": "hat", "Upper": "upper", "Lower": "lower", "Gloves": "gloves",
          "Shoes": "shoes", "Underwear": "underwear", "UnderwearUpper": "underwear_upper",
          "AccessoryHeadTop": "top", "AccessoryHeadMid": "glasses", "AccessoryHeadLow": "facewear",

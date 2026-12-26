@@ -122,7 +122,7 @@ def convert_rig(body, live_cloth=False, garment_recipe=None):
     deps = bpy.context.evaluated_depsgraph_get()
     cloth_mods = []
     if live_cloth:
-        from cloth_export import active_cloth_modifiers
+        from vrc.cloth_export import active_cloth_modifiers
         cloth_mods = active_cloth_modifiers(body)
     # Bind a live solver to the skinned neutral surface. A preview action can
     # leave cloth draped at frame 1, which would apply the displacement twice.

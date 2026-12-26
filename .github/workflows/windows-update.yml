@@ -21,8 +21,6 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --only-binary=numpy -r requirements-dev.txt
       - name: Run offline tests
-        env:
-          PYTHONPATH: .:vrc
         run: python -m unittest discover -v -s "${{ matrix.suite }}"
 
   check-update:

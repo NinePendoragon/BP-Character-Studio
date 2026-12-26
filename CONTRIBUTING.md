@@ -45,11 +45,11 @@ python tools\package_release.py --rebuilt "%BUILD%"
 
 ```sh
 python3 -m pip install -r requirements-dev.txt
-PYTHONPATH=.:vrc python3 -m unittest discover -v -s tests
-PYTHONPATH=.:vrc python3 -m unittest discover -v -s vrc/tests
+python3 -m unittest discover -v -s tests
+python3 -m unittest discover -v -s vrc/tests
 ```
 
-在 Windows PowerShell 中，使用 `$env:PYTHONPATH = ".;vrc"`，将命令中的 `python3` 换为 `python`，去掉每行开头的环境变量设置。检查输出中的跳过原因。需要 Blender 或本地游戏资源的测试在缺少对应环境时会跳过。
+在 Windows PowerShell 中，将命令中的 `python3` 换为 `python`。从项目根目录运行，无需另外设置 PYTHONPATH。检查输出中的跳过原因。需要 Blender 或本地游戏资源的测试在缺少对应环境时会跳过。
 
 在 Windows PowerShell 5.1 中检查便携包。打包脚本会在源码目录的上一级写入或替换当前 VERSION 对应的 ZIP，请使用独立工作副本。
 

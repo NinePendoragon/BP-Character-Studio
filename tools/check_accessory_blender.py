@@ -115,7 +115,6 @@ def check(row, owner, body, baseline):
 def main():
     if not bpy.app.background or bpy.data.filepath:
         raise RuntimeError("Use background Blender with factory startup")
-    sys.path.insert(0, str(ROOT/"vrc"))
     folder = ROOT/"output"
     with (folder/"BP-Accessory-Audit.csv").open(encoding="utf-8-sig") as f:
         rows = [row for row in csv.DictReader(f) if row["部件"]]
