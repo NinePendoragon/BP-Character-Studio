@@ -174,15 +174,17 @@ def local_factors(source_rest, blender_rest, factors):
     return np.diag(local)
 
 
-def apply_shape(body, appearance, parts, cache, exe, pak):
+def apply_shape(body, appearance, parts, cache, exe, pak, *, sleeves=None):
     import bpy
     import json
     from bp_character.face_surface import load, frames
     shape = load_shape(appearance, cache, exe, pak)
-    if shape is None:
+    if shape is None and not sleeves:
         print("Body shape: no body_type in save; retained source rig", flush=True)
-        return
-    package, used, scales = shape
+        return {}
+    package, used, scales = shape or (None, {}, {})
+    sleeves = sleeves or {}
+    applied = {}
     changes = []
     copied = []
     local_axes = {}
@@ -193,7 +195,10 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
         slot = rig.get("bp_slot")
         if rig.type != "ARMATURE" or slot not in parts or slot.startswith("accessory"):
             continue
-        bones = [p for p in rig.pose.bones if p.name in scales]
+        # The correction belongs to the sleeve. Never narrow the glove
+        # or a matching joint on an unrelated part.
+        factors = scales | sleeves if slot == "upper" else scales
+        bones = [p for p in rig.pose.bones if p.name in factors]
         if not bones:
             continue
         names, matrices = frames(*load(parts[slot]))
@@ -203,7 +208,7 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
                          and c.target and c.subtarget == bone.name and c.target_space == "LOCAL"), None)
             try:
                 factor = local_factors(source[bone.name], rig.matrix_world @ bone.bone.matrix_local,
-                                       scales[bone.name])
+                                       factors[bone.name])
             except ValueError as exc:
                 raise ValueError(f"{slot}/{bone.name}: {exc}") from exc
             local_axes[rig.name, bone.name] = factor
@@ -211,8 +216,11 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
                 copied.append((link, factor))
             else:
                 changes.append((bone, tuple(v * f for v, f in zip(bone.scale, factor))))
-            found.add(bone.name)
-    if "Root_J" not in found:
+            if slot == "upper" and bone.name in sleeves:
+                applied[bone.name] = sleeves[bone.name]
+            if bone.name in scales:
+                found.add(bone.name)
+    if shape and "Root_J" not in found:
         raise ValueError("Cannot apply player shape: Root_J absent")
     for bone, scale in changes:
         bone.scale = scale
@@ -224,6 +232,10 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
         # another clothing mesh. Let Blender transform into the owner's basis.
         link.target_space = "LOCAL_OWNER_ORIENT"
     bpy.context.view_layer.update()
+    if applied:
+        print(f"手套收袖：{applied}", flush=True)
+    if not shape:
+        return applied
     body["bp_body_shape_source"] = package
     body["bp_body_sliders"] = json.dumps(used, ensure_ascii=False)
     body["bp_root_scale"] = scales["Root_J"][0]
@@ -232,3 +244,4 @@ def apply_shape(body, appearance, parts, cache, exe, pak):
           f"{len(found)}/{len(scales)} matching bone names", flush=True)
     if missing:
         print("Body shape bones absent from selected meshes: " + ", ".join(missing), flush=True)
+    return applied

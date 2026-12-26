@@ -64,6 +64,39 @@ class LimbCoverageTests(unittest.TestCase):
             cp.touch()
             cp.with_suffix(".uexp").write_bytes(flag("Lower", 1) + tag + data + fname(names, "None"))
             self.assertEqual(occupied_locations(cp), {"Gloves"})
+            from bp_assets.player_parts import read_part
+            with patch("bp_assets.player_parts.names_from_header", return_value=names):
+                self.assertEqual(read_part(cp).occupied, {"Gloves"})
+
+    def test_glove_mask_selects_one_symmetric_sleeve_pair(self):
+        from bp_fitting.clothing_fit import equipment_opacity_mask, sleeve_scales
+        names = ["None", "OpacityMask", "CrtBoneScale", "FloatProperty", "IntProperty"]
+
+        def field(key, value, kind="FloatProperty"):
+            return fname(names, key) + fname(names, kind) + struct.pack("<iiBf", 4, 0, 0, value)
+
+        with tempfile.TemporaryDirectory() as folder, patch("bp_assets.part_presets.names_from_header", return_value=names):
+            cache = Path(folder)
+            cp = cache / "part-presets" / "CP_test.uasset"
+            cp.parent.mkdir()
+            cp.touch()
+
+            def resolve(mask, scale):
+                cp.with_suffix(".uexp").write_bytes(field("OpacityMask", mask) + scale + fname(names, "None"))
+                return sleeve_scales(cp.stem, cache, equipment_opacity_mask(cp.stem, cache))
+
+            zero = field("CrtBoneScale", 0.)
+            for mask, bone in ((.2, "ForeArm_UPPER3"), (.4, "ForeArm_UPPER2"),
+                               (.6, "ForeArm_UPPER1"), (.8, "Arm_UPPER")):
+                self.assertEqual(resolve(mask, zero), {f"CRT_{s}_{bone}": (1., .01, .01) for s in "LR"})
+            for mask in (0., .1, .6001):
+                self.assertEqual(resolve(mask, zero), {})
+            for value in (b"", field("CrtBoneScale", 1.), field("CrtBoneScale", float("nan")),
+                          field("CrtBoneScale", 0., "IntProperty")):
+                self.assertEqual(resolve(.8, value), {})
+            scales = resolve(.8, field("CrtBoneScale", .35))
+            np.testing.assert_allclose(scales["CRT_L_Arm_UPPER"], [1., .35, .35])
+            self.assertEqual(sleeve_scales(None, cache, .8), {})
 
     def test_costume_can_claim_a_separate_upper_inner_mesh(self):
         parts = dict(upper="dress", underwear_upper="top", underwear="bottom")

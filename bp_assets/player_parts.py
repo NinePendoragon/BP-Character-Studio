@@ -9,6 +9,10 @@ from bp_assets.paths import mesh_refs, warn
 COSTUME = {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"}
 ACCESSORY_TABLE = "DT_CharaPartsAccessoryDB"
 ACCESSORY_SLOTS = tuple(f"accessory{i}" for i in range(1, 10))
+# HairType follows client slot order, independently of Blender import order.
+_HAIR_SOURCES = ("body", "face", "gloves", "hat", "lower", "upper", "shoes",
+                 "eye", "mouth", "brow", "nose", "line", "beard", "head_back",
+                 "underwear", "underwear_upper", *ACCESSORY_SLOTS)
 SECONDARY_BONE_SLOTS = COSTUME | {"hair", *ACCESSORY_SLOTS}
 # Import order is resolved from the actual torso mesh, see torso_slot.
 LOCATIONS = {
@@ -157,6 +161,7 @@ class Part:
     coordinates: list
     uses_socks: bool = False
     covers_lower: bool = False
+    occupied: frozenset = frozenset()
 
 
 def sub_locations(names, fields):
@@ -199,10 +204,11 @@ def read_part(asset, *, accessory=False):
                 coords.append((target, import_name(header, names, ref) if ref else None, mesh_id))
             if pos != len(data):
                 raise ValueError(f"Invalid CoordinateList in {asset.stem}")
+    occupied = frozenset(sub_locations(names, fields))
     return Part(meshes("MeshList"), meshes("MeshMirrorList"), integer("DefaultMeshID", 0),
                 integer("HairType", -1), integer("UnderwearType", -1), coords,
                 uses_stocking_foot(asset.stem, fields),
-                "Lower" in sub_locations(names, fields))
+                "Lower" in occupied, occupied)
 
 
 def stocking_sides(equipped, socks):
@@ -249,6 +255,10 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None, *, bare_f
         if (slot == "shoes" and target is None and location in ("Upper", "Lower")
                 and options[0] and options[0].endswith(("_sho_naked", "SK_CH_F000_sho_mnq"))):
             continue
+        # A null Upper reference in a hat preset does not identify an
+        # equipped coat. Do not match it just because the save omits Upper.
+        if slot == "hat" and target is None:
+            continue
         if locations.get(location) == target:
             if not 0 <= mesh_id < len(options):
                 warn(f"{slot} 与 {location} 的搭配规则指定 MeshID={mesh_id}，列表中没有此项，已跳过该部件")
@@ -266,12 +276,39 @@ def outfit_mesh(slot, part, equipped, locations, mirrored, socks=None, *, bare_f
                         bare_foot["R" if "sockL" in worn else "L"] = options[0].split(".")[0]
     if len(options) > 1:
         if slot == "hair":
-            index = max([index] + [p.hair_type for p in equipped.values()])
+            # The last non-negative override wins, even if it is zero.
+            # Zero leaves the coordinate/default selection in effect.
+            override = next((equipped[key].hair_type for key in reversed(_HAIR_SOURCES)
+                             if key in equipped and equipped[key].hair_type >= 0), 0)
+            if override >= len(options):
+                override = part.default
+            index = override or index
         elif slot in {"underwear", "underwear_upper"}:
             index = max([index] + [p.inner_type for p in equipped.values()])
     if not 0 <= index < len(options):
         raise ValueError(f"{slot} 选择 MeshID={index}，部件只提供 {len(options)} 项网格")
     return options[index]
+
+
+def head_coverage(equipped, slot_locations, locations):
+    """Resolve hoods before hats. A hidden hat cannot suppress hair or change its mesh."""
+    hidden = {}
+    for owner in ("upper", "hat"):
+        part = equipped.get(owner)
+        if not part or owner in hidden:
+            continue
+        if outfit_mesh(owner, part, equipped, locations, False) is None:
+            if owner == "hat" and any(loc == "Upper" and target and target == locations.get(loc)
+                                      for loc, target, _ in part.coordinates):
+                hidden[owner] = "upper"
+            continue
+        for slot in equipped:
+            location = slot_locations[slot]
+            if slot == owner or location not in part.occupied:
+                continue
+            if slot in ("hat", "hair", "head_back") or location.startswith("AccessoryHead"):
+                hidden.setdefault(slot, owner)
+    return hidden
 
 
 def _split_upper(appearance):
@@ -330,7 +367,7 @@ def torso_slot(parts):
 
 
 def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part_sources=None,
-                  inferred=None, bare_foot=None):
+                  inferred=None, bare_foot=None, hidden_head=None):
     tables_folder = cache / "body-shape"
     presets_folder = cache / "part-presets"
     for folder in (tables_folder, presets_folder):
@@ -372,7 +409,6 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
         accessories, sockets = accessory_packages(read_part_table(tables[ACCESSORY_TABLE]), appearance, selected)
         packages.update(accessories)
         slot_locations.update(sockets)
-        accessory_locations.update(sockets)
     assets = extract(packages.values(), presets_folder, exe, pak)
     if absent := set(packages.values()) - assets.keys():
         raise ValueError("缺少存档引用的游戏部件 " + ", ".join(sorted(absent)))
@@ -385,6 +421,17 @@ def resolve_parts(appearance, cache, exe, pak, *, accessory_locations=None, part
                 part_sources[slot] = relative
     equipped = {slot: read_part(assets[name], accessory=slot in ACCESSORY_SLOTS) for slot, name in packages.items()}
     locations = {slot_locations[slot]: name for slot, name in packages.items()}
+    hidden = head_coverage(equipped, slot_locations, locations)
+    if hidden_head is not None:
+        hidden_head.update(hidden)
+    for slot, owner in hidden.items():
+        print(f"{packages[owner]} occupies {slot}: skipping {packages[slot]}", flush=True)
+        del equipped[slot]
+        del packages[slot]
+    if hidden:
+        locations = {slot_locations[slot]: name for slot, name in packages.items()}
+    if selected:
+        accessory_locations.update({s: loc for s, loc in sockets.items() if s in packages})
     parts = {}
     for slot, cp in packages.items():
         part = equipped[slot]

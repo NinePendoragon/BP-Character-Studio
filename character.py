@@ -116,17 +116,18 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     try:
         accessories = os.environ.get("BP_ACCESSORIES") == "1"
         locations, mounts, part_sources = {}, {}, {}
-        inferred, bare_foot = {}, {}
+        inferred, bare_foot, hidden_head = {}, {}, {}
         parts, packages = resolve_parts(appearance, cache, exe, pak, inferred=inferred, bare_foot=bare_foot,
+                                        hidden_head=hidden_head,
                                         accessory_locations=locations if accessories else None,
                                         part_sources=part_sources if MODS.detected else None)
     except (OSError, ValueError) as exc:
         raise CharacterResourceError(f"{stem}：{exc}") from exc
     if accessories:
-        missing = [s for s in ACCESSORY_SLOTS if s not in parts and
+        missing = [s for s in ACCESSORY_SLOTS if s not in parts and s not in hidden_head and
                    (appearance.get(s) or {}).get("parts_name") not in (None, "", "None")]
     costume_packages = {s: p for s, p in packages.items() if s in COSTUME}
-    from bp_fitting.clothing_fit import resolve_limb_coverage, underwear_coverage
+    from bp_fitting.clothing_fit import resolve_limb_coverage, sleeve_scales, underwear_coverage
     occupied_by = {}
     from bp_fitting import npc_costumes
     modified = MODS.unindexed or any(
@@ -136,6 +137,8 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     covered_legs = npc_costumes.original(appearance, parts, costume_packages, modified) in npc_costumes.COVERED
     limb_masks = resolve_limb_coverage(parts, costume_packages, cache, occupied_by=occupied_by,
                                        replace=npc_slots)
+    for slot, owner in hidden_head.items():
+        occupied_by.setdefault(owner, set()).add(slot)
     limb_cuts = {}
     occupied = sorted((COSTUME & packages.keys()) - costume_packages.keys())
     replacement, omit_inner_mesh = underwear_coverage(costume_packages, cache)
@@ -146,6 +149,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     original_glove_mask = limb_masks["gloves"]
     if "gloves" in npc_slots and npc_costumes.outfit(appearance) != npc_costumes.FARM:
         original_glove_mask = 0.
+    sleeves = sleeve_scales(costume_packages.get("gloves"), cache, original_glove_mask)
     from bp_fitting.wardrobe_fit import detached_tights
     detached = detached_tights(appearance)
     if (detached and replacement and costume_packages.get(detached) == replacement
@@ -258,7 +262,9 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         else:
             # Keep each skin's inverse bind matrices and its part-specific bones.
             for bone in rig.pose.bones:
-                if bone.name in master.pose.bones:
+                # The upper's local cuff scale must not propagate to a
+                # matching joint on the glove or a separate torso rig.
+                if bone.name in master.pose.bones and bone.name not in sleeves:
                     link = bone.constraints.new("COPY_TRANSFORMS")
                     link.target = master
                     link.subtarget = bone.name
@@ -401,7 +407,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         mask_covered_cloth(body)
     outlines_enabled, ear_pass = configure_outlines(body, body_ink_materials)
     from bp_character.body_shape import apply_shape
-    apply_shape(body, appearance, parts, cache, exe, pak)
+    fitted_sleeves = apply_shape(body, appearance, parts, cache, exe, pak, sleeves=sleeves)
     if portrait is not None:
         from bp_character.studio_portrait import render_portrait
         progress("生成角色头像")
@@ -459,7 +465,9 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
     materials_used = {m.name: json.loads(m["bp_color_record"]) for m in body.data.materials
                       if m and "bp_color_record" in m}
     report = {"creation_daylight": daylight, "pose_controls": controls.name, "pose_bones": len(controls.data.bones),
+              "head_coverage": hidden_head,
               "limb_coverage": {"masks": limb_masks, "occupied_slots": occupied,
+                                "sleeve_scales": fitted_sleeves,
                                 "removed_faces": limb_cuts, "duplicate_leg_faces": duplicate_legs,
                                 "stocking_fallback_faces": covered_socks},
               "pak_version": cache.name, "meshes": mesh_paths, "part_packages": packages, "materials": materials_used,

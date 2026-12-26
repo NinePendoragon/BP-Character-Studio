@@ -2,6 +2,7 @@
 from bp_assets.paths import unique_asset
 import numpy as np
 import re
+import struct
 
 
 SHOE_SOCK_SLOT = re.compile(r"m_ch_[fm]\d{3}_sho_socks(?:\.\d{3,})?", re.I)
@@ -17,22 +18,45 @@ def occupied_locations(asset):
     return sub_locations(names, fields)
 
 
-def equipment_opacity_mask(package, cache):
-    """Read the equipped shoe/glove CP's cutoff, independent of mesh variants."""
-    import struct
-    from bp_assets.part_presets import names_from_header
-    from bp_assets.player_parts import properties
+def _equipment_float(package, cache, key):
+    from bp_assets.part_presets import _asset_fields
 
+    if not package:
+        return None
     asset = unique_asset(cache / "part-presets", package + ".uasset", companion=".uexp")
     if asset is None:
-        return 0.
-    fields, _ = properties(names_from_header(asset.read_bytes()), asset.with_suffix(".uexp").read_bytes())
-    kind, data = fields.get("OpacityMask", (None, b""))
+        return None
+    kind, data = _asset_fields(asset)[2].get(key, (None, b""))
     if kind == "FloatProperty" and len(data) == 4:
         value, = struct.unpack("<f", data)
-        if 0 < value <= 1:
+        if np.isfinite(value):
             return value
-    return 0.
+    return None
+
+
+def equipment_opacity_mask(package, cache):
+    """Read the equipped shoe/glove CP's cutoff, independent of mesh variants."""
+    value = _equipment_float(package, cache, "OpacityMask")
+    return value if value is not None and 0 < value <= 1 else 0.
+
+
+# The client assigns exactly one ECharaPartsCrtBone per arm. A .1 mask
+# only clips faces. The other bands do not accumulate towards the wrist.
+_SLEEVE_BONES = {np.float32(.2): "ForeArm_UPPER3", np.float32(.4): "ForeArm_UPPER2",
+                 np.float32(.6): "ForeArm_UPPER1", np.float32(.8): "Arm_UPPER"}
+
+
+def sleeve_scales(package, cache, mask):
+    bone = _SLEEVE_BONES.get(np.float32(mask))
+    if not bone:
+        return {}
+    value = _equipment_float(package, cache, "CrtBoneScale")
+    # An omitted scale defaults to identity. An explicit zero is common
+    # and the runtime clamps it before scaling the two transverse axes.
+    if value is None or value == 1.:
+        return {}
+    scale = max(.01, value)
+    return {f"CRT_{side}_{bone}": (1., scale, scale) for side in "LR"}
 
 
 def glove_opacity_mask(package, cache):
@@ -87,11 +111,8 @@ def _limb_vertices(model, binary, attrs, family, alpha, mask):
     return selected & (weights.max(axis=1) > 0) & limb[bones[np.arange(len(alpha)), dominant]]
 
 
-# Only adjust inner cloth rims with verified overlap. The same CP cutoff also
-# appears on open heels and short gloves, where tightening would leave a gap.
+# Boot rims with verified overlap. Sleeves use the CP correction bones above.
 _CUFFS = {
-    ("M_CH_F000_bdu_cmn_002", "SK_CH_F000_glv_jun_000_01"): (.8, .36),
-    ("M_CH_F000_bdu_mdn_001_03", "SK_CH_F000_glv_jun_000_01"): (.8, .36),
     ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_drs_001_03"): (.4, .10),
     ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_cmn_002"): (.4, .12),
     ("M_CH_F000_bdl_mdn_001_03_socks", "SK_CH_F000_sho_drs_001_01"): (.2, .33),
@@ -127,14 +148,11 @@ def inset_rims(points, faces, hidden, factor, *, keep_outer_edge=False):
 # These cuts run through folded cloth. Apply a short falloff in the plane
 # of the cuff so duplicate creases above the cut follow the edge as well.
 _FOLDED_RIMS = {
-    ("M_CH_F000_bdu_gkn_001_01", "SK_CH_F000_glv_jun_000_01"): (.8, .15),
-    ("M_CH_F000_bdu_gkn_001_01", "SK_CH_F000_glv_cmn_002"): (.6, .075),
-    ("M_CH_F000_bdu_mdn_001_03", "SK_CH_F000_glv_cmn_002"): (.6, .02),
     # This boot shares a cut with the bare leg and multiple sock meshes.
-    **{(name, "SK_CH_F000_sho_drs_001_03"): (.4, .02)
-       for name in ("M_CH_skin_F000_bdl_000", "M_CH_F000_bdl_cmn_002_socks",
-                    "M_CH_F000_bdl_wnt_001_05_socks", "M_CH_F000_bdl_drs_001_03_socks",
-                    "M_CH_F000_bdl_gkn_001_01_socks", "M_CH_F000_bdl_jpn_001_04_socks")},
+    (name, "SK_CH_F000_sho_drs_001_03"): (.4, .02)
+    for name in ("M_CH_skin_F000_bdl_000", "M_CH_F000_bdl_cmn_002_socks",
+                 "M_CH_F000_bdl_wnt_001_05_socks", "M_CH_F000_bdl_drs_001_03_socks",
+                 "M_CH_F000_bdl_gkn_001_01_socks", "M_CH_F000_bdl_jpn_001_04_socks")
 }
 
 
@@ -260,10 +278,9 @@ def filter_limb_faces(model, binary, *, glove_mask=0., shoe_mask=0., cuts=None, 
         if hidden.all():
             empty.add(section)
             continue
-        if outer_parts:
-            slot = "gloves" if family[1].lower() == "bdu" else "shoes"
+        if outer_parts and family[1].lower() == "bdl":
             _fit_cuff(model, binary, prim["attributes"], faces, hidden,
-                      name, outer_parts.get(slot), mask)
+                      name, outer_parts.get("shoes"), mask)
         kept = faces[~hidden].ravel()
         raw = kept.tobytes()
         view = len(model["bufferViews"])
@@ -454,7 +471,6 @@ def fit_stockings(scene, appearance):
 
 def underwear_coverage(packages, cache):
     """Resolve the equipped sublocations before importing the extra skinned mesh."""
-    import struct
     from bp_assets.part_presets import fname, names_from_header
 
     folder = cache / "part-presets"

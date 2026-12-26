@@ -394,6 +394,61 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertEqual(outfit_mesh("beard", beard, {}, {"Line": "CP_Long"}, False), "long")
         self.assertEqual(outfit_mesh("beard", beard, {}, {"Line": "CP_Other"}, False), "round")
 
+    def test_hair_uses_last_override_in_equipment_order_then_coordinate(self):
+        hair = Part(("base", "A", "B"), (), 0, 2, -1, [("Upper", "coat", 1)])
+        hat = Part(("hat",), (), 0, 2, -1, [])
+        upper = Part(("coat",), (), 0, 1, -1, [])
+        equipped = dict(upper=upper, hair=hair, hat=hat)
+        self.assertEqual(outfit_mesh("hair", hair, equipped, {}, False), "A")
+        upper.hair_type = -1
+        self.assertEqual(outfit_mesh("hair", hair, equipped, {}, False), "B")
+        for override in (0, 9):
+            upper.hair_type = override
+            self.assertEqual(outfit_mesh("hair", hair, equipped, {}, False), "base")
+            self.assertEqual(outfit_mesh("hair", hair, equipped, {"Upper": "coat"}, False), "A")
+
+    def test_hood_hides_hat_before_hair_and_accessory_selection(self):
+        from bp_assets import player_parts as parts
+        rows = {"bhd_000": "BackOfHead", "wig": "Hat", "hair": "Hair", "hood": "Upper"}
+        tables = {parts.MAIN_TABLE: {k: (loc, {"F000": k}) for k, loc in rows.items()},
+                  parts.ACCESSORY_TABLE: {"ear": ("AccessoryHeadEar", {"F000": "ear"})}}
+        presets = {k: Part((k,), (), 0, -1, -1, []) for k in (*rows, "ear")}
+        presets["hair"] = Part(("base", "A", "B"), ("flip", "A_flip", "B_flip"), 0, -1, -1, [])
+        presets["wig"].occupied = frozenset({"Hair", "BackOfHead", "AccessoryHeadEar"})
+        presets["hood"].occupied = frozenset({"Hat"})
+        presets["hood"].hair_type = 2
+        saved = dict(gender=1, hair_mirror=True, hat=dict(parts_name="wig"),
+                     hair=dict(parts_name="hair"), accessory1=dict(parts_name="ear"))
+
+        def select(**changes):
+            sockets, hidden = {}, {}
+            meshes, packages = parts.resolve_parts(dict(saved, **changes), self.root, None, None,
+                                                    accessory_locations=sockets, hidden_head=hidden)
+            self.assertEqual(meshes.keys(), packages.keys())
+            return meshes, sockets, hidden
+
+        with patch.object(parts, "extract", lambda names, *_: {k: k for k in names}), \
+                patch.object(parts, "read_part_table", tables.__getitem__), \
+                patch.object(parts, "read_part", lambda k, **_: presets[k]):
+            meshes, sockets, hidden = select()
+            self.assertEqual(meshes, {"hat": "wig"})
+            self.assertEqual(sockets, {})
+            self.assertEqual(hidden, dict(hair="hat", head_back="hat", accessory1="hat"))
+            meshes, sockets, hidden = select(upper=dict(parts_name="hood"))
+            self.assertEqual(hidden, {"hat": "upper"})
+            self.assertEqual(meshes, dict(upper="hood", hair="B_flip", head_back="bhd_000", accessory1="ear"))
+            self.assertEqual(sockets, {"accessory1": "AccessoryHeadEar"})
+            self.assertEqual(select(hat=None)[0]["hair"], "flip")
+            self.assertEqual(select()[0], {"hat": "wig"})
+
+    def test_coordinate_hidden_hat_does_not_claim_hair(self):
+        from bp_assets.player_parts import LOCATIONS, head_coverage
+        hat = Part(("cap", None), (), 0, 1, -1, [("Upper", "coat", 1)], occupied=frozenset({"Hair"}))
+        part = Part(("base",), (), 0, -1, -1, [])
+        equipped = dict(upper=part, hair=part, hat=hat)
+        self.assertEqual(head_coverage(equipped, LOCATIONS, {"Upper": "coat"}), {"hat": "upper"})
+        self.assertEqual(head_coverage(equipped, LOCATIONS, {"Upper": "shirt"}), {"hair": "hat"})
+
     def test_absent_body_variant_cannot_borrow_other_gender_or_slot(self):
         rows = {"test": ("Upper", {"M000": "CP_Male"})}
         save = {"gender": 1, "body_type": 10, "upper": {"parts_name": "test"}}

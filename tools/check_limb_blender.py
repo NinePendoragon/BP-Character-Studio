@@ -18,7 +18,7 @@ from character import import_part
 from bp_assets.paths import CACHE, unique_asset
 from bp_assets.player_parts import read_part, properties
 from bp_assets.part_presets import names_from_header
-from bp_fitting.clothing_fit import bind_shoe_stockings, SHOE_SOCK_SLOT
+from bp_fitting.clothing_fit import bind_shoe_stockings, SHOE_SOCK_SLOT, sleeve_scales
 
 OUT = ROOT/"output"
 GEOM = OUT/"limb-check-geometry"
@@ -72,6 +72,12 @@ def examine(cp, slot, glove, shoe, upper, equipment, parts):
     obj,=[o for o in bpy.data.objects if o.type=="MESH" and o.find_armature()==rig
           and not any(c.name.startswith("glTF_not_exported") for c in o.users_collection)]
     obj["bp_slot"]=slot
+    if slot == "upper" and glove:
+        from bp_character.body_shape import apply_shape
+        package = next((name for name in equipment if "_glv_" in name), None)
+        rig["bp_slot"] = slot
+        apply_shape(obj, {}, {slot: path.stem}, CACHE, None, None,
+                    sleeves=sleeve_scales(package, CACHE, glove))
     names=[m.name if m else "" for m in obj.data.materials]
     count=len(obj.data.polygons)
     face=np.empty(3*count,dtype=np.int32)
