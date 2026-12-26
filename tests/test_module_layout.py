@@ -1,5 +1,7 @@
 """Check the import environment used by Blender without inheriting the developer's paths."""
 import ast
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -63,3 +65,22 @@ assert sys.path == paths
         requirements = (ROOT / 'requirements-dev.txt').read_text(encoding='utf-8')
         packages = [s.strip() for s in requirements.splitlines() if s.strip() and not s.startswith('#')]
         self.assertEqual(config['dependency-groups']['test'], packages)
+
+    def test_standalone_material_readers_do_not_load_scene_builders(self):
+        from vrc.package_tryon import CONVERTER_SUPPORT
+
+        if "bpy" in sys.modules:
+            self.skipTest("Run with the offline Python suite")
+        with tempfile.TemporaryDirectory() as folder:
+            for name in CONVERTER_SUPPORT:
+                relative = name + ".py"
+                target = Path(folder) / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, target)
+            subprocess.run([sys.executable, "-I", "-c", """
+import os, sys
+os.environ.update(BP_STUDIO_HOME=os.getcwd(), BP_PAK_DIR=os.path.join(os.getcwd(), "Paks"))
+sys.path.insert(0, os.getcwd())
+from materials import material_chain, material_scalar
+assert "bp_lighting.material_nodes" not in sys.modules
+"""], check=True, cwd=folder)
