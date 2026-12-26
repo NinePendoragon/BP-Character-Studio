@@ -895,6 +895,35 @@ class WardrobeTest(unittest.TestCase):
             cache.remember(1, i, pixels)
         self.assertLessEqual(cache.size, cache.limit)
 
+    def test_return_to_previous_camera_reuses_exact_frames_within_shared_limit(self):
+        import zlib
+        from wardrobe_turn import LoopFrames
+        pixels = bytes(range(128))
+        size = len(zlib.compress(pixels, 1))
+        cache = LoopFrames(limit=3 * size)
+
+        def fill(slot, angle):
+            key = (2, angle)
+            self.assertIsNone(cache.lookup(slot, key, 7))
+            cache.remember(slot, 7, pixels)
+            self.assertIsNone(cache.lookup(slot, key, 7))
+            cache.remember(slot, 7, pixels)
+            self.assertLessEqual(cache.size, cache.limit)
+
+        fill(1, 0)
+        fill(0, 0)
+        fill(0, 60)
+        for angle in range(61, 180):
+            self.assertIsNone(cache.lookup(0, (2, angle), 7))
+            cache.remember(0, 7, pixels)
+        self.assertEqual(cache.lookup(0, (2, 0), 7), pixels)
+        self.assertIsNone(cache.lookup(0, (3, 0), 7))  # different lighting
+        fill(0, 180)
+        self.assertEqual(cache.size, 3 * size)
+        self.assertIsNone(cache.lookup(0, (2, 60), 7))  # least recently used
+        self.assertEqual(cache.lookup(0, (2, 0), 7), pixels)
+        self.assertEqual(cache.lookup(1, (2, 0), 7), pixels)
+
     def test_live_framing_tracks_stride_for_both_raw_and_cached_frames(self):
         import struct
         import numpy as np

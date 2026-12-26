@@ -8,6 +8,7 @@ import struct
 import sys
 import traceback
 import zlib
+from collections import OrderedDict
 
 import numpy as np
 
@@ -192,29 +193,48 @@ def anchors(scene, height):
 
 
 class LoopFrames:
-    """Lossless reuse while camera and lighting stay still, bounded across four views."""
+    """Share a single lossless cache budget across live and recent camera views."""
     def __init__(self, limit=96 << 20):
         self.limit = limit
         self.size = 0
         self.views = {}
+        self.recent = OrderedDict()
         self.stable = set()
+
+    def _evict(self):
+        _, frames = self.recent.popitem(last=False)
+        self.size -= sum(map(len, frames.values()))
 
     def lookup(self, slot, key, index):
         old, frames = self.views.get(slot, (None, {}))
         if key != old:
-            self.size -= sum(map(len, frames.values()))
-            self.views[slot] = (key, {})
-            self.stable.discard(slot)
-            return None
+            # Restore before retiring the current view, even at the history limit.
+            restored = self.recent.pop((slot, key), None)
+            if frames:
+                self.recent[slot, old] = frames
+                if len(self.recent) > 8:
+                    self._evict()
+            frames = restored or {}
+            self.views[slot] = key, frames
+            if not frames:
+                # Don't compress every intermediate angle during a drag.
+                self.stable.discard(slot)
+                return None
         self.stable.add(slot)
         data = frames.get(index)
         return zlib.decompress(data) if data else None
 
     def remember(self, slot, index, pixels):
         frames = self.views[slot][1]
-        if slot not in self.stable or self.size >= self.limit or index in frames:
+        if slot not in self.stable or index in frames:
+            return
+        if self.size >= self.limit and not self.recent:
             return
         data = zlib.compress(pixels, 1)
+        if len(data) > self.limit:
+            return
+        while self.recent and self.size + len(data) > self.limit:
+            self._evict()
         if self.size + len(data) <= self.limit:
             frames[index] = data
             self.size += len(data)
