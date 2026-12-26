@@ -108,6 +108,20 @@ class LimbCoverageTests(unittest.TestCase):
                                polygons=[SimpleNamespace(material_index=0)])
         self.assertEqual(_trim_faces(mesh, {0: "trim"}, [], 1, 1.08), set())
 
+    def test_closed_boot_and_decoration_use_geometry_even_with_identical_materials(self):
+        from collections import namedtuple
+        from wardrobe_fit import _trim_faces
+        point = namedtuple("Point", "x y z")
+        faces = [SimpleNamespace(material_index=0, index=i, vertices=v,
+                                 edge_keys=list(zip(v, v[1:] + v[:1])))
+                 for i, v in enumerate(((0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)))]
+        mesh = SimpleNamespace(materials=[SimpleNamespace(name="M_CH_F000_bdl_other")],
+                               polygons=faces)
+        for low, expected in ((.01, set()), (.35, set(range(4)))):
+            pts = [point(.1, 0, low), point(.12, 0, low), point(.1, .03, low), point(.11, 0, .42)]
+            self.assertEqual(_trim_faces(mesh, {0: "trim"}, pts, 1, .85), expected)
+            self.assertEqual(_trim_faces(mesh, {0: "trim"}, pts, -1, .85), set())
+
     def test_only_the_split_cloth_boundary_moves(self):
         from clothing_fit import inset_rims
         angle=np.arange(8)*np.pi/4

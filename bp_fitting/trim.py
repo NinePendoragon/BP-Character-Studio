@@ -114,7 +114,7 @@ def _boot_cut(mesh, roles, world):
 
 def _trim_faces(mesh, roles, world, sign, sock_top):
     """Keep boots, shared skirt panels and open bands attached to the leg."""
-    if not sock_top or "trim" not in roles.values():
+    if not sock_top or not len(world) or "trim" not in roles.values():
         return set()
     from collections import defaultdict, Counter
     groups = defaultdict(list)
