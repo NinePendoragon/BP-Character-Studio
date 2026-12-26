@@ -1286,7 +1286,9 @@ def main(destination=None, command_pack=False):
             copy2(scripts / "Editor" / "BPMouthPlayback.cs", stage / "Editor")
             copy2(scripts / "BPSurface.cginc", stage)
             copy2(scripts / "BPDaylight.lilcontainer", stage)
-            copy2(scripts / "jp.lilxyzw.liltoon-2.4.1.zip", stage / "Editor" / "lilToon-2.4.1.bytes")
+            from vrc.package_tryon import LILTOON_FILES, STUDIO_NOTICES
+            for name, source in {**STUDIO_NOTICES, **LILTOON_FILES}.items():
+                copy2(source, stage / "Editor" / name)
             copy2(scripts / "lilCustomShaderDatas.lilblock", stage)
             copy2(scripts / "BPNativeOutline.shader", stage)
             copy2(scripts / "BPGlasses.shader", stage)

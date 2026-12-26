@@ -1,9 +1,22 @@
 BP Character Studio
 SPDX-License-Identifier: GPL-3.0-only
 
-lilToon 2.4.1 © 2020-present lilxyzw (MIT)
+Third-party software / 第三方软件 / サードパーティ製ソフトウェア
+
+lilToon 2.4.1 — MIT License
+Copyright (c) 2020-present lilxyzw
 https://github.com/lilxyzw/lilToon/releases/tag/2.4.1
-The original package archive (Editor/lilToon-2.4.1.bytes in Unity) contains its LICENSE and Third Party Notices.md.
+
+本项目的 GPL-3.0-only 仅适用于原创代码。随附的 lilToon 保留 MIT 许可，其第三方组件各自适用原许可。再分发 lilToon 或其重要部分时，请保留原版权及许可声明。
+本プロジェクトの GPL-3.0-only は独自コードに適用されます。同梱の lilToon は MIT ライセンスで、各構成要素にはそれぞれのライセンスが適用されます。lilToon またはその重要な部分を再配布する際は、著作権表示と許諾表示を保持してください。
+GPL-3.0-only applies to Studio's original code. Where bundled, lilToon retains its MIT license. Its third-party components retain their respective licenses. Keep the copyright and permission notices when redistributing lilToon or substantial portions of it.
+
+Full notices in distributions that include lilToon
+  Portable Studio   vrc/lilToon-NOTICE.txt
+  Unity             Editor/lilToon-NOTICE.txt
+The original archive also contains LICENSE, Third Party Notices.md and the VRC Light Volumes license.
+
+BP Character Studio / 原创代码 / 独自コード
 
 本工具由 Codex 在项目维护者监督下完成。本项目的原创代码按 GNU 通用公共许可证第 3 版（仅此版本）发布，不提供担保。许可全文见 LICENSE（Unity 试穿包内为 LICENSE.txt）。此声明涵盖本项目的原创脚本和着色器，不授予任何游戏素材、玩家存档或第三方软件的使用或分发权。
 

@@ -14,6 +14,9 @@ ROOT = "Assets/BPCharacterStudio/Character1Preview"
 HERE = Path(__file__).resolve().parent
 DAYLIGHT_ASSETS = ("BPNativeOutline.shader", "BPGlasses.shader", "BPSurface.cginc",
                    "BPDaylight.lilcontainer", "lilCustomShaderDatas.lilblock")
+STUDIO_NOTICES = {"LICENSE.txt": HERE.parent / "LICENSE", "NOTICE.txt": HERE.parent / "NOTICE.txt"}
+LILTOON_FILES = {"lilToon-2.4.1.bytes": HERE / "jp.lilxyzw.liltoon-2.4.1.zip",
+                 "lilToon-NOTICE.txt": HERE / "lilToon-NOTICE.txt"}
 VERSION = "0.1.1-preview.27"
 
 
@@ -94,13 +97,12 @@ def write_package(files, target):
 
 
 def write_assets(files, target):
-    if ROOT + "/BPDaylight.lilcontainer" in files:
-        # Keep the original archive inert until the user opts in. Importing loose
-        # shaders would collide with GUIDs in projects already using lilToon.
-        files = {**files, ROOT + "/Editor/lilToon-2.4.1.bytes": HERE / "jp.lilxyzw.liltoon-2.4.1.zip"}
-    if any(name.endswith((".cs", ".shader")) for name in files):
-        files = {**files, ROOT + "/Editor/LICENSE.txt": HERE.parent / "LICENSE",
-                 ROOT + "/Editor/NOTICE.txt": HERE.parent / "NOTICE.txt"}
+    daylight = ROOT + "/BPDaylight.lilcontainer" in files
+    if daylight or any(name.endswith((".cs", ".shader")) for name in files):
+        # Keep the dependency inert to avoid GUID conflicts. Its notices are
+        # readable in the Editor even if the user skips offline installation.
+        editor = {**STUDIO_NOTICES, **LILTOON_FILES} if daylight else STUDIO_NOTICES
+        files = {**files, **{ROOT + "/Editor/" + name: path for name, path in editor.items()}}
     folders = sorted({parent.as_posix() for path in files for parent in Path(path).parents
                       if parent.as_posix() not in (".", "Assets")})
 

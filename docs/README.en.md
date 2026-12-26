@@ -92,3 +92,5 @@ Review logs and attachments before sharing. Keep saves, keys, private models and
 Thanks to [epstomai and the BPO contributors](https://github.com/epstomai/BPO) for maintaining the offline launcher and local save workflow. Special thanks to [XIAOYAO7412](https://github.com/XIAOYAO7412) for developing [ChillBP Launcher](https://github.com/XIAOYAO7412/ChillBP-Launcher) so players can bring their Studio characters into *Chill with You: Lo-Fi Story*.
 
 Built by Codex under the project maintainer’s supervision. Original code is licensed under [GPL-3.0-only](../LICENSE). Game assets and third-party software remain subject to their own terms. See [NOTICE](../NOTICE.txt).
+
+The VRChat daylight extension uses [lilToon 2.4.1](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) by lilxyzw. The bundled lilToon package retains its MIT license. Keep the copyright and permission notices when redistributing it. See the [full license and third-party notices](../vrc/lilToon-NOTICE.txt).

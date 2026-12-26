@@ -92,3 +92,5 @@ Steam 版『Chill with You: Lo-Fi Story』に自分のキャラクターを登�
 オフラインランチャーとローカルセーブ機能を提供してくださる [epstomai さんと BPO の皆さん](https://github.com/epstomai/BPO) に感謝します。また、Studio のキャラクターを『Chill with You: Lo-Fi Story』で使えるようにしてくださった [ChillBP Launcher](https://github.com/XIAOYAO7412/ChillBP-Launcher) の開発者 [XIAOYAO7412 さん](https://github.com/XIAOYAO7412) に心より感謝します。
 
 本ツールはプロジェクト管理者の監督のもと Codex が開発しました。独自コードは [GPL-3.0-only](../LICENSE) で公開しています。ゲーム素材や外部ソフトウェアには各権利者の利用条件が適用されます。[ライセンス表記](../NOTICE.txt)
+
+VRChat 用の昼光シェーダー拡張は、lilxyzw さんの [lilToon 2.4.1](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1) を使用しています。同梱の lilToon には MIT ライセンスが適用されます。再配布時は著作権表示と許諾表示を保持してください。[ライセンス全文と第三者の権利表示](../vrc/lilToon-NOTICE.txt)をご確認ください。

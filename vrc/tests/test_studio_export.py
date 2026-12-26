@@ -335,6 +335,29 @@ class StudioExportTests(unittest.TestCase):
         self.assertIn('mat.GetVector("_FaceTint").w < .5f', normals)
         self.assertIn('BindFaceInk(copy, materials);', normals)
 
+    def test_daylight_notices_are_readable_without_installing_liltoon(self):
+        from vrc.package_tryon import ROOT, write_assets
+        root = studio.HERE.parent
+        notice = studio.HERE / "lilToon-NOTICE.txt"
+        self.assertIn("vrc/lilToon-NOTICE.txt", (root / "release-files.txt").read_text().splitlines())
+        content = notice.read_text(encoding="utf-8")
+        with zipfile.ZipFile(studio.HERE / "jp.lilxyzw.liltoon-2.4.1.zip") as package:
+            self.assertEqual(json.loads(package.read("package.json"))["license"], "MIT")
+            for path in ("LICENSE", "Third Party Notices.md", "Shader/Includes/VRC Light Volumes/license.txt"):
+                original = package.read(path).decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n")
+                self.assertIn(original, content, path)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "daylight.unitypackage"
+            shader = "BPDaylight.lilcontainer"
+            write_assets({ROOT + "/" + shader: studio.HERE / shader}, target)
+            with tarfile.open(target) as archive:
+                paths = {archive.extractfile(n).read().decode(): n.split("/")[0]
+                         for n in archive.getnames() if n.endswith("/pathname")}
+                for name, source in (("LICENSE.txt", root / "LICENSE"), ("NOTICE.txt", root / "NOTICE.txt"),
+                                     (notice.name, notice)):
+                    key = paths[ROOT + "/Editor/" + name]
+                    self.assertEqual(archive.extractfile(key + "/asset").read(), source.read_bytes())
+
     def test_daylight_extension_is_complete_in_both_package_modes(self):
         from vrc.package_tryon import ROOT
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
@@ -369,6 +392,10 @@ class StudioExportTests(unittest.TestCase):
                     payload = archive.extractfile(key + "/asset").read()
                     builder = archive.extractfile(paths[ROOT + "/Editor/BPAvatarBuilder.cs"] + "/asset").read().decode()
                     self.assertIn(hashlib.sha256(payload).hexdigest(), builder)
+                    self.assertIn("lilToon-NOTICE.txt", builder)
+                    notice = paths[ROOT + "/Editor/lilToon-NOTICE.txt"]
+                    self.assertEqual(archive.extractfile(notice + "/asset").read(),
+                                     (studio.HERE / "lilToon-NOTICE.txt").read_bytes())
                     self.assertIn("new Material(daylight)", builder)
                     self.assertIn(paths[ROOT + "/BPDaylight.lilcontainer"], builder)
                     self.assertNotIn("LoadPcShader", builder)

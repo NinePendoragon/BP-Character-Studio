@@ -94,3 +94,5 @@
 感谢 [epstomai 和 BPO 贡献者](https://github.com/epstomai/BPO) 维护《蓝色协议》离线启动器，让玩家可以保存本地角色。特别感谢 [XIAOYAO7412](https://github.com/XIAOYAO7412) 开发 [ChillBP Launcher](https://github.com/XIAOYAO7412/ChillBP-Launcher)，让玩家能把 Studio 导出的角色带进《Chill with You: Lo-Fi Story》。
 
 本工具由 Codex 在项目维护者监督下完成。原创代码按 [GPL-3.0-only](LICENSE) 发布。游戏素材及第三方软件的权利归各自权利人所有，详见[许可声明](NOTICE.txt)。
+
+VRChat 捏脸日光扩展使用 lilxyzw 开发的 [lilToon 2.4.1](https://github.com/lilxyzw/lilToon/releases/tag/2.4.1)。随附的 lilToon 保留 MIT 许可。再分发时请保留作者的版权和许可声明。详见 [lilToon 许可全文及第三方声明](vrc/lilToon-NOTICE.txt)。

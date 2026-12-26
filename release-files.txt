@@ -107,6 +107,7 @@ vrc/cloth_export.py
 vrc/BPSurface.cginc
 vrc/BPDaylight.lilcontainer
 vrc/jp.lilxyzw.liltoon-2.4.1.zip
+vrc/lilToon-NOTICE.txt
 vrc/lilCustomShaderDatas.lilblock
 vrc/BPNativeOutline.shader
 vrc/BPGlasses.shader

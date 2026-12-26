@@ -33,3 +33,5 @@ https://github.com/epstomai/BPO
 https://github.com/XIAOYAO7412/ChillBP-Launcher
 https://github.com/XIAOYAO7412/BPFaceStudio
 本工具由 Codex 在项目维护者监督下完成。原创代码按 GPL-3.0-only 发布，详见 LICENSE 和 NOTICE.txt。
+
+VRChat 捏脸日光扩展使用 lilxyzw 开发的 lilToon 2.4.1（MIT）。再分发时请保留原版权和许可声明，全文及第三方声明见 vrc\lilToon-NOTICE.txt。

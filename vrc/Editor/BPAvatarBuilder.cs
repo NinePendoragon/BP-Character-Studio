@@ -39,7 +39,8 @@ public static class BPAvatarBuilder
             if (Application.isBatchMode || !File.Exists(archive))
                 throw new InvalidOperationException("请先在当前 Unity 项目安装 lilToon 2.4.1，再打开角色。");
             if (!EditorUtility.DisplayDialog("安装 lilToon 2.4.1",
-                "捏脸日光需要 lilToon。将从试穿包离线安装到当前项目的 " + package + "，Unity 会重新编译脚本。" +
+                "捏脸日光需要 lilToon 2.4.1（作者 lilxyzw，MIT 许可）。许可全文和第三方声明见 " +
+                root + "/Editor/lilToon-NOTICE.txt。\n\n将从试穿包离线安装到当前项目的 " + package + "，Unity 会重新编译脚本。" +
                 (avatarPath == null ? "编译后请再次切换着色。" : "编译后将继续创建角色。"),
                 "安装 lilToon", "取消")) return null;
             if (FileDigest(archive) != "90f8bed7cdd7435f4904bca3d885a81a1811bd25036d712f21942c531d940247")
