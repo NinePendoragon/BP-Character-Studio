@@ -258,10 +258,10 @@ class ModMaterialTests(unittest.TestCase):
         self.addCleanup(paths.asset_index.cache_clear)
 
     def bind(self, export=None, hidden=None):
-        import character
-        with patch.object(character, "CACHE", self.cache), patch.object(character, "MODS", self.mods), \
-             patch.object(character, "warn", self.notes.append):
-            return character.bind_mod_slots(self.asset, self.model, {0:self.ref}, export or self.calls.append, hidden)
+        from bp_character import parts
+        with patch.object(parts, "CACHE", self.cache), patch.object(parts, "MODS", self.mods), \
+             patch.object(parts, "warn", self.notes.append):
+            return parts.bind_mod_slots(self.asset, self.model, {0:self.ref}, export or self.calls.append, hidden)
 
     def test_mod_mat_only_cold_and_warm(self):
         from materials import textures
@@ -336,7 +336,7 @@ class ModMaterialTests(unittest.TestCase):
 
     def test_shared_material_keeps_visible_sections_and_warning(self):
         self.npc_fixture()
-        with patch("character.npc_cloth_sections", return_value={1}):
+        with patch("bp_character.parts.npc_cloth_sections", return_value={1}):
             hidden = set()
             self.model["meshes"][0]["primitives"].append(dict(material=0, indices=1))
             self.bind(hidden=hidden)
@@ -349,7 +349,7 @@ class ModMaterialTests(unittest.TestCase):
     def test_npc_real_or_indexed_material_takes_priority(self):
         self.npc_fixture()
         hidden = set()
-        with patch("character.npc_cloth_sections") as check:
+        with patch("bp_character.parts.npc_cloth_sections") as check:
             self.mods.owners[self.ref[1:].lower()] = "test.pak"
             self.bind(hidden=hidden)
             self.mods.owners.clear()

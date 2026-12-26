@@ -13,6 +13,10 @@
 !/body_seams.py
 !/body_shape.py
 !/character.py
+!/bp_character/
+!/bp_character/__init__.py
+!/bp_character/parts.py
+!/bp_character/scene.py
 !/character_actions.py
 !/wardrobe_pose.py
 !/bp_fitting/

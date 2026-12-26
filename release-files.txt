@@ -9,6 +9,9 @@ assemble.py
 body_seams.py
 body_shape.py
 character.py
+bp_character/__init__.py
+bp_character/parts.py
+bp_character/scene.py
 wardrobe.py
 wardrobe_fit.py
 bp_fitting/__init__.py
