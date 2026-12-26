@@ -6,7 +6,7 @@
 
 **[下载 Windows x64 稳定版 v0.1.22](https://github.com/NinePendoragon/BP-Character-Studio/releases/download/v0.1.22/BP-Character-Studio-v0.1.22.zip)** · [版本记录](https://github.com/NinePendoragon/BP-Character-Studio/releases) · [可选插件](#可选插件) · [常见问题](#常见问题)
 
-**[试用 v1.0.0-beta.1 测试版](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.1)**　请完整解压到新文件夹，保留当前稳定版。稳定版的「检查更新」会跳过测试版。
+**[试用 v1.0.0-beta.2 测试版](https://github.com/NinePendoragon/BP-Character-Studio/releases/tag/v1.0.0-beta.2)**　请完整解压到新文件夹，保留当前稳定版。稳定版的「检查更新」会跳过测试版。
 
 ## 第一次导出
 
