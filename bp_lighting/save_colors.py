@@ -70,7 +70,7 @@ def authored_colors(name):
     return colors
 
 
-def fixed_hat_hair(name, maps):
+def authored_hat_hair(name, maps):
     """A wig can bring its own hair colors and a separate cloth headband."""
     if not ({"Base Color", "Dye mask"} <= maps.keys()
             and maps["Base Color"].stem.lower().endswith("_di")
@@ -149,6 +149,19 @@ def adjusted_ink(rgb, part, ranges):
             return current
         return low + (high - low) * (step + 4) / 8
     return colorsys.hsv_to_rgb(h, slider(saturation, s, lo_s, hi_s), slider(value, v, lo_v, hi_v))
+
+
+def wig_colors(authored, part, palette, ranges):
+    """The solid black ID selects the first swatch of the hat, including its sliders."""
+    index = part.get("parts_color_id", 0)
+    preset = palette.get(color_label(index)) if index else None
+    if not preset:
+        return (*authored, "authored wig base and shadow")
+    base, shade = authored
+    dye = adjusted_ink(preset[0], part, ranges)
+    # The costume table has no hair shadow row. Preserve the authored shading ratio.
+    shadow = tuple(d * s / c if c else d for d, s, c in zip(dye, shade, base))
+    return dye, shadow, f"wig hat preset {color_label(index)} (relative shadow)"
 
 
 def undyed_material(part, authored, preset, primary):
@@ -263,6 +276,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
     ranges = costume_ranges(CACHE)
     meshes = meshes or {}
     occupied_by = occupied_by or {}
+    has_wig = False
     ear_materials = {mat: obj for obj in bpy.context.scene.objects
                      if obj.type == "MESH" and obj.get("bp_slot") == "head_back"
                      for mat in obj.data.materials if mat}
@@ -288,7 +302,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             embedded = bool(mat.get("bp_embedded_accessory"))
             accessory = embedded or slot.startswith("accessory")
             extension = accessory and hair_extension(name)
-            wig = fixed_hat_hair(name, maps) if slot == "hat" else None
+            wig = authored_hat_hair(name, maps) if slot == "hat" else None
             hair = (slot == "hair" and not embedded) or extension or wig is not None
             part = a.get(slot, {})
             eye = re.search(r"_eye_([lr])_", lower)
@@ -322,9 +336,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             elif wig:
                 # AvatarHair DI channels encode lighting, not fabric RGB.
                 # A black default ID has no player streak or gradient regions.
-                inks, shadow = [wig[0]] * 4, [wig[1]] * 4
-                source = "authored wig base and shadow"
-                details["region"] = "fixed"
+                has_wig = True
+                mat["bp_solid_wig"] = True
+                base, shade, source = wig_colors(wig, part, presets.get(slot, {}), ranges)
+                inks, shadow = [base] * 4, [shade] * 4
+                details.update(region="wig", color_id=part.get("parts_color_id", 0),
+                               saturation=part.get("parts_color_s", 0), value=part.get("parts_color_v", 0))
             elif hair:
                 from bp_lighting.hair_palette import hair_channels
                 if extension:
@@ -482,6 +499,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             }, sort_keys=True)
             mat["bp_color_source"] = source
             mat["bp_saved_tint"] = True
+    if has_wig and preview_dyes is not None:
+        # A fabric-only refresh would update the headband and leave the hair shader stale.
+        preview_dyes.pop("hat", None)
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

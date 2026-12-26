@@ -11,22 +11,39 @@ from bp_character.hair_outline import WEIGHTS, read_profile
 
 
 class HairOutlineTests(unittest.TestCase):
-    def test_wig_uses_authored_hair_only_for_fixed_hair_surfaces(self):
+    def test_wig_uses_authored_hair_only_for_solid_hair_surfaces(self):
         from pathlib import Path
-        from bp_lighting.save_colors import authored_colors, fixed_hat_hair
+        from bp_lighting.save_colors import authored_colors, authored_hat_hair
         parent = "Parent = MaterialInstanceConstant'/Game/Character/Material/MI_CH_AvatarHair.MI_CH_AvatarHair'"
         shade = "Name=ShadowColor_Black } ParameterValue = { R=0.1, G=0.2, B=0.3 }"
         color = "Name=BaseColor_Black } ParameterValue = { R=0.4, G=0.5, B=0.6 }"
         maps = {"Base Color": Path("wig_DI.tga"), "Dye mask": Path("Default_ID.tga")}
         layers = [color, parent + "\n" + shade + "\n" + color.replace("0.4", "0.9")]
         with patch("bp_lighting.save_colors.clothing_layers", return_value=layers):
-            self.assertEqual(fixed_hat_hair("hair", maps), ((.4, .5, .6), (.1, .2, .3)))
+            self.assertEqual(authored_hat_hair("hair", maps), ((.4, .5, .6), (.1, .2, .3)))
             self.assertEqual(authored_colors("hair"), {"Black": (.4, .5, .6)})
             for role, filename in (("Base Color", "band_D.tga"), ("Dye mask", "streaks_ID.tga")):
-                self.assertIsNone(fixed_hat_hair("hair", maps | {role: Path(filename)}))
+                self.assertIsNone(authored_hat_hair("hair", maps | {role: Path(filename)}))
         for layers in ([color, parent], [color, shade, parent.replace("AvatarHair", "Costume")]):
             with patch("bp_lighting.save_colors.clothing_layers", return_value=layers):
-                self.assertIsNone(fixed_hat_hair("band", maps))
+                self.assertIsNone(authored_hat_hair("band", maps))
+
+    def test_wig_hat_dye_uses_black_region_and_preserves_shadow_ratio(self):
+        from bp_lighting.save_colors import wig_colors
+        authored = ((.4, .5, .6), (.2, .25, .3))
+        palette = {"Default": [(1.,) * 3] * 4, "Color1": [(.8, .4, .2)] + [(0.,) * 3] * 3}
+        ranges = [(), (.2, 1., .1, .5)]
+        for index in (0, 2):
+            self.assertEqual(wig_colors(authored, {"parts_color_id": index}, palette, ranges)[:2], authored)
+        part = {"parts_color_id": 1}
+        base, shadow, source = wig_colors(authored, part, palette, ranges)
+        self.assertEqual(base, palette["Color1"][0])
+        np.testing.assert_allclose(shadow, (.4, .2, .1))
+        self.assertIn("Color1", source)
+        part.update(parts_color_s=4, parts_color_v=4)
+        base, shadow, _ = wig_colors(authored, part, palette, ranges)
+        np.testing.assert_allclose(base, (.5, 1/6, 0.))
+        np.testing.assert_allclose(shadow, (.25, 1/12, 0.))
 
     def test_hair_bake_keeps_alternating_texels_at_native_width(self):
         from bp_lighting.dye_textures import bake
