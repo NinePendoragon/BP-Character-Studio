@@ -1106,19 +1106,19 @@ class WardrobeTest(unittest.TestCase):
 
     def test_resources(self):
         labels = json.loads((ROOT/"studio-text.json").read_text())
-        layout = (ROOT/"wardrobe.xaml").read_text()
+        layout = (ROOT/"ui/wardrobe.xaml").read_text()
         root = ElementTree.fromstring(layout)
         icons = {p.get("{http://schemas.microsoft.com/winfx/2006/xaml}Name")
                  for p in root.iter("{http://schemas.microsoft.com/winfx/2006/xaml/presentation}Path")
                  if p.get("Data")}
         self.assertTrue({"PlayIcon", "PauseIcon"} <= icons)
-        script = (ROOT/"wardrobe.ps1").read_text(encoding="utf-8-sig")
+        script = (ROOT/"ui/wardrobe.ps1").read_text(encoding="utf-8-sig")
         keys = set(re.findall(r"DynamicResource T\.(\w+)", layout))
         keys.update(re.findall(r"\bTr '([^']+)'", script))
         self.assertFalse(keys - labels.keys())
         files = set((ROOT/"release-files.txt").read_text().splitlines())
-        self.assertTrue({"wardrobe.xaml", "wardrobe.ps1", "wardrobe.py", "bp_fitting/wardrobe_fit.py",
-                         "bp_wardrobe/wardrobe_turn.py", "bp_wardrobe/wardrobe_pose.py", "WardrobeTurn.cs"} <= files)
+        self.assertTrue({"ui/wardrobe.xaml", "ui/wardrobe.ps1", "wardrobe.py", "bp_fitting/wardrobe_fit.py",
+                         "bp_wardrobe/wardrobe_turn.py", "bp_wardrobe/wardrobe_pose.py", "ui/WardrobeTurn.cs"} <= files)
 
 
 class WardrobeMetadataTest(unittest.TestCase):

@@ -1,7 +1,7 @@
 # Built-in catalogue lives with the active exporter version. Installed files and
 # user data belong to the portable home, which survives updates and rollbacks.
 . (Join-Path $PSScriptRoot 'studio-plugin-update.ps1')
-$pluginPackages = Join-Path $PSScriptRoot 'plugin-packages'
+$pluginPackages = Join-Path (Split-Path -Parent $PSScriptRoot) 'plugin-packages'
 $pluginHome = Join-Path $env:BP_STUDIO_HOME 'plugins'
 
 function Assert-PluginPath([string]$path) {

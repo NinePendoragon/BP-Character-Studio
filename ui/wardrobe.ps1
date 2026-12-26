@@ -22,7 +22,7 @@ if ([IO.File]::Exists($packFile)) {
 }
 $start.EnvironmentVariables['BP_ACCESSORIES'] = '1'
 $start.EnvironmentVariables['BP_EXPORT_VRC'] = '0'
-[xml]$xml = [IO.File]::ReadAllText((Join-Path $studioScripts 'wardrobe.xaml'))
+[xml]$xml = [IO.File]::ReadAllText((Join-Path $studioScripts 'ui\wardrobe.xaml'))
 $reader = [Xml.XmlNodeReader]::new($xml)
 try { $room = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
 if ($window.IsVisible) { $room.Owner = $window }
@@ -949,7 +949,7 @@ $proc = $null
 try {
     try {
         if (!('WardrobeTurn' -as [type])) {
-            Add-Type -Path (Join-Path $studioScripts 'WardrobeTurn.cs') -ReferencedAssemblies System.Core,WindowsBase,PresentationCore
+            Add-Type -Path (Join-Path $studioScripts 'ui\WardrobeTurn.cs') -ReferencedAssemblies System.Core,WindowsBase,PresentationCore
         }
         $s.stream=[WardrobeTurn]::new()
         $c.Still.Source=$s.stream.Image(0)

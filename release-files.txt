@@ -57,9 +57,6 @@ bp_fitting/tights.py
 bp_fitting/trim.py
 bp_fitting/surfaces.py
 bp_fitting/waist.py
-WardrobeTurn.cs
-wardrobe.xaml
-wardrobe.ps1
 bp_actions/__init__.py
 bp_actions/character_actions.py
 bp_actions/commands.py
@@ -87,8 +84,14 @@ mesh-names.json
 release-files.txt
 src/launcher.c
 studio-ui.ps1
-studio-plugins.ps1
-studio-plugin-update.ps1
+commands/关闭描边导出.cmd
+commands/开启描边导出.cmd
+commands/角色导出工具.cmd
+ui/studio-plugins.ps1
+ui/studio-plugin-update.ps1
+ui/wardrobe.ps1
+ui/wardrobe.xaml
+ui/WardrobeTurn.cs
 plugin-packages/l4d2-hook.ps1
 plugin-packages/chillbp.json
 plugin-packages/bpface.json
@@ -113,9 +116,6 @@ bp_lighting/iris_material.py
 bp_lighting/material_nodes.py
 bp_lighting/preview.py
 bp_lighting/daylight.py
-关闭描边导出.cmd
-开启描边导出.cmd
-角色导出工具.cmd
 feedback-config.json
 vrc/export.py
 vrc/__init__.py

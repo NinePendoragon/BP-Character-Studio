@@ -59,9 +59,6 @@
 !/bp_actions/playback.py
 !/bp_actions/sources.py
 !/wardrobe.py
-!/wardrobe.ps1
-!/wardrobe.xaml
-!/WardrobeTurn.cs
 !/bp_wardrobe/
 !/bp_wardrobe/__init__.py
 !/bp_wardrobe/wardrobe_pose.py
@@ -108,6 +105,16 @@
 !/tests/test_pak_mods.py
 !/src/launcher.c
 !/studio-ui.ps1
+!/commands/
+!/commands/关闭描边导出.cmd
+!/commands/开启描边导出.cmd
+!/commands/角色导出工具.cmd
+!/ui/
+!/ui/studio-plugins.ps1
+!/ui/studio-plugin-update.ps1
+!/ui/wardrobe.ps1
+!/ui/wardrobe.xaml
+!/ui/WardrobeTurn.cs
 !/studio.xaml
 !/bp_lighting/
 !/bp_lighting/__init__.py
@@ -127,9 +134,6 @@
 !/bp_lighting/preview.py
 !/bp_lighting/daylight.py
 !/tests/test_toon_lighting.py
-!/关闭描边导出.cmd
-!/开启描边导出.cmd
-!/角色导出工具.cmd
 !/tests/
 !/tests/test_asset_selection.py
 !/tests/test_limb_coverage.py
@@ -243,7 +247,6 @@
 !/tools/skirt_sweep.py
 !/tools/skirt_profiles.py
 !/tools/skirt_report.py
-!/studio-plugins.ps1
 !/plugin-packages/
 !/plugin-packages/chillbp.json
 !/plugin-packages/bpface.json
@@ -295,7 +298,6 @@
 !/tests/test-chillbp.ps1
 !/tests/test-plugins.ps1
 !/tests/test_plugin_packages.py
-!/studio-plugin-update.ps1
 !/plugin-packages/l4d2-hook.ps1
 !/tests/test-plugin-update.ps1
 

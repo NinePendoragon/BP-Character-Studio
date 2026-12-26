@@ -244,12 +244,18 @@ function Install-StudioArchive([string]$Root, [string]$Zip, $Release) {
         $manifest = [IO.File]::ReadAllLines((Join-Path $stage 'release-files.txt'))
         if (!$extracted.SetEquals($manifest)) { throw '更新包文件与发行清单不一致。' }
         if ([IO.File]::ReadAllText((Join-Path $stage 'VERSION')).Trim() -cne $Release.Tag) { throw '更新包内部版本与发布标签不一致。' }
-        foreach ($script in Get-ChildItem -LiteralPath $stage -Filter '*.ps1' -File) {
+        # Validate the application scripts and layouts before switching versions.
+        foreach ($file in $manifest) {
+            if ($file -notmatch '^(ui/)?[^/]+\.(ps1|xaml)$') { continue }
+            $path = Join-Path $stage $file
+            if ($file.EndsWith('.xaml', [StringComparison]::OrdinalIgnoreCase)) {
+                [void]([xml][IO.File]::ReadAllText($path))
+                continue
+            }
             $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors)
-            if ($errors.Count) { throw "更新包脚本无效：$($script.Name)" }
+            [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw "更新包脚本无效：$file" }
         }
-        [void]([xml][IO.File]::ReadAllText((Join-Path $stage 'studio.xaml')))
         $previous = if ($current -eq $Root) { 'base' } else { Split-Path -Leaf $current }
         [IO.File]::WriteAllText((Join-Path $stage '.bp-previous'), $previous)
         # Adapt the bootstrap only after verifying the complete package.

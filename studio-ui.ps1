@@ -1,7 +1,7 @@
 ﻿param([hashtable]$Paths)
 $ErrorActionPreference = 'Stop'
 $studioScripts = $PSScriptRoot
-. (Join-Path $studioScripts 'studio-plugins.ps1')
+. (Join-Path $studioScripts 'ui\studio-plugins.ps1')
 Add-Type -AssemblyName PresentationFramework
 [xml]$layout = [IO.File]::ReadAllText((Join-Path $studioScripts 'studio.xaml'))
 $reader = New-Object System.Xml.XmlNodeReader $layout
@@ -268,7 +268,7 @@ function Start-PluginCheck([switch]$Automatic) {
             param($scripts,$requests)
             $ErrorActionPreference = 'Stop'
             . (Join-Path $scripts 'studio-update.ps1')
-            . (Join-Path $scripts 'studio-plugin-update.ps1')
+            . (Join-Path $scripts 'ui\studio-plugin-update.ps1')
             foreach ($id in $requests.Keys) {
                 try {
                     $offer = Find-PluginRelease $id $requests[$id]
@@ -300,7 +300,7 @@ function Start-PluginUpgrade($row) {
         $pluginJobs.job = Start-Job -ArgumentList $studioScripts,$row.Offer,$pluginJobs.download -ScriptBlock {
             param($scripts,$offer,$path)
             $ErrorActionPreference = 'Stop'
-            . (Join-Path $scripts 'studio-plugin-update.ps1')
+            . (Join-Path $scripts 'ui\studio-plugin-update.ps1')
             Save-PluginDownload $offer $path
         }
         $pluginTimer.Start()
@@ -1032,7 +1032,7 @@ function Invoke-StudioJob([bool]$preview) {
     }
 }
 $ui.Wardrobe.Add_Click({
-    try { & (Join-Path $studioScripts 'wardrobe.ps1') }
+    try { & (Join-Path $studioScripts 'ui\wardrobe.ps1') }
     catch { Show-Problem $_.Exception.Message }
 })
 $ui.Start.Add_Click({ Invoke-StudioJob $false })

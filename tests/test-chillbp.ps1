@@ -27,7 +27,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $env:BP_STUDIO_HOME = $temp
     . "$source\studio-update.ps1"
-    . "$source\studio-plugins.ps1"
+    . "$source\ui\studio-plugins.ps1"
     $plugin = Get-StudioPlugins | Where-Object id -eq 'chillbp'
     $offer = Get-PluginInstallDownload $plugin
     Assert ($offer.Name -ceq "ChillBP-Launcher-v$($plugin.version)-win-x64.zip") 'wrong pinned asset'

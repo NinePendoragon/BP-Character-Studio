@@ -11,7 +11,7 @@ function Must-Fail($action) {
 function Tr($id) { return $id }
 try {
     $env:BP_STUDIO_HOME = $temp
-    . "$source\studio-plugins.ps1"
+    . "$source\ui\studio-plugins.ps1"
     $plugin = Get-StudioPlugins | Where-Object { $_.id -eq 'l4d2' }
     Assert ($plugin -and (Get-PluginState $plugin) -eq 'PluginAbsent') 'not opt-in'
     Assert (![IO.Directory]::Exists($pluginHome)) 'wrote on discovery'

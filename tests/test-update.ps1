@@ -70,6 +70,11 @@ try {
     Assert ($null -ne $window.FindName('CheckUpdate')) 'WPF update button'
     Assert ($null -ne $window.FindName('UpdateNotifications')) 'WPF automatic update notice option'
     Assert ($null -ne $window.FindName('Accessories')) 'WPF accessory checkbox'
+    $layout = [xml][IO.File]::ReadAllText((Join-Path $installed 'ui/wardrobe.xaml'))
+    $reader = [Xml.XmlNodeReader]::new($layout)
+    try { $room = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Dispose() }
+    Assert ($null -ne $room.FindName('SockTabs')) 'WPF wardrobe tabs'
+    Add-Type -Path (Join-Path $installed 'ui/WardrobeTurn.cs') -ReferencedAssemblies System.Core,WindowsBase,PresentationCore
     function Test-Package($tag) {
         [IO.File]::WriteAllText((Join-Path $tree 'VERSION'), $tag)
         $fixtureZip = Join-Path $temp "$tag.zip"
@@ -97,6 +102,16 @@ try {
         }
         $chosen = Find-StudioRelease 'v0.1.0-beta.1'
         Receive-StudioUpdate $installed $chosen
+    }
+    # Even a correctly hashed archive must not activate with broken nested UI files.
+    foreach ($broken in @('ui/wardrobe.ps1', 'ui/wardrobe.xaml')) {
+        $path = Join-Path $tree $broken
+        $original = [IO.File]::ReadAllBytes($path)
+        [IO.File]::WriteAllText($path, '{')
+        $badTag = if ($broken.EndsWith('.ps1')) { 'v0.1.0-beta.31' } else { 'v0.1.0-beta.32' }
+        Must-Fail { Test-Package $badTag }
+        Assert ((Get-ActiveStudioDirectory $installed) -eq $installed) 'activated broken UI'
+        [IO.File]::WriteAllBytes($path, $original)
     }
     Test-Package 'v0.1.0-beta.4'
     $first = Get-ActiveStudioDirectory $installed

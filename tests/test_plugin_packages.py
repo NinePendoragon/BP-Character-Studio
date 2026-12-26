@@ -13,7 +13,7 @@ class PluginPackages(unittest.TestCase):
     def test_bundled_packages(self):
         files = set((ROOT / 'release-files.txt').read_text().splitlines())
         labels = json.loads((ROOT / 'studio-text.json').read_text(encoding='utf-8'))
-        self.assertTrue({'studio-plugins.ps1', 'studio-plugin-update.ps1', 'plugin-packages/l4d2-hook.ps1'} <= files)
+        self.assertTrue({'ui/studio-plugins.ps1', 'ui/studio-plugin-update.ps1', 'plugin-packages/l4d2-hook.ps1'} <= files)
         self.assertFalse(any(name.startswith('plugins/') for name in files))
         packages = ROOT / 'plugin-packages'
         self.assertIn('plugin-packages/l4d2.json', files)

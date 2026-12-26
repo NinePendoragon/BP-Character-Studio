@@ -17,7 +17,7 @@ function Row($number) {
 try {
     $env:BP_STUDIO_HOME = $temp
     . "$source\studio-update.ps1"
-    . "$source\studio-plugins.ps1"
+    . "$source\ui\studio-plugins.ps1"
     $releases = @((Row '1.0.0-rc.3'),(Row '1.0.0-rc.11'),(Row '1.0.0-rc.5'),(Row '1.0.0'))
     $releases[-1].draft = $true
     $r = Select-PluginRelease $releases l4d2 '1.0.0-rc.1'

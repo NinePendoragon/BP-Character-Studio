@@ -3,3 +3,7 @@
 
 # Preserve the original Windows line endings and hashes of L4D2 sources.
 plugin-packages/l4d2/** whitespace=trailing-space,space-before-tab,cr-at-eol
+
+# Windows entry points keep CRLF when moved or edited.
+commands/*.cmd whitespace=trailing-space,space-before-tab,cr-at-eol
+/studio-ui.ps1 whitespace=trailing-space,space-before-tab,cr-at-eol
