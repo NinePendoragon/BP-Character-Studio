@@ -107,6 +107,7 @@ bp_lighting/hair_highlight.py
 bp_lighting/hair_palette.py
 bp_lighting/hair_shader.py
 bp_lighting/iris_material.py
+bp_lighting/material_nodes.py
 bp_lighting/preview.py
 bp_lighting/daylight.py
 关闭描边导出.cmd
