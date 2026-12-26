@@ -86,6 +86,10 @@
 !/studio_progress.py
 !/tail_fit.py
 !/toon_lighting.py
+!/bp_lighting/
+!/bp_lighting/__init__.py
+!/bp_lighting/preview.py
+!/bp_lighting/daylight.py
 !/tests/test_toon_lighting.py
 !/关闭描边导出.cmd
 !/开启描边导出.cmd

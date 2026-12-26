@@ -90,6 +90,9 @@ studio.xaml
 studio_progress.py
 tail_fit.py
 toon_lighting.py
+bp_lighting/__init__.py
+bp_lighting/preview.py
+bp_lighting/daylight.py
 关闭描边导出.cmd
 开启描边导出.cmd
 角色导出工具.cmd
