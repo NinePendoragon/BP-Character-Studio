@@ -307,18 +307,20 @@ class NativeFaceTest(unittest.TestCase):
         np.testing.assert_allclose(axes, np.eye(3), atol=1e-9)
 
     def test_solid_wig_avoids_opaque_neighbor_and_keeps_custom_dyes(self):
-        from vrc.native_face import solid_wig_coverage
+        from vrc.native_face import wig_coverage
         rgba = np.ones((64, 64, 4))
         rgba[:32, :32, 1] = 0
         donor = [[.6, .7], [.8, .7], [.6, .8]]
         missing = [[.1, .1], [.1, .2], [.11, .15]]
         uv = np.array([missing] + [donor] * 100)
-        mask = solid_wig_coverage(uv, rgba)
+        mask = wig_coverage(uv, rgba, [(1.,)*3])
         self.assertFalse(mask[8, 8])
         fixed = recover_opaque_uvs(uv, uv, mask, [np.arange(len(uv))])
         self.assertTrue(np.all(fixed[0] >= .6))
         np.testing.assert_equal(fixed[1:], uv[1:])
-        self.assertIsNone(solid_wig_coverage(uv[:2], rgba))
+        self.assertIsNone(wig_coverage(uv[:2], rgba, [(1.,)*3]))
+        gradient = wig_coverage(uv, rgba, [(1., 0., 1.), (1., 1., 1.)], byte_srgb=True)
+        self.assertTrue(gradient.all())
         no_donor = recover_opaque_uvs(uv, uv, mask, [np.array([0])], required=False)
         np.testing.assert_equal(no_donor, uv)
 

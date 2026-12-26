@@ -610,6 +610,13 @@ class AssetSelectionTests(unittest.TestCase):
         self.assertEqual(cold, warm)
         self.assertEqual(cold['Base Color'], self.root / 'Game/Clothes/Cloth.tga')
 
+    def test_wig_loads_gradient_when_no_separate_hair_mesh_is_equipped(self):
+        def export(ref):
+            self.write(ref.lstrip("/") + ".tga")
+        selected = prepare_textures({"hair_gradation_parts_name": "f_hairgradation_004"},
+                                    {"hat": "wig"}, self.root, export)
+        self.assertIn("C000_gra_004_MASK", selected)
+
     def test_missing_eye_is_reported_for_both_sides_once_each(self):
         eye = {'parts_name': 'f_Iris_003'}
         save = {'eye_left': eye, 'eye_right': eye}

@@ -28,22 +28,45 @@ class HairOutlineTests(unittest.TestCase):
             with patch("bp_lighting.save_colors.clothing_layers", return_value=layers):
                 self.assertIsNone(authored_hat_hair("band", maps))
 
-    def test_wig_hat_dye_uses_black_region_and_preserves_shadow_ratio(self):
-        from bp_lighting.save_colors import wig_colors
-        authored = ((.4, .5, .6), (.2, .25, .3))
-        palette = {"Default": [(1.,) * 3] * 4, "Color1": [(.8, .4, .2)] + [(0.,) * 3] * 3}
-        ranges = [(), (.2, 1., .1, .5)]
-        for index in (0, 2):
-            self.assertEqual(wig_colors(authored, {"parts_color_id": index}, palette, ranges)[:2], authored)
-        part = {"parts_color_id": 1}
-        base, shadow, source = wig_colors(authored, part, palette, ranges)
-        self.assertEqual(base, palette["Color1"][0])
-        np.testing.assert_allclose(shadow, (.4, .2, .1))
-        self.assertIn("Color1", source)
-        part.update(parts_color_s=4, parts_color_v=4)
-        base, shadow, _ = wig_colors(authored, part, palette, ranges)
-        np.testing.assert_allclose(base, (.5, 1/6, 0.))
-        np.testing.assert_allclose(shadow, (.25, 1/12, 0.))
+    def test_wig_inherits_saved_hair_luts_and_uses_hat_bind_positions(self):
+        from pathlib import Path
+        import sys
+        from bp_lighting import save_colors as colors
+        from bp_lighting.save_colors import gradient_height
+        class Material(dict):
+            name = "M_CH_F000_har_crf_001_01"
+            __hash__ = object.__hash__
+        mat = Material(bp_slot="hat")
+        obj = MagicMock(type="MESH")
+        obj.get.return_value = "hat"
+        obj.data.materials = [mat]
+        obj.data.uv_layers = []
+        bpy = SimpleNamespace(context=SimpleNamespace(scene=SimpleNamespace(objects=[obj])),
+                              data=SimpleNamespace(screens=[]))
+        hair = {"parts_color_1_id": 1, "parts_color_2_id": 2}
+        saved = dict(gender=1, hair=hair, hat={"parts_color_id": 8}, hair_gradation_height=170,
+                     hair_gradation_range=15, hair_gradation_parts_name="f_hairgradation_004",
+                     hair_mesh_switch=[0, 1, 0, 0])
+        maps = {"Base Color": colors.CACHE / "wig_DI.tga", "Dye mask": colors.CACHE / "Default_ID.tga"}
+        ink = [(1., 0., 0.)] * 3 + [(0., 0., 1.)]
+        shade = [(.5, 0., 0.)] * 3 + [(0., 0., .5)]
+        with patch.dict(sys.modules, bpy=bpy), patch.object(colors, "textures", return_value=maps), \
+                patch.object(colors, "authored_hat_hair", return_value=((.1,)*3, (.05,)*3)), \
+                patch("bp_assets.part_presets.costume_ranges", return_value=[]), \
+                patch.object(colors, "selected_texture", return_value=Path("curve.tga")), \
+                patch("bp_lighting.hair_palette.hair_channels", side_effect=[ink, shade]) as lut, \
+                patch("bp_lighting.dye_textures.bake", return_value=True) as bake:
+            colors.apply_colors(saved, {}, {"table": True}, {}, meshes={"hat": "wig"})
+        self.assertIs(lut.call_args.args[1], hair)
+        np.testing.assert_allclose(bake.call_args.args[2], ink)
+        args = bake.call_args.kwargs
+        self.assertEqual(args["hair_mesh"], "wig")
+        self.assertEqual(args["gradient"], Path("curve.tga"))
+        self.assertEqual(args["shadows"], shade)
+        self.assertEqual(args["switches"], saved["hair_mesh_switch"])
+        self.assertEqual((args["height_setting"], args["range_setting"]), (163, 15))
+        self.assertEqual(gradient_height(dict(saved, gender=0)), 170)
+        self.assertTrue(mat["bp_wig"])
 
     def test_hair_bake_keeps_alternating_texels_at_native_width(self):
         from bp_lighting.dye_textures import bake

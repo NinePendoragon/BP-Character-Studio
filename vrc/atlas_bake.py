@@ -333,14 +333,15 @@ def bake(obj, dest):
     # Repair only the dye UV. Native DI and highlights keep their original UVs.
     for slot_index, slot in enumerate(obj.material_slots):
         mat = slot.material
-        if mat not in hair_materials or not hair_materials[mat][0]["atlasOpaque"] or not mat.get("bp_solid_wig"):
+        if mat not in hair_materials or not hair_materials[mat][0]["atlasOpaque"] or not mat.get("bp_wig"):
             continue
-        from vrc.native_face import recover_opaque_uvs, solid_wig_coverage
+        from vrc.native_face import recover_opaque_uvs, wig_coverage
         ids = [t.index for t in mesh.loop_triangles if t.material_index == slot_index]
         if not ids:
             continue
         uv = triangles[ids]
-        coverage = solid_wig_coverage(uv, rgba.reshape(size, size, 4))
+        colors = json.loads(mat["bp_color_record"])["colors"]
+        coverage = wig_coverage(uv, rgba.reshape(size, size, 4), colors, byte_srgb=not image.is_float)
         if coverage is None:
             continue
         native = np.empty_like(coords)
@@ -352,7 +353,7 @@ def bake(obj, dest):
         if changed.any():
             coords.reshape(-1, 2)[corners[changed]] = fixed[changed]
             mesh.uv_layers[atlas_name].uv.foreach_set("vector", coords)
-            print(f"Restored solid wig atlas coverage on {changed.sum()} triangles", flush=True)
+            print(f"Restored wig atlas coverage on {changed.sum()} triangles", flush=True)
     finish_atlas_mesh(obj, atlas_name, original, hair_materials, dest, eyes, ink, accessories)
     if face_palette is not None:
         loops, lit, shade = face_palette

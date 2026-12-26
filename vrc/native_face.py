@@ -132,19 +132,20 @@ def face_mapping(ids, target, neutral, outlines=None):
     return selected, source, transform[:3]
 
 
-def solid_wig_coverage(uv, rgba):
-    """Mask atlas padding and neighboring colors for a single-swatch hair material."""
+def wig_coverage(uv, rgba, colors, *, byte_srgb=False):
+    """Reject neighboring atlas colors while allowing the authored root-to-tip ramp."""
     height, width = rgba.shape[:2]
     x, y = (uv.mean(axis=1) * (width, height)).astype(int).T
-    samples = rgba[y % height, x % width]
-    swatch = np.median(samples, axis=0)
-    # An edited blend may have painted streaks. Leave nonuniform materials alone.
-    if swatch[3] < .99 or np.mean(np.all(samples == swatch, axis=1)) < .99:
-        return None
+    endpoints = np.clip(np.asarray(colors, dtype=float), 0., 1.)
+    if byte_srgb:
+        endpoints = np.where(endpoints <= .0031308, endpoints * 12.92,
+                             1.055 * endpoints ** (1 / 2.4) - .055)
     valid = rgba[:, :, 3] >= .99
-    for i in range(3):
-        valid &= rgba[:, :, i] == swatch[i]
-    return valid
+    for i, (low, high) in enumerate(zip(endpoints.min(axis=0), endpoints.max(axis=0))):
+        valid &= rgba[:, :, i] >= low - 1 / 255
+        valid &= rgba[:, :, i] <= high + 1 / 255
+    # Do not remap a custom paint job that no longer matches the saved palette.
+    return valid if np.mean(valid[y % height, x % width]) >= .99 else None
 
 
 def recover_opaque_uvs(atlas_uv, native_uv, opacity, groups, *, required=True):

@@ -151,17 +151,10 @@ def adjusted_ink(rgb, part, ranges):
     return colorsys.hsv_to_rgb(h, slider(saturation, s, lo_s, hi_s), slider(value, v, lo_v, hi_v))
 
 
-def wig_colors(authored, part, palette, ranges):
-    """The solid black ID selects the first swatch of the hat, including its sliders."""
-    index = part.get("parts_color_id", 0)
-    preset = palette.get(color_label(index)) if index else None
-    if not preset:
-        return (*authored, "authored wig base and shadow")
-    base, shade = authored
-    dye = adjusted_ink(preset[0], part, ranges)
-    # The costume table has no hair shadow row. Preserve the authored shading ratio.
-    shadow = tuple(d * s / c if c else d for d, s, c in zip(dye, shade, base))
-    return dye, shadow, f"wig hat preset {color_label(index)} (relative shadow)"
+def gradient_height(appearance):
+    """The client scales the saved height from the 170 cm reference for female avatars."""
+    height = appearance.get("hair_gradation_height", 170.0)
+    return height * (163 / 170) if appearance.get("gender") == 1 else height
 
 
 def undyed_material(part, authored, preset, primary):
@@ -276,7 +269,6 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
     ranges = costume_ranges(CACHE)
     meshes = meshes or {}
     occupied_by = occupied_by or {}
-    has_wig = False
     ear_materials = {mat: obj for obj in bpy.context.scene.objects
                      if obj.type == "MESH" and obj.get("bp_slot") == "head_back"
                      for mat in obj.data.materials if mat}
@@ -307,6 +299,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             part = a.get(slot, {})
             eye = re.search(r"_eye_([lr])_", lower)
             shadow = None
+            fallback_wig = False
             source = "save palette (approximate)"
             details = {}
             recipe = None
@@ -333,33 +326,33 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 source = "skin hue/brightness table"
                 authored = authored_colors(name)
                 inks = [base] + [authored.get(k,base) for k in CHANNELS[1:]]
-            elif wig:
-                # AvatarHair DI channels encode lighting, not fabric RGB.
-                # A black default ID has no player streak or gradient regions.
-                has_wig = True
-                mat["bp_solid_wig"] = True
-                base, shade, source = wig_colors(wig, part, presets.get(slot, {}), ranges)
-                inks, shadow = [base] * 4, [shade] * 4
-                details.update(region="wig", color_id=part.get("parts_color_id", 0),
-                               saturation=part.get("parts_color_s", 0), value=part.get("parts_color_v", 0))
             elif hair:
                 from bp_lighting.hair_palette import hair_channels
-                if extension:
+                if extension or wig:
                     from bp_lighting.hair_shader import bind_coordinates
                     if not obj.data.attributes.get("bp_hair_bind_cm"):
                         bind_coordinates(obj)
+                    # The client targets Hair materials on Hat even when the original
+                    # hair mesh is hidden. The ID map controls streaks, not height.
                     part = a.get("hair", {})
-                    details["region"] = "HairExte"
+                    details["region"] = "wig" if wig else "HairExte"
+                    if wig:
+                        mat["bp_wig"] = True
                     # A blank SP is shared by costume surfaces, not a hair highlight atlas.
                     if maps.get("Highlight mask") and maps["Highlight mask"].stem.lower() == "default_sp":
                         maps.pop("Highlight mask")
                 inks = [tint(part,"hair",f"parts_color_{i}") for i in (1,2,3,1)]
+                base = None
                 if hair_tables:
                     base = hair_channels(hair_tables,part,"HairBaseColorLUT")
                     shadow = hair_channels(hair_tables,part,"HairShadowColorLUT")
                     if base and shadow:
                         inks = base
                         source = "game hair LUT and channel adjustments"
+                if wig and (not shadow or not base):
+                    inks, shadow = [wig[0]] * 4, [wig[1]] * 4
+                    source = "authored wig base and shadow"
+                    fallback_wig = True
             elif embedded:
                 authored = authored_colors(name)
                 inks = [authored.get(k, (1., 1., 1.)) for k in CHANNELS]
@@ -445,7 +438,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 strands = maps["Base Color"].stem.upper().endswith("_DI")
                 hair_mask = hair and "Dye mask" in maps and (strands or extension)
                 grad_name = None
-                if hair_mask and strands and not wig:
+                if hair_mask and strands and not fallback_wig:
                     grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)", a.get("hair_gradation_parts_name", ""), re.I)
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
                 from bp_lighting.materials import has_upper_shader, wedding_skirt
@@ -458,13 +451,13 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 baked = bake(mat,maps,np.asarray([v or inks[0] for v in inks],dtype=np.float32),
                      preview=preview_dyes is not None,
                      tint_from_mask=hair_mask, gradient=gradient,
-                     hair_mesh=meshes.get(slot) if extension else hair_mesh,
+                     hair_mesh=meshes.get(slot) if extension or wig else hair_mesh,
                      hair_transform=np.array(obj.matrix_world) if extension and gradient else None,
                      highlight_uv=(obj.data.uv_layers[1].name if hair_mask and len(obj.data.uv_layers)>1 else ""),
-                     height_setting=a.get("hair_gradation_height", 170.0),
+                     height_setting=gradient_height(a),
                      range_setting=a.get("hair_gradation_range", 15.0),
                      shadows=shadow if hair_mask else None,
-                     switches=(0,0,0,0) if wig else a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
+                     switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      game_upper=game_upper, fabric_tint=bool(recipe and override),
                      skirt=slot == "upper" and game_upper and wedding_skirt(obj.data, mat, maps),
                      vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
@@ -499,9 +492,6 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             }, sort_keys=True)
             mat["bp_color_source"] = source
             mat["bp_saved_tint"] = True
-    if has_wig and preview_dyes is not None:
-        # A fabric-only refresh would update the headband and leave the hair shader stale.
-        preview_dyes.pop("hat", None)
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type == "VIEW_3D":

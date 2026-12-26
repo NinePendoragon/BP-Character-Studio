@@ -275,7 +275,7 @@ def prepare_textures(appearance, parts, cache, export):
             for suffix in ("D", "ID"):
                 requests.append((f"{iris_texture_stem(iris[1])}_{suffix}", "Eye", side + "虹膜"))
     grad = re.fullmatch(r"[fm]_hairgradation_(\d+)", appearance.get("hair_gradation_parts_name", ""), re.I)
-    if grad and "hair" in parts:
+    if grad and ("hair" in parts or "hat" in parts):
         requests.append((f"C000_gra_{grad[1]}_MASK", "Hair", "头发渐变"))
     attempted = set()
     selected = {}

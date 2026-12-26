@@ -357,7 +357,7 @@ def _build_character(appearance, stem, *, portrait, preview_dyes, identity, room
         if obj.type == "MESH" and obj.get("bp_slot") == "hair":
             bind_coordinates(obj)
     from bp_lighting.hair_palette import load_hair_tables
-    hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "eye", "brow"}.intersection(parts) else {}
+    hair_tables = load_hair_tables(cache, exe, pak) if {"hair", "hat", "eye", "brow"}.intersection(parts) else {}
     from bp_lighting.save_colors import load_game_palette
     eye_rows = load_game_palette(cache, exe, pak)
     apply_colors(layers, presets, hair_tables, eye_rows, parts.get("hair"),
