@@ -209,9 +209,21 @@
               <StackPanel x:Name="DetailSwitches" Orientation="Horizontal"/>
               <TextBlock Text="{DynamicResource T.RoomAspect}" VerticalAlignment="Center" Margin="12,0,6,0"/>
               <ComboBox x:Name="Aspect" MinWidth="84" Padding="5,4" VerticalAlignment="Center"/>
-              <ComboBox x:Name="PhotoSize" VerticalAlignment="Center" Margin="5,0" Padding="5,4"
+              <ComboBox x:Name="PhotoSize" MinWidth="116" VerticalAlignment="Center" Margin="5,0" Padding="5,4"
+                        ToolTip="{DynamicResource T.RoomResolution}"/>
+              <ComboBox x:Name="Quality" MinWidth="70" VerticalAlignment="Center" Margin="0,0,5,0" Padding="5,4"
                         ToolTip="{DynamicResource T.RoomSizeHint}"/>
               <Button x:Name="Photo" Content="{DynamicResource T.RoomPhoto}" Background="#D6F040" Foreground="#23242B" FontWeight="SemiBold"/>
+            </StackPanel>
+          </Viewbox>
+          <Viewbox x:Name="CustomFrame" Visibility="Collapsed" StretchDirection="DownOnly" Margin="0,5,0,0">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="{DynamicResource T.RoomWidth}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+              <TextBox x:Name="RatioW" Text="21" Width="56" TextAlignment="Center" Padding="4,3"/>
+              <TextBlock Text="∶" VerticalAlignment="Center" Margin="6,0"/>
+              <TextBox x:Name="RatioH" Text="9" Width="56" TextAlignment="Center" Padding="4,3"/>
+              <TextBlock Text="{DynamicResource T.RoomHeight}" VerticalAlignment="Center" Margin="5,0,12,0"/>
+              <TextBlock x:Name="RatioHint" Text="{DynamicResource T.RoomRatioHint}" VerticalAlignment="Center" Foreground="#C6C3D2"/>
             </StackPanel>
           </Viewbox>
         </StackPanel>

@@ -48,7 +48,8 @@ function Room-Status($message, $tip='') {
 function Room-Buttons {
     $saving = $s.busy -in 'blend','vrc','photo'
     $c.Controls.IsEnabled = $c.Stage.IsEnabled = $c.Actions.IsEnabled = ($null -ne $s.info -and !$saving)
-    $c.Photo.IsEnabled = $c.Save.IsEnabled = $c.Vrc.IsEnabled = (!$s.busy -and !$s.pending -and $s.valid)
+    $c.Save.IsEnabled = $c.Vrc.IsEnabled = (!$s.busy -and !$s.pending -and $s.valid)
+    $c.Photo.IsEnabled = $c.Save.IsEnabled -and !$s.badRatio -and $null -ne $c.PhotoSize.SelectedItem
     $c.Pack.IsEnabled = !$s.busy -and !$s.pending
     $c.Busy.IsIndeterminate = [bool]($s.busy -or $s.pending)
     $c.Busy.Value = 0
@@ -351,18 +352,82 @@ function Room-Option($box,$label,$key) {
     if ($key) { $option.ToolTip=$key }
     [void]$box.Items.Add($option)
 }
+function Room-Resolution([int]$w, [int]$h, $key) {
+    [pscustomobject]@{Width=$w; Height=$h; Label="$w × $h"; Key=$key}
+}
 function Room-Aspect {
-    $format=$s.info.formats[$c.Aspect.SelectedIndex]
-    $s.aspect=$format.name
-    $w=$c.Model.Width=$format.width
-    $h=$c.Model.Height=$format.height
-    $quality=$c.PhotoSize.SelectedIndex
-    $sizes=(Tr 'RoomQuality').Split('|')
-    $c.PhotoSize.ItemsSource=@("$($sizes[0]) $($w*2)×$($h*2)", "$($sizes[1]) $($w*3)×$($h*3)")
-    $c.PhotoSize.SelectedIndex=if ($quality -lt 0) { 1 } else { $quality }
+    $custom = $c.Aspect.SelectedIndex -eq $s.info.formats.Count
+    $c.CustomFrame.Visibility = if ($custom) { 'Visible' } else { 'Collapsed' }
+    $s.badRatio = $false
+    if ($custom) {
+        $x = $y = 0
+        $s.badRatio = !([int]::TryParse($c.RatioW.Text,[ref]$x) -and [int]::TryParse($c.RatioH.Text,[ref]$y) -and
+            $x -ge 1 -and $x -le 4096 -and $y -ge 1 -and $y -le 4096 -and $x -le 8*$y -and $y -le 8*$x)
+        if ($s.badRatio) {
+            $c.RatioHint.Text=Tr 'RoomRatioError'
+            $c.RatioHint.Foreground='#FFB39C'
+            $c.Photo.IsEnabled=$false
+            $c.PhotoSize.IsEnabled=$false
+            return
+        }
+        $c.RatioHint.Text=Tr 'RoomRatioHint'
+        $c.RatioHint.Foreground='#C6C3D2'
+    } else {
+        $format=$s.info.formats[$c.Aspect.SelectedIndex]
+        $x=[int]$format.width
+        $y=[int]$format.height
+    }
+    # Use whole multiples for common ratios, even if entered as pixel sizes.
+    $g=$x; $n=$y
+    while ($n) { $rem=$g % $n; $g=$n; $n=$rem }
+    $a=[int]($x/$g); $b=[int]($y/$g)
+    $long=[math]::Max($a,$b)
+    if ($custom) {
+        # Reserve rounding room inside the shared 574 x 756 preview buffer.
+        $factor=[math]::Min(1280.0/$long,[math]::Sqrt(430000.0/($a*$b)))
+        if ($long -le 64) { $factor=[math]::Floor($factor) }
+        $w=[int]($a*$factor); $h=[int]($b*$factor)
+        $s.aspect=@($w,$h)
+    } else {
+        $w=$x; $h=$y
+        $s.aspect=$format.name
+    }
+    $key=$c.PhotoSize.SelectedItem.Key
+    # Keep the same resolution tier when switching between orientations.
+    $edges = switch ($long) {
+        1  { 1024,1536,2048,4096 }
+        3  { 1200,1920,3000,3840 }
+        7  { 1260,1890,2520,3780 }
+        54 { 1080,1944,3024,3780 }
+        default { 1280,1920,2560,3840 }
+    }
+    $options=@(
+        for ($i=0; $i -lt $edges.Count; $i++) {
+            $factor=$edges[$i]/[double]$long
+            if ($long -le 64) { $factor=[math]::Round($factor) }
+            Room-Resolution ($a*$factor) ($b*$factor) "tier$i"
+        }
+        if (!$custom) {
+            Room-Resolution ($w*2) ($h*2) '2x'
+            Room-Resolution ($w*3) ($h*3) '3x'
+            if (!$key) { $key='3x' }
+        } elseif ($x -ge 64 -and $y -ge 64) {
+            Room-Resolution $x $y 'input'
+        }
+    )
+    $choices=@($options | Sort-Object Width,Height -Unique)
+    $selected=$options | Where-Object Key -eq $key | Select-Object -First 1
+    if ($custom -and $x -ge 64 -and $y -ge 64) { $selected=$options[-1] }
+    if (!$selected) { $selected=$options[1] }
+    $c.PhotoSize.ItemsSource=$choices
+    $c.PhotoSize.SelectedValue=$selected.Label
+    $c.PhotoSize.IsEnabled=$true
+    $c.Model.Width=$w
+    $c.Model.Height=$h
     if ($s.live) {
         $c.Still.Source=$s.stream.Framing($w,$h)
     } elseif ($s.busy -ne 'init') { Room-Queue }
+    Room-Buttons
 }
 function Room-SetupScene {
     Room-Option $c.Motion (Tr 'RoomMotion') ''
@@ -376,9 +441,16 @@ function Room-SetupScene {
     foreach ($format in $s.info.formats) {
         [void]$c.Aspect.Items.Add($(if ($format.name) { $format.name } else { Tr 'RoomNative' }))
     }
+    [void]$c.Aspect.Items.Add((Tr 'RoomCustom'))
+    $c.Quality.ItemsSource=(Tr 'RoomQuality').Split('|')
+    $c.Quality.SelectedIndex=1
+    $c.PhotoSize.DisplayMemberPath=$c.PhotoSize.SelectedValuePath='Label'
     $c.Aspect.SelectedIndex=0
     Room-Aspect
     $c.Aspect.Add_SelectionChanged({ Room-Aspect })
+    foreach ($box in $c.RatioW,$c.RatioH) {
+        $box.Add_TextChanged({ if ($c.Aspect.SelectedIndex -eq $s.info.formats.Count) { Room-Aspect } })
+    }
     $c.Motion.IsEnabled=$false
     $c.Motion.SelectedIndex=$c.Expression.SelectedIndex=0
     $c.Motion.Add_SelectionChanged({ Room-NewClip })
@@ -720,10 +792,14 @@ function Room-Send($action, $packPath='') {
     $packet = @{action=$action;changes=$s.changes;extend=[bool]$c.Extend.IsChecked;light=$s.light;angle=$c.Angle.Value
                 aim=@($c.HeadYaw.Value,$c.HeadPitch.Value,$c.HeadRoll.Value,$c.EyeX.Value,$c.EyeY.Value)
                 aspect=$s.aspect
-                pitch=$s.pitch;heading=$s.heading;hd=($c.PhotoSize.SelectedIndex -eq 1);zoom=$s.zoom;pan=@($s.panX,$s.panY)
+                pitch=$s.pitch;heading=$s.heading;hd=($c.Quality.SelectedIndex -eq 1);zoom=$s.zoom;pan=@($s.panX,$s.panY)
                 take=$c.Motion.SelectedItem.Tag;face=$c.Expression.SelectedItem.Tag;mouth=$c.Mouth.SelectedItem.Tag;frame=[int]$c.Moment.Value
                 actions=[bool]$c.Actions.IsChecked}
-    if ($action -eq 'photo') { Room-Status (Tr 'RoomRendering') }
+    if ($action -eq 'photo') {
+        $size=$c.PhotoSize.SelectedItem
+        $packet.resolution=@($size.Width,$size.Height)
+        Room-Status (Tr 'RoomRendering')
+    }
     if ($action -eq 'metadata') {
         $packet.folder = [Uri]::EscapeDataString($packPath)
         Room-Status (Tr 'RoomLoading')

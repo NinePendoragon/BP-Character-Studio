@@ -569,9 +569,9 @@ def set_light(scene, light, heading=0):
 
 
 def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None, pitch=0, heading=0,
-            aspect=""):
+            aspect="", resolution=None):
     import bpy
-    from wardrobe_turn import FORMATS, camera_distance, neutral_frame, orbit
+    from wardrobe_turn import camera_distance, neutral_frame, orbit, photo_dimensions
     scene = bpy.context.scene
     if scene.render.engine not in {'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'}:
         scene.render.engine = 'BLENDER_EEVEE' if bpy.app.version >= (5, 0, 0) else 'BLENDER_EEVEE_NEXT'
@@ -580,7 +580,7 @@ def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None
         camera = bpy.data.objects.new("Fitting", bpy.data.cameras.new("Fitting"))
         scene.collection.objects.link(camera)
         scene.camera = camera
-    width, height = FORMATS[aspect]
+    width, height = photo_dimensions(aspect, scale, resolution)
     camera.data.type = "ORTHO"
     camera.data.sensor_fit = "VERTICAL"
     camera.data.shift_x = camera.data.shift_y = 0
@@ -598,7 +598,7 @@ def preview(body, dest, light, angle, *, zoom=1, pan=(0, 0), scale=1, frame=None
     scene.render.film_transparent = True
     scene.render.resolution_percentage = 100
     scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1
-    scene.render.resolution_x, scene.render.resolution_y = width * scale, height * scale
+    scene.render.resolution_x, scene.render.resolution_y = width, height
     scene.eevee.taa_render_samples = {1: 4, 2: 8, 3: 16}[scale]
     scene.render.use_high_quality_normals = True
     scene.render.filepath = str(dest)
@@ -719,6 +719,8 @@ def worker(source, folder, index, digest, language, live=None):
                 camera = {k: float(request[k]) for k in ("pitch", "heading") if k in request}
                 camera["aspect"] = request.get("aspect", "")
                 photo = action == "photo"
+                if photo and "resolution" in request:
+                    camera["resolution"] = request["resolution"]
                 hd = photo and request.get("hd", True)
                 # Keep the full-resolution scene between shutter presses, including
                 # camera changes and new poses. Dye recipes only belong to fast previews.

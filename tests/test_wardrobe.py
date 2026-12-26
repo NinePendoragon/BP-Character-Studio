@@ -56,6 +56,28 @@ class WardrobeTest(unittest.TestCase):
         for label in ("4:3", "16:9", "3:2"):
             self.assertEqual(FORMATS[label], FORMATS[":".join(label.split(":")[::-1])][::-1])
 
+    def test_photo_resolution_is_independent_of_quality_and_preview_buffer(self):
+        from wardrobe_turn import FORMATS, photo_dimensions
+        for name, (w, h) in FORMATS.items():
+            for scale in (2, 3):
+                self.assertEqual(photo_dimensions(name, scale), (w*scale, h*scale))
+                self.assertEqual(photo_dimensions(name, scale, [w*4, h*4]), (w*4, h*4))
+        for frame, size in (("9:16", [2160, 3840]), ("1:1", [4096, 4096]),
+                            ([960, 405], [2560, 1080]), ([1280, 160], [4096, 512]),
+                            ([730, 584], [1280, 1024]), ([949, 453], [1729, 825])):
+            self.assertEqual(photo_dimensions(frame, 1), tuple(frame) if isinstance(frame, list) else FORMATS[frame])
+            for quality in (2, 3):
+                self.assertEqual(photo_dimensions(frame, quality, size), tuple(size))
+
+    def test_photo_dimensions_reject_overflow_nonintegers_and_wrong_ratio(self):
+        from wardrobe_turn import photo_dimensions
+        for aspect in ("unknown", [0, 0], [900, 900], [1280, 100], [1.5, 7], [512], [True, 128]):
+            with self.subTest(aspect=aspect), self.assertRaises(ValueError):
+                photo_dimensions(aspect, 1)
+        for size in ([4097, 4097], [63, 63], [1920, 1080], [True, True], [1024., 1024], ["1", "1"], []):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                photo_dimensions("1:1", 2, size)
+
     def test_live_projection_matches_blender_still_camera(self):
         try:
             import bpy
@@ -71,7 +93,7 @@ class WardrobeTest(unittest.TestCase):
             data.type = "ORTHO"
             for span in (3.6, 1.8, .36):
                 data.ortho_scale = span
-                for w, h in FORMATS.values():
+                for w, h in (*FORMATS.values(), (730, 584), (960, 405), (160, 1280)):
                     live = projection(w, h, 1.8, span)
                     still = camera.calc_matrix_camera(graph, x=w*3, y=h*3)
                     np.testing.assert_allclose(np.array(live)[:2], np.array(still)[:2], atol=1e-5)
@@ -869,8 +891,8 @@ class WardrobeTest(unittest.TestCase):
         data = dict(items=[], attached=[], current={}, extend=False)
         base = dict(changes={}, light=2, angle=0, pan=[0, 0], zoom=1)
         requests = [dict(base, action=action) for action in ("preview", "photo", "photo", "blend")]
-        requests[1].update(aspect="4:3")
-        requests[2].update(angle=120, aspect="9:16")
+        requests[1].update(aspect=[730, 584], resolution=[1280, 1024])
+        requests[2].update(angle=120, aspect="9:16", resolution=[2160, 3840])
         stream = io.StringIO("".join(json.dumps(row)+"\n" for row in requests))
         live = Mock(failed=False, targets={})
         live.commands.return_value = stream
@@ -887,7 +909,8 @@ class WardrobeTest(unittest.TestCase):
         self.assertEqual(live.release_buffers.call_count, 2)
         self.assertTrue(event.call_args_list[1].kwargs["live"])
         self.assertEqual([call.args[3] for call in render.call_args_list], [0, 120])
-        self.assertEqual([call.kwargs["aspect"] for call in render.call_args_list], ["4:3", "9:16"])
+        self.assertEqual([call.kwargs["aspect"] for call in render.call_args_list], [[730, 584], "9:16"])
+        self.assertEqual([call.kwargs["resolution"] for call in render.call_args_list], [[1280, 1024], [2160, 3840]])
         self.assertIsNotNone(export.call_args_list[0].kwargs["preview_dyes"])
         self.assertIsNone(export.call_args_list[1].kwargs["preview_dyes"])
         self.assertNotIn("room_pose", export.call_args_list[2].kwargs)

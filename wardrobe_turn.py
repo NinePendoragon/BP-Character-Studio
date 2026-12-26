@@ -11,14 +11,40 @@ import zlib
 
 import numpy as np
 
-# All formats fit the same double-buffered slot. The PNG uses exact multiples
-# of these dimensions, with vertical framing independent of aspect ratio.
+# Preview pixels occupy a fixed double-buffered slot. PNG dimensions are
+# independent and never enter the shared memory buffers.
 FORMATS = {"": (574, 756), "3:4": (567, 756), "2:3": (536, 804), "9:16": (486, 864),
            "1:1": (656, 656), "4:3": (756, 567), "3:2": (804, 536), "16:9": (864, 486)}
 MAIN = 574 * 756 * 4
 DETAIL = 256 * 256 * 4
 HEADER = 160
 CAPACITY = HEADER + 2 * (MAIN + 3 * DETAIL)
+
+
+def check_frame(w, h):
+    if not (type(w) is int and type(h) is int and 64 <= w <= 1280 and 64 <= h <= 1280
+            and w*h*4 <= MAIN and max(w, h) <= 8*min(w, h)):
+        raise ValueError("预览画幅超出范围")
+    return w, h
+
+
+def photo_dimensions(aspect, scale, resolution=None):
+    if isinstance(aspect, list) and len(aspect) == 2:
+        w, h = check_frame(*aspect)
+    elif isinstance(aspect, str) and aspect in FORMATS:
+        w, h = FORMATS[aspect]
+    else:
+        raise ValueError("未知画幅")
+    if resolution is None:
+        return w * scale, h * scale
+    if not (isinstance(resolution, list) and len(resolution) == 2
+            and all(type(n) is int and 64 <= n <= 4096 for n in resolution)):
+        raise ValueError("照片尺寸超出范围")
+    x, y = resolution
+    # The custom preview and the PNG may round the short side independently.
+    if max(x, y) > 8*min(x, y) or 2*abs(w*y - h*x) > max(w, h) + max(x, y):
+        raise ValueError("照片尺寸与画幅不匹配")
+    return x, y
 
 
 def hide_window():
@@ -313,9 +339,7 @@ class LiveView:
         light, angle, zoom, x, y, head, left, right, pitch, heading, *aim, w, h = self.camera(True, True)
         if not w and not h:
             w, h = FORMATS[""]
-        if (w, h) not in FORMATS.values():
-            raise ValueError("未知画幅")
-        self.framing = w, h
+        self.framing = check_frame(w, h)
         angle -= heading
         lighting = light, heading
         aim = tuple(aim)
