@@ -52,6 +52,22 @@ class PluginPackages(unittest.TestCase):
             for name in ('Studio.cs', 'README.txt', 'package.py'):
                 self.assertEqual(archive.read(name), (folder / name).read_bytes(), name)
 
+    def test_plugin_build_comparison_only_ignores_compiler_ids(self):
+        from tools.build_plugins import build_identity, check_launcher, read_bundle
+        for name in ('bpface', 'l4d2'):
+            spec, files = read_bundle(ROOT / 'plugin-packages', name)
+            reference = files[spec['entry']]
+            timestamp, guid = build_identity(reference)
+            rebuilt = bytearray(reference)
+            rebuilt[timestamp] ^= 1
+            rebuilt[guid + 15] ^= 1
+            check_launcher(reference, rebuilt)
+            for offset in (timestamp - 1, timestamp + 4, guid - 1, guid + 16, -1):
+                changed = rebuilt.copy()
+                changed[offset] ^= 1
+                with self.subTest(name=name, offset=offset), self.assertRaises(ValueError):
+                    check_launcher(reference, changed)
+
     def test_l4d2_sources_match_every_distributed_file(self):
         folder = ROOT / 'plugin-packages/l4d2'
         spec = json.loads(folder.with_suffix('.json').read_bytes())
