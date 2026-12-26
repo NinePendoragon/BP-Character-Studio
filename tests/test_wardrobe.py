@@ -138,14 +138,16 @@ class WardrobeTest(unittest.TestCase):
             bpy.data.objects.remove(camera)
             bpy.data.cameras.remove(data)
 
-    def test_photo_walk_keeps_bob_and_does_not_modify_cached_source(self):
+    def test_photo_gait_keeps_bob_and_does_not_modify_cached_source(self):
         import numpy as np
         from wardrobe_pose import photo_tracks
         xyz = np.array([[.1, 0, 0], [.3, .05, .9], [.2, 0, 1.85]])
         tracks = {"Root_J": (xyz, object()), "Hip_J": (xyz.copy(), None)}
         for family in ("C", "F", "M"):
-            for suffix in ("", "R", "L"):
-                name = f"/Game/Animations/AS_{family}000_FFF_LOC_Walk{suffix}_N"
+            clips = [f"FFF_LOC_{gait}_N" for gait in ("Walk", "WalkR", "WalkL", "Run", "RunR", "RunL")]
+            clips += [f"BLS_LOC_{gait}_B" for gait in ("AimRunTL", "AimRunTR", "AimWalkBC", "AimRunBC")]
+            for clip in clips:
+                name = f"/Game/Animations/AS_{family}000_{clip}"
                 result = photo_tracks(name, tracks)
                 pos, rot = result["Root_J"]
                 self.assertIs(rot, tracks["Root_J"][1])
@@ -153,8 +155,62 @@ class WardrobeTest(unittest.TestCase):
                 np.testing.assert_array_equal(pos[:, 1], xyz[:, 1])
                 np.testing.assert_array_equal(pos[:, (0, 2)], [[.1, 0]]*3)
                 self.assertEqual(xyz[-1, 2], 1.85)
-        for name in ("AS_F000_FFF_EMO_Walk_N", "AS_F000_FFF_LOC_Run_N"):
+        for name in ("AS_F000_FFF_EMO_Walk_N", "AS_F000_FFF_EMO_Run_N",
+                     "AS_F000_BLS_LOC_AimRunStart_B", "AS_F000_FFF_LOC_RunStart_N"):
             self.assertIs(photo_tracks(name, tracks), tracks)
+
+    def test_gait_boundary_preserves_stride_and_quaternion_signs(self):
+        import numpy as np
+        from wardrobe_pose import gait_cycle
+        # The left and right neighbours of zero are -1 and +1. The two
+        # endpoint keys in the source take are deliberately out of step.
+        loc = np.array([[.3], [1.], [2.], [-2.], [-1.], [-.2]])
+        rot = np.array([[1., 0., 0., 0.]]*6)
+        rot[3:] *= -1
+        poses = gait_cycle([("leg", "location", loc), ("leg", "rotation_quaternion", rot)])
+        for (_, _, result), original in zip(poses, (loc, rot)):
+            np.testing.assert_array_equal(result[1:-1], original[1:-1])
+        np.testing.assert_allclose(poses[0][2][[0, -1]], 0)
+        np.testing.assert_allclose(poses[1][2], rot)
+        np.testing.assert_array_equal(loc[[0, -1], 0], [.3, -.2])
+        self.assertEqual(rot[3, 0], -1.)
+
+    def test_playback_preparation_is_hidden_bounded_and_interruptible(self):
+        import struct
+        from types import SimpleNamespace
+        from wardrobe_turn import LiveView, CAPACITY
+        view = LiveView.__new__(LiveView)
+        view.map = bytearray(CAPACITY)
+        view.pose = SimpleNamespace(index=0, count=60, rate=60)
+        view.keys = {"light": 1}
+        drawn = []
+
+        def draw(sample=None):
+            if sample is None:
+                self.assertFalse(view.preparing)
+                self.assertEqual(view.keys, {"light": 1})
+                return
+            view.keys[0] = sample
+            drawn.append(sample)
+            view.publish(0, cached=b"abcd", sample=sample)
+            if sample == 3 and stop:
+                stop()
+
+        view.draw = draw
+        for stop in (None, lambda: view.map.__setitem__(136, 0),
+                     lambda: struct.pack_into("<d", view.map, 8, 40.),
+                     lambda: struct.pack_into("<i", view.map, 96, 3)):
+            view.map[136] = 1
+            drawn.clear()
+            view.prepare_loop(True)
+            self.assertEqual(drawn, list(range(1, 4 if stop else 60)))
+            self.assertEqual(struct.unpack_from("<i", view.map, 64)[0], 0)
+            self.assertFalse(view.preparing)
+        struct.pack_into("<i", view.map, 96, 0)
+        view.pose.count = 257
+        drawn.clear()
+        view.prepare_loop(False)
+        self.assertEqual(drawn, [250, 252, 254, 256, 2, 4, 6])
 
     def test_orthographic_closeup_limits_outline_distance(self):
         from wardrobe_turn import camera_distance

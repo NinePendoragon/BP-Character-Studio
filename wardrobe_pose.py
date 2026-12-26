@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from vrc.emotes import gait_sources
+
 ROOT = Path(__file__).resolve().parent
 FACE_NAMES = {
     "Laugh": ("大笑", "笑い"),
@@ -83,7 +85,6 @@ def motion_names(lines, family):
 def motion_menu(names, gender, language):
     from bp_commands import select_commands
     from bp_stance import idle_sources
-    from vrc.emotes import gait_sources
     family = "F" if gender == 1 else "M"
     commands, _ = select_commands(command_table("commands"), names, gender,
                                   command_table("extra_commands"), allow_empty=True)
@@ -162,9 +163,19 @@ def load_take(package):
     raise ValueError(f"无法读取动作 {package}")
 
 
+# Match the same locomotion clips as the menu. Dedicated M000 clips in
+# older rigs use the names of their C000 counterparts.
+_PHOTO_GAITS = frozenset(name for family in ("F", "C") for name in gait_sources(family).values())
+
+
+def is_photo_gait(package):
+    name = Path(package).name.replace("AS_M000_", "AS_C000_", 1)
+    return name in _PHOTO_GAITS
+
+
 def photo_tracks(package, tracks):
-    """Lock travel in photo walks only. Source tracks are cached and Y-up."""
-    if not re.fullmatch(r"AS_[CFM]000_FFF_LOC_Walk[LR]?_N", Path(package).name):
+    """Lock travel in fitting-room walks and runs only. Source tracks are cached and Y-up."""
+    if not is_photo_gait(package):
         return tracks
     xyz, rotation = tracks.get("Root_J", (None, None))
     if xyz is None:
@@ -331,7 +342,11 @@ class PhotoPose:
             channels = [(b, k, v[::-1]) for b, k, v in channels]
         self.source_count = count
         self.events = face_events(Path(package).name, raw, weights, (count-1)/fps, speed)
-        channels, self.count = close_loop(channels, count, self.rate)
+        if is_photo_gait(package) and count >= 5:
+            channels = gait_cycle(channels)
+            self.count = self.source_count = count - 1
+        else:
+            channels, self.count = close_loop(channels, count, self.rate)
         times = np.arange(1, len(channels[0][2])+1)
         self.action = write_action(self.controls, "Room", package, channels, times, {"actions": []})
         scene = bpy.context.scene
@@ -467,6 +482,27 @@ def face_events(name, raw, weights, duration, speed):
         events = [(duration-end, duration-start, v) for start, end, v in events]
     return sorted(((start/abs(speed), end/abs(speed), v) for start, end, v in events),
                   key=lambda e: e[0])
+
+
+def gait_cycle(channels):
+    """Fit one periodic boundary pose without inserting a return step."""
+    result = []
+    for bone, prop, samples in channels:
+        # The first and last keys represent the same instant. Reconstruct
+        # that instant from the two neighbouring strides on either side.
+        around = samples[[-3, -2, 1, 2]]
+        rotation = prop == "rotation_quaternion"
+        if rotation:
+            around[around @ around[1] < 0] *= -1
+        mid = (9 * (around[1] + around[2]) - around[0] - around[3]) / 16
+        if rotation:
+            mid /= np.linalg.norm(mid)
+        values = samples.copy()
+        values[0] = -mid if rotation and mid @ samples[1] < 0 else mid
+        # Keep the duplicate endpoint for the secondary bone solver only.
+        values[-1] = mid
+        result.append((bone, prop, values))
+    return result
 
 
 def close_loop(channels, count, rate):

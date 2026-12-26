@@ -224,6 +224,7 @@ class LiveView:
     pose = None
     cache = None
     deformations = 0
+    preparing = False
     framing = FORMATS[""]
 
     def __init__(self, name):
@@ -316,6 +317,9 @@ class LiveView:
                 dest[:, :, dst] = rgba[:, :, src]
             if self.cache:
                 self.cache.remember(slot, self.pose.image_key(self.pose.index), dest)
+        if self.preparing:
+            # Use the inactive page as scratch. Never flip to a future pose.
+            return
         if slot == 0:
             struct.pack_into("<ii", self.map, 144+8*(count & 1), *self.framing)
             # Publish the displayed sample with its buffer, before the swap.
@@ -346,8 +350,43 @@ class LiveView:
         self.size = frame[3]
         self.targets = anchors(scene, self.size / 1.12)
         self.draw()
+        # Shared words 136 and 140 are the UI's preparation request and
+        # Blender's playback cadence hint. They do not touch the frame pages.
+        from wardrobe_pose import is_photo_gait
+        gait = bool(self.cache and self.pose.action and self.pose.count <= 64
+                    and is_photo_gait(self.pose.state[0]))
+        struct.pack_into("<i", self.map, 140, int(gait))
+        if self.cache and self.pose.action and self.map[136]:
+            self.prepare_loop(gait)
 
-    def draw(self):
+    def prepare_loop(self, gait):
+        """Prepare short gaits in full and only the loop boundary of long takes."""
+        from studio_progress import progress
+        count = self.pose.count
+        stride = max(1, round(self.pose.rate / 30))
+        sequence = range(0, count, stride)
+        frames = range(count) if gait else dict.fromkeys((*sequence[-4:], *sequence[:4]))
+        camera = self.camera(True, True)
+        index = self.pose.index
+        self.preparing = True
+        try:
+            for step, frame in enumerate(frames):
+                if (not self.map[136] or self.camera(True, True) != camera or
+                        struct.unpack_from("<i", self.map, 96)[0] != index):
+                    return
+                if step % 3 == 0:
+                    progress("RoomPrepareMotion", step, len(frames))
+                if frame != index:
+                    self.draw(frame)
+        finally:
+            self.preparing = False
+            # Scratch renders were never published. Even a seek to the last
+            # scratch pose must really swap the page when drawing resumes.
+            for slot in range(4):
+                self.keys.pop(slot, None)
+            self.draw()
+
+    def draw(self, sample=None):
         light, angle, zoom, x, y, head, left, right, pitch, heading, *aim, w, h = self.camera(True, True)
         if not w and not h:
             w, h = FORMATS[""]
@@ -355,9 +394,9 @@ class LiveView:
         angle, yaw = turn_angles(angle, heading)
         lighting = light, yaw
         aim = tuple(aim)
-        sample = 0
-        if self.pose:
-            sample = max(0, min(self.pose.count-1, struct.unpack_from("<i", self.map, 96)[0]))
+        if sample is None:
+            sample = struct.unpack_from("<i", self.map, 96)[0]
+            sample = max(0, min(self.pose.count-1, sample)) if self.pose else 0
         # The hand close-ups follow wrist joints independently of the face.
         views = {0: (lighting, angle, pitch, zoom, x, y, *aim, self.framing)}
         if head:

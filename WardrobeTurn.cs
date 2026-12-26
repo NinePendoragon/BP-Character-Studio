@@ -41,6 +41,9 @@ public sealed class WardrobeTurn : IDisposable {
     }
 
     public BitmapSource Image(int i) { return images[i]; }
+    // Stop also cancels pre-rendering while the previous preview is pending.
+    public void PreparePlayback() { map.Write(136, 1); }
+    public bool NativeRate { get { return map.ReadInt32(140) != 0; } }
     public int Displayed { get; private set; }
     public void Seek(int frame) {
         map.Write(96,frame);
@@ -53,7 +56,7 @@ public sealed class WardrobeTurn : IDisposable {
             first = last = start;
             count = samples;
             rate = fps;
-            stride = Math.Max(1, (int)Math.Round(rate / 30));
+            stride = NativeRate ? 1 : Math.Max(1, (int)Math.Round(rate / 30));
             clock.Restart();
             timer.Change(0, 8);
         }
@@ -62,6 +65,7 @@ public sealed class WardrobeTurn : IDisposable {
         lock (playback) {
             timer.Change(Timeout.Infinite, Timeout.Infinite);
             clock.Stop();
+            map.Write(136, 0);
         }
     }
     void Advance(object state) {
@@ -130,6 +134,7 @@ public sealed class WardrobeTurn : IDisposable {
     }
 
     public void Present(object sender, EventArgs args) {
+        if (clock.IsRunning) Advance(null);
         for (int i=0; i<4; ++i) {
             int version = map.ReadInt32(64+4*i);
             if (version == seen[i]) continue;

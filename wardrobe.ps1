@@ -786,6 +786,7 @@ $c.Pack.Add_Click({
 function Room-Send($action, $packPath='') {
     if ($s.busy -or ($action -in 'vrc','blend','photo' -and (!$s.valid -or $s.pending))) { return }
     if ($action -in 'photo','vrc','blend') { Room-Pause }
+    if ($action -eq 'preview' -and $s.live -and $s.playing) { $s.stream.PreparePlayback() }
     $s.busy = $action
     $s.pending = $false
     Room-Buttons
