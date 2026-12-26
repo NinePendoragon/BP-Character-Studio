@@ -1,4 +1,4 @@
-BPFaceStudio 0.2.2 · 衣橱适配工具
+BPFaceStudio 0.2.2 · 衣橱适配工具 0.2.3
 
 原作者 XIAOYAO7412
 https://github.com/XIAOYAO7412/BPFaceStudio
@@ -12,6 +12,8 @@ https://github.com/XIAOYAO7412/BPFaceStudio
 
 适配只对分析坐标做平移，保留原版形态键、网格分区和 SDK 校验。若检查失败，请保留普通角色，不要强行生成。
 卸载桌面插件不会删除保存的文件或改动已经导入的 Unity 工程。
+
+适配工具的版本独立于上游。原包、脚本修改位置和适配后的脚本都经过校验。若出现匹配数量或校验错误，请检查原包版本，保留原始文件。
 
 构建方式（在源码文件夹执行，输出目录自行指定）
 %SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /codepage:65001 /optimize /target:winexe /out:BP-Face-Studio.exe Studio.cs

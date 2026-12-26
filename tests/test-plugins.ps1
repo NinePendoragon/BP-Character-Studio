@@ -88,6 +88,7 @@ try {
     Assert ($LASTEXITCODE -eq 0) 'face adapter failed to compile'
     $fixture = @'
 BPExpressionStudio09
+BPExpressionStudio09
 static D Selected()
 using(new EditorGUI.DisabledScope(!mesh
 var regions=new Regions(m);
@@ -95,6 +96,9 @@ public Regions(Mesh m)
 v=m.vertices;count=v.Length;
 if(original.isLoaded)SceneManager.SetActiveScene(original);
 '@
+    # Keep this script ASCII for Windows PowerShell 5.1 without a BOM.
+    $menu = -join ([char[]](0x9762,0x6355,0x5de5,0x4f5c,0x53f0)) + ' v0.2.2'
+    $fixture = "$fixture`n$menu`n$menu`n$menu"
     $expected = $null
     foreach ($binary in $compiled, (Join-Path $adapter $face.entry)) {
         $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($binary))
@@ -107,6 +111,13 @@ if(original.isLoaded)SceneManager.SetActiveScene(original);
         }
         if ($expected) { Assert ($expected -ceq $result) 'packaged adapter differs from source' }
         $expected = $result
+        foreach ($anchor in 'static D Selected()', 'var regions=new Regions(m);', 'BPExpressionStudio09', $menu) {
+            $missing = $fixture.Replace($anchor, '')
+            $duplicate = "$fixture`n$anchor"
+            Must-Fail { $method.Invoke($null, @($missing)) }
+            Must-Fail { $method.Invoke($null, @($duplicate)) }
+        }
+        Must-Fail { $method.Invoke($null, @($result)) }
     }
     Set-PluginInstalled $face $false
     Write-Host 'PASS face adapter compilation and offline patch comparison'

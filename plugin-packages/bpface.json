@@ -1,14 +1,14 @@
 {
   "id": "bpface",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "PluginBPFace",
   "description": "PluginBPFaceHelp",
   "entry": "BP-Face-Studio.exe",
-  "sha256": "70156002c868e0bf0575e67396a5a8b9162107975c8f9a59310a0764ecc2e90d",
+  "sha256": "e33557b7f4336a8dc709959a175e52540b3d73fef827bccb271fd30b53a160f7",
   "files": {
-    "BP-Face-Studio.exe": "e38b3e6f02732fc672158975c3e405532eea7fd8b90ac48c8d4e6e131238abc8",
-    "Studio.cs": "e243166998365b7b959186b02833db3cc1df0b0858157d2aa9487f199d36caf4",
-    "README.txt": "c03e12e25197db740d978d2aebbbf73ef1458cedc48d8727d3148d40cab8a354",
-    "package.py": "c37e44ab5f7cb33a8565ffaffa1321453e7d6cb96429041b476377c3178286a7"
+    "BP-Face-Studio.exe": "3f454e5811ecdd8b97c15bbb4bd7545deb091f677fa8f4400f484cc53a03706c",
+    "Studio.cs": "d5b02612fbd3fbb945482cd5bf0d73305124a370c789480788921fb369afc20e",
+    "README.txt": "b6da76abd2abe056c2d7a556058d015b7211220f9fd2129e58ea14387a6e9227",
+    "package.py": "105869bed0c97bd4b22b864d961036ae73fda34bd8cf93947c3407099e2c7d73"
   }
 }

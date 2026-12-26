@@ -1,5 +1,6 @@
 // Local adapter for XIAOYAO7412/BPFaceStudio. No upstream asset is bundled.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -15,34 +16,83 @@ static class Studio
     const string Id = "6d738f22d10a43ecaaf84bdc604089e1";
     const string Title = "BPFaceStudio 0.2.2  ·  衣橱适配版";
 
+    // All locations refer to the verified original, never to generated text.
+    // If an upstream edit is missing, duplicated or overlaps another, fail before writing.
+    sealed class Edits
+    {
+        struct Edit { public int Length; public string Text; }
+        readonly string source;
+        readonly SortedDictionary<int, Edit> changes =
+            new SortedDictionary<int, Edit>();
+
+        public Edits(string original) { source = original; }
+
+        public void Add(string label, string anchor, string replacement, int expected = 1)
+        {
+            int count = 0;
+            int start = 0;
+            while ((start = source.IndexOf(anchor, start, StringComparison.Ordinal)) >= 0)
+            {
+                if (changes.ContainsKey(start))
+                    throw new InvalidDataException("面捕适配规则冲突：" + label);
+                changes.Add(start, new Edit { Length = anchor.Length, Text = replacement });
+                start += anchor.Length;
+                count++;
+            }
+            if (count != expected)
+                throw new InvalidDataException(String.Format("面捕适配失败：{0} 应匹配 {1} 处，实际 {2} 处。", label, expected, count));
+        }
+
+        public string Apply()
+        {
+            var output = new StringBuilder();
+            int offset = 0;
+            foreach (var change in changes)
+            {
+                if (change.Key < offset)
+                    throw new InvalidDataException("面捕适配规则重叠。");
+                output.Append(source, offset, change.Key - offset);
+                output.Append(change.Value.Text);
+                offset = change.Key + change.Value.Length;
+            }
+            return output.Append(source, offset, source.Length - offset).ToString();
+        }
+    }
+
     static string Adapt(string source)
     {
-        // Mesh.vertices returns a copy. Only the region classifier sees the
-        // translated coordinates. Make/Bake still writes original-space deltas.
-        return source.Replace("BPExpressionStudio09", "BPStudioFaceTracking")
-            .Replace("面捕工作台 v0.2.2", "面捕工作台（衣橱适配版）")
-            .Replace("static D Selected()", "bool optIn;\r\n    static D Selected()")
-            .Replace("using(new EditorGUI.DisabledScope(!mesh",
-                "optIn=EditorGUILayout.ToggleLeft(\"启用面捕（仅独立副本）\",optIn);\r\n        using(new EditorGUI.DisabledScope(!optIn || !mesh")
-            .Replace("var regions=new Regions(m);",
-                "Must(!write || optIn,\"请先勾选启用面捕。\");\r\n" +
-                "            int joint=Array.FindIndex(sk.bones,b=>b && b.name==\"mouth_root\");\r\n" +
-                "            float z=joint>=0 && joint<m.bindposes.Length ? m.bindposes[joint].inverse.MultiplyPoint3x4(Vector3.zero).z : 1.4355f;\r\n" +
-                "            var regions=new Regions(m,1.4355f-z);")
-            .Replace("public Regions(Mesh m)", "public Regions(Mesh m,float shiftZ)")
-            .Replace("v=m.vertices;count=v.Length;", "v=m.vertices;count=v.Length;\r\n            for(int i=0;i<count;i++)v[i].z+=shiftZ;")
-            .Replace("if(original.isLoaded)SceneManager.SetActiveScene(original);",
-                "if(!done && original.isLoaded)SceneManager.SetActiveScene(original);\r\n" +
-                "            if(done && original==source.gameObject.scene && !original.isDirty && original.path!=\"\" && original.GetRootGameObjects().SelectMany(o=>o.GetComponentsInChildren<D>(true)).Count()==1)EditorSceneManager.CloseScene(original,true);");
+        var edits = new Edits(source);
+        edits.Add("工作台类名", "BPExpressionStudio09", "BPStudioFaceTracking", 2);
+        edits.Add("菜单标题", "面捕工作台 v0.2.2", "面捕工作台（衣橱适配版）", 3);
+        edits.Add("启用状态", "static D Selected()", "bool optIn;\r\n    static D Selected()");
+        edits.Add("启用选项", "using(new EditorGUI.DisabledScope(!mesh",
+            "optIn=EditorGUILayout.ToggleLeft(\"启用面捕（仅独立副本）\",optIn);\r\n        using(new EditorGUI.DisabledScope(!optIn || !mesh");
+        // Only the region classifier sees translated coordinates.
+        edits.Add("口部参考点", "var regions=new Regions(m);",
+            "Must(!write || optIn,\"请先勾选启用面捕。\");\r\n" +
+            "            int joint=Array.FindIndex(sk.bones,b=>b && b.name==\"mouth_root\");\r\n" +
+            "            float z=joint>=0 && joint<m.bindposes.Length ? m.bindposes[joint].inverse.MultiplyPoint3x4(Vector3.zero).z : 1.4355f;\r\n" +
+            "            var regions=new Regions(m,1.4355f-z);");
+        edits.Add("分区参数", "public Regions(Mesh m)", "public Regions(Mesh m,float shiftZ)");
+        edits.Add("分区坐标", "v=m.vertices;count=v.Length;", "v=m.vertices;count=v.Length;\r\n            for(int i=0;i<count;i++)v[i].z+=shiftZ;");
+        edits.Add("场景切换", "if(original.isLoaded)SceneManager.SetActiveScene(original);",
+            "if(!done && original.isLoaded)SceneManager.SetActiveScene(original);\r\n" +
+            "            if(done && original==source.gameObject.scene && !original.isDirty && original.path!=\"\" && original.GetRootGameObjects().SelectMany(o=>o.GetComponentsInChildren<D>(true)).Count()==1)EditorSceneManager.CloseScene(original,true);");
+        return edits.Apply();
+    }
+
+    static string Digest(byte[] input)
+    {
+        using (var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
     }
 
     // Repack the four entries of this exact, verified tar. A separate GUID,
     // filename and menu let the unmodified upstream workbench coexist.
     static byte[] Package(byte[] data)
     {
-        using (var sha = SHA256.Create())
-            if (BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=Hash)
-                throw new InvalidDataException("请使用作者原始 BPFaceStudio-v0.2.2.unitypackage，校验未通过。");
+        if (Digest(data) != Hash)
+            throw new InvalidDataException("请使用作者原始 BPFaceStudio-v0.2.2.unitypackage，校验未通过。");
         var raw = new MemoryStream();
         using (var input = new GZipStream(new MemoryStream(data), CompressionMode.Decompress))
             input.CopyTo(raw);
@@ -60,9 +110,17 @@ static class Studio
                 raw.Position += (512-size%512)%512;
                 Encoding.ASCII.GetBytes(Id).CopyTo(header,0);
                 if (name == OldId+"/asset")
+                {
                     body = Encoding.UTF8.GetBytes(Adapt(Encoding.UTF8.GetString(body)));
+                    if (Digest(body) != "02d484ae7c5df7cf0a639589b61bb52ca7012e0974275dfe48610620ab2cbe79")
+                        throw new InvalidDataException("面捕适配脚本与已验证版本不一致。");
+                }
                 if (name == OldId+"/asset.meta")
-                    body = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(body).Replace(OldId,Id));
+                {
+                    var meta = new Edits(Encoding.UTF8.GetString(body));
+                    meta.Add("脚本 GUID", OldId, Id);
+                    body = Encoding.UTF8.GetBytes(meta.Apply());
+                }
                 if (name == OldId+"/pathname")
                     body = Encoding.UTF8.GetBytes("Assets/Editor/BPStudioFaceTracking.cs");
                 Encoding.ASCII.GetBytes(Convert.ToString(body.Length,8).PadLeft(11,'0')+"\0").CopyTo(header,124);
