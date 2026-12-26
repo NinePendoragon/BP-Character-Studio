@@ -114,27 +114,37 @@ def limit_axis(rotation):
     return np.array([-cr*sp*cy-sr*sy, -cr*sp*sy+sr*cy, cr*cp])
 
 
-def plane_limits(names, data, bind, root):
+def _bound_plane(driver, frame, root_position, offset, normal):
     """Keep the rest chain on its native side of the moving limit plane."""
+    center = frame[:3, :3] @ offset
+    axis = frame[:3, :3] @ normal
+    axis /= np.linalg.norm(axis)
+    if np.dot(root_position - frame[:3, 3] - center, axis) < 0:
+        axis = -axis
+    return driver, center.tolist(), axis.tolist()
+
+
+def plane_limits(names, data, bind, root, *, pending=None):
     planes = []
     pos = 53
     for _ in range(struct.unpack_from("<i",data)[0]):
         shape,pos = properties(names,data,pos)
         driver = bone_name(names,shape["DrivingBone"][1])
-        if driver not in bind:
+        if driver not in bind and (pending is None or not (driver or "").startswith("Spine")):
             warn(f"{root} 物理平面没有匹配的驱动骨 {driver}")
             continue
-        matrix = bind[driver]
-        center = matrix[:3,:3] @ (np.frombuffer(shape["OffsetLocation"][1],"<f4")*.01)
-        axis = matrix[:3,:3] @ limit_axis(shape["OffsetRotation"][1])
-        axis /= np.linalg.norm(axis)
-        if np.dot(bind[root][:3,3]-matrix[:3,3]-center,axis) < 0:
-            axis = -axis
-        planes.append((driver,center.tolist(),axis.tolist()))
+        offset = np.frombuffer(shape["OffsetLocation"][1], "<f4") * .01
+        normal = limit_axis(shape["OffsetRotation"][1])
+        if driver not in bind:
+            # A wig may only have the spine joint, while its limit follows
+            # the torso's distinct offset joint. Keep the local coordinates.
+            pending.append((driver, offset.tolist(), normal.tolist()))
+        else:
+            planes.append(_bound_plane(driver, bind[driver], bind[root][:3, 3], offset, normal))
     return planes
 
 
-def node_profiles(asset, doc, binary, *, hair=False, accessory=False):
+def node_profiles(asset, doc, binary, *, hair=False, accessory=False, hat=False):
     header = asset.read_bytes()
     names = names_from_header(header)
     exports = package_exports(header,names,asset.with_suffix(".uexp").read_bytes())
@@ -159,7 +169,10 @@ def node_profiles(asset, doc, binary, *, hair=False, accessory=False):
             # Clothing uses the same KawaiiPhysics node as mounted hair. Some
             # garment nodes have non-constant limits and external curve assets.
             if "PlanarLimits" in row and (accessory or not hair):
-                config["planes"] = plane_limits(names,row["PlanarLimits"][1],bind,root)
+                pending = [] if hat else None
+                config["planes"] = plane_limits(names, row["PlanarLimits"][1], bind, root, pending=pending)
+                if pending:
+                    config["pending_planes"] = pending
             config["curves"] = {}
             for field in ("Damping","WorldDampingLocation","WorldDampingRotation","Stiffness","Radius","LimitAngle"):
                 entry = row.get(field+"CurveData")
@@ -227,7 +240,7 @@ def linked_profile(part_name,mesh_name):
             asset = extract([blueprint],folder,umodel(),PAK_DIR).get(blueprint)
             if asset:
                 profiles, positions = node_profiles(asset,*load(mesh_name), hair="_har_" in mesh_name,
-                                                    accessory=accessory)
+                                                    accessory=accessory, hat="_hat_" in mesh_name)
                 if accessory:
                     fields = properties(names_from_header(part.read_bytes()), part.with_suffix(".uexp").read_bytes())[0]
                     for cfg in profiles.values():
@@ -242,11 +255,16 @@ def linked_profile(part_name,mesh_name):
 
 
 def equipped_profile(part, mesh, meshes):
-    """Resolve leg capsules on a sibling skin without changing the cached blueprint."""
+    """Resolve leg capsules and hat collision planes on sibling skins without changing the cached blueprint."""
     blueprint, profiles, positions = linked_profile(part, mesh)
-    if not any(row.get("unresolved") for row in profiles.values()):
+    slots = []
+    if any(row.get("unresolved") for row in profiles.values()):
+        slots.extend(("lower", "shoes", "underwear"))
+    if any(row.get("pending_planes") for row in profiles.values()):
+        slots.extend(("upper", "underwear_upper"))
+    if not slots:
         return blueprint, profiles, positions
-    extra = tuple((slot, meshes[slot]) for slot in ("lower","shoes","underwear")
+    extra = tuple((slot, meshes[slot]) for slot in slots
                   if meshes.get(slot) and meshes[slot] != mesh)
     return _shared_profile(part, mesh, extra)
 
@@ -255,7 +273,8 @@ def equipped_profile(part, mesh, meshes):
 def _shared_profile(part, mesh, extra):
     blueprint, profiles, positions = linked_profile(part, mesh)
     drivers = {}
-    needed = {h[0] for row in profiles.values() for h in row.get("unresolved", [])}
+    needed = {h[0] for row in profiles.values() for field in ("unresolved", "pending_planes")
+              for h in row.get(field, [])}
     for slot, other in extra:
         if not needed:
             break
@@ -266,16 +285,22 @@ def _shared_profile(part, mesh, extra):
             continue
         for name, frame in zip(names, matrices):
             if name in needed:
-                drivers[name] = slot, (B @ frame @ U)[:3,:3]
+                drivers[name] = slot, B @ frame @ U
                 needed.remove(name)
     resolved = {}
     for root, cfg in profiles.items():
         hulls, slots = list(cfg["colliders"]), {}
         for name, a, b, radius in cfg.get("unresolved", []):
             if name in drivers:
-                slots[name], rotation = drivers[name]
+                slots[name], frame = drivers[name]
+                rotation = frame[:3, :3]
                 hulls.append((name, (rotation @ a).tolist(), (rotation @ b).tolist(), radius))
-        resolved[root] = dict(cfg, colliders=hulls, collider_slots=slots)
+        planes = list(cfg.get("planes", []))
+        for name, offset, normal in cfg.get("pending_planes", []):
+            if name in drivers:
+                slots[name], frame = drivers[name]
+                planes.append(_bound_plane(name, frame, positions[root], offset, normal))
+        resolved[root] = dict(cfg, colliders=hulls, planes=planes, collider_slots=slots)
     if needed:
         warn(f"{mesh}：缺少骨链碰撞驱动 {', '.join(sorted(needed))}")
     return blueprint, resolved, positions

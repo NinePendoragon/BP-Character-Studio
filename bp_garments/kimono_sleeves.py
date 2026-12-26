@@ -207,13 +207,17 @@ def bake(action, rig, source, fps, *, cyclic=False):
             length = np.linalg.norm(points[chain[1].name]-points[root])
             if length>1e-6:
                 scale = (bones[1].bone.head_local-bones[0].bone.head_local).length/length
-        for name, start, end, radius in settings["colliders"]:
-            owner = source
+
+        def collider_owner(name):
             other = settings.get("collider_slots", {}).get(name)
-            if other:
-                owner = next((o for o in scene.objects if o.type=="ARMATURE" and o.get("bp_slot")==other
-                              and name in o.data.bones), None)
-            driver = control(name,owner) if owner else None
+            if not other:
+                return source
+            return next((o for o in scene.objects if o.type=="ARMATURE" and o.get("bp_slot")==other
+                         and name in o.data.bones), None)
+
+        for name, start, end, radius in settings["colliders"]:
+            owner = collider_owner(name)
+            driver = control(name, owner) if owner else None
             if driver is None:
                 continue
             bind = (owner.matrix_world @ owner.data.bones[name].matrix_local).to_quaternion().inverted()
@@ -222,11 +226,12 @@ def bake(action, rig, source, fps, *, cyclic=False):
             needed.add(driver.name)
         planes = []
         for name, center, normal in settings.get("planes", ()):
-            driver = control(name)
+            owner = collider_owner(name)
+            driver = control(name, owner) if owner else None
             if driver is None:
                 warn(f"{blueprint}/{root} 缺少碰撞平面的驱动骨 {name}")
                 continue
-            local = (source.matrix_world @ source.data.bones[name].matrix_local).to_quaternion().inverted() @ mount
+            local = (owner.matrix_world @ owner.data.bones[name].matrix_local).to_quaternion().inverted() @ mount
             planes.append((driver.name, local @ Vector(center)*scale, local @ Vector(normal)))
             needed.add(driver.name)
         needed.add(bones[0].name)

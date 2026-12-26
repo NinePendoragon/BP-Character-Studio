@@ -392,6 +392,33 @@ class AccessoryTests(unittest.TestCase):
         np.testing.assert_allclose(planes[0][1],[0,0,.05])
         np.testing.assert_allclose(planes[0][2],[0,0,-1])
 
+    def test_wig_planes_follow_torso_offset_without_polluting_saved_profile(self):
+        from bp_garments import garment_bones as bones
+        driver = "Spine2_J__offset"
+        shape = {"DrivingBone": ("", b""), "OffsetLocation": ("", struct.pack("<3f", 0, 0, 5)),
+                 "OffsetRotation": ("", bytes(12))}
+        pending = []
+        with patch.object(bones, "properties", return_value=(shape, 0)), \
+                patch.object(bones, "bone_name", return_value=driver):
+            self.assertFalse(plane_limits([], struct.pack("<i", 1), {}, "lock", pending=pending))
+        cfg = dict(planes=[], pending_planes=pending, colliders=[])
+        raw = ("AB", {"lock": cfg}, {"lock": np.array([0., 0., .2])})
+        frame = np.eye(4)
+        frame[2, 3] = .3
+        self.addCleanup(bones._shared_profile.cache_clear)
+        with patch.object(bones, "linked_profile", return_value=raw), \
+                patch.object(bones, "load", return_value=({}, None)), \
+                patch.object(bones, "frames", return_value=([driver], [bones.B.T @ frame @ bones.U.T])):
+            result = bones.equipped_profile("wig", "head", {"upper": "coat"})[1]["lock"]
+            self.assertEqual(result["collider_slots"], {driver: "upper"})
+            self.assertEqual(result["planes"][0][0], driver)
+            np.testing.assert_allclose(result["planes"][0][1], [0, 0, .05])
+            np.testing.assert_allclose(result["planes"][0][2], [0, 0, -1])
+            with patch.object(bones, "warn") as warn:
+                self.assertFalse(bones.equipped_profile("wig", "head", {})[1]["lock"]["planes"])
+                warn.assert_called_once()
+            self.assertEqual(cfg["planes"], [])
+
     def test_dynamic_branch_uses_length_curves_and_plane_without_action_pack(self):
         scene = {"bp_part_meshes":json.dumps({"accessory1":"ears", "accessory8":"tail"}),
                  "bp_part_packages":json.dumps({"accessory1":"CP_ears", "accessory8":"CP_tail"}),
