@@ -1,3 +1,4 @@
+import importlib.util
 import struct
 import tempfile
 import unittest
@@ -117,3 +118,59 @@ class GameMotionTests(unittest.TestCase):
         times = np.array([1., 1.25, 2.])
         np.testing.assert_equal(curve_samples(np.array([[0.], [.5], [1.]]), times, 1e-6), [0, 1, 2])
         np.testing.assert_equal(curve_samples(np.array([[0.], [.25], [1.]]), times, 1e-6), [0, 2])
+
+
+@unittest.skipUnless(importlib.util.find_spec("bpy"), "Blender action slots required")
+class BlenderActionTests(unittest.TestCase):
+    def test_retarget_respects_scaled_and_locked_translation(self):
+        from character_actions import skeletal_channels
+
+        rest = np.eye(4)
+        rest[0, 3] = 2.
+        basis = np.array([0., 0., 0., 1.])
+        track = (np.array([[1., 0., 0.], [1.5, 0., 0.]]), None)
+        report = {"unmapped_tracks": {}}
+        samples = skeletal_channels("walk", dict(arm=track, leg=track, absent=track),
+                                    {"arm": ("A", rest, basis), "leg": ("L", rest, basis)},
+                                    {"arm": ("Skeleton", 0.), "leg": ("AnimationScaled", 1.)}, report)
+        self.assertEqual(report["unmapped_tracks"], {"walk": ["absent"]})
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0][:2], ("L", "location"))
+        np.testing.assert_allclose(samples[0][2], [[0., 0., 0.], [1., 0., 0.]])
+
+    def test_facial_channels_override_only_matching_tracks_at_their_own_times(self):
+        import bpy
+        from character_actions import write_action
+
+        obj = bpy.data.objects.new("Action test", None)
+        self.addCleanup(bpy.data.objects.remove, obj)
+        times = np.array([1., 5.])
+        samples = [(obj, "location", np.zeros((2, 3))), (obj, "scale", np.ones((2, 3)))]
+        face = ([(obj, "location", np.eye(3))], np.array([1., 1.5, 3.]))
+        report = {"actions": []}
+        action = write_action(obj, "Combined", "source", samples, times, report, facial=face)
+        self.addCleanup(bpy.data.actions.remove, action)
+        curves = action.layers[0].strips[0].channelbags[0].fcurves
+        self.assertEqual(len(curves), 6)
+        self.assertEqual(action.frame_end, 5.)
+        self.assertEqual(report["actions"], [{"action": action.name, "source": "source", "frames": 3}])
+        for curve in curves:
+            if curve.data_path == "location":
+                self.assertEqual(curve.evaluate(1.5), float(curve.array_index == 1))
+            else:
+                self.assertEqual(curve.data_path, "scale")
+                self.assertEqual(curve.evaluate(5.), 1.)
+
+    def test_bad_channel_leaves_no_partial_action_or_report_entry(self):
+        import bpy
+        from character_actions import write_action
+
+        obj = bpy.data.objects.new("Invalid action test", None)
+        self.addCleanup(bpy.data.objects.remove, obj)
+        previous = set(bpy.data.actions.keys())
+        report = {"actions": []}
+        channels = [(obj, "location", np.ones((2, 3))), (obj, "unknown_channel", np.ones((2, 3)))]
+        with self.assertRaisesRegex(AttributeError, "unknown_channel"):
+            write_action(obj, "Failed", "source", channels, np.array([1., 2.]), report)
+        self.assertEqual(set(bpy.data.actions.keys()), previous)
+        self.assertFalse(report["actions"])
