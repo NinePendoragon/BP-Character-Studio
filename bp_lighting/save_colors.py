@@ -51,7 +51,7 @@ def tint(part, group, field="parts_color"):
 
 
 CHANNELS = ("Black","Red","Green","Blue")
-VECTOR = re.compile(r"Name=BaseColor_(Black|Red|Green|Blue)\s*\}\s*ParameterValue\s*=\s*"
+VECTOR = re.compile(r"Name=(BaseColor|ShadowColor)_(Black|Red|Green|Blue)\s*\}\s*ParameterValue\s*=\s*"
                     r"\{\s*R=([\d.eE+-]+),\s*G=([\d.eE+-]+),\s*B=([\d.eE+-]+)")
 
 
@@ -64,9 +64,28 @@ def skin_rgb(part):
 def authored_colors(name):
     colors = {}
     for props in clothing_layers(name):
-        for key, *rgb in VECTOR.findall(props):
-            colors.setdefault(key, tuple(map(float, rgb)))
+        for kind, key, *rgb in VECTOR.findall(props):
+            if kind == "BaseColor":
+                colors.setdefault(key, tuple(map(float, rgb)))
     return colors
+
+
+def fixed_hat_hair(name, maps):
+    """A wig can bring its own hair colors and a separate cloth headband."""
+    if not ({"Base Color", "Dye mask"} <= maps.keys()
+            and maps["Base Color"].stem.lower().endswith("_di")
+            and maps["Dye mask"].stem.lower() == "default_id"):
+        return None
+    colors = {}
+    for props in clothing_layers(name):
+        for kind, key, *rgb in VECTOR.findall(props):
+            if key == "Black":
+                colors.setdefault(kind, tuple(map(float, rgb)))
+        if re.search(r"^Parent = [^']+'/Game/Character/Material/MI_CH_AvatarHair\.", props, re.M):
+            if "BaseColor" in colors and "ShadowColor" in colors:
+                return colors["BaseColor"], colors["ShadowColor"]
+            break
+    return None
 
 
 def garment_region(slot, material, part_name, mesh="", occupied=()):
@@ -269,7 +288,8 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             embedded = bool(mat.get("bp_embedded_accessory"))
             accessory = embedded or slot.startswith("accessory")
             extension = accessory and hair_extension(name)
-            hair = (slot == "hair" and not embedded) or extension
+            wig = fixed_hat_hair(name, maps) if slot == "hat" else None
+            hair = (slot == "hair" and not embedded) or extension or wig is not None
             part = a.get(slot, {})
             eye = re.search(r"_eye_([lr])_", lower)
             shadow = None
@@ -299,6 +319,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                 source = "skin hue/brightness table"
                 authored = authored_colors(name)
                 inks = [base] + [authored.get(k,base) for k in CHANNELS[1:]]
+            elif wig:
+                # AvatarHair DI channels encode lighting, not fabric RGB.
+                # A black default ID has no player streak or gradient regions.
+                inks, shadow = [wig[0]] * 4, [wig[1]] * 4
+                source = "authored wig base and shadow"
+                details["region"] = "fixed"
             elif hair:
                 from bp_lighting.hair_palette import hair_channels
                 if extension:
@@ -316,8 +342,6 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                     shadow = hair_channels(hair_tables,part,"HairShadowColorLUT")
                     if base and shadow:
                         inks = base
-                        for channel, color in zip(CHANNELS,shadow):
-                            mat[f"bp_hair_shadow_{channel}"] = list(color)
                         source = "game hair LUT and channel adjustments"
             elif embedded:
                 authored = authored_colors(name)
@@ -387,6 +411,9 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                         details["region"] = "cloak"
             else:
                 continue
+            if shadow:
+                for channel, color in zip(CHANNELS, shadow):
+                    mat[f"bp_hair_shadow_{channel}"] = list(color)
             if inks[0] is None:
                 warn(f"{name}：无法解析存档选定的配色")
                 continue
@@ -400,10 +427,12 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
             if "Base Color" in maps:
                 strands = maps["Base Color"].stem.upper().endswith("_DI")
                 hair_mask = hair and "Dye mask" in maps and (strands or extension)
-                grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)",a.get("hair_gradation_parts_name",""),re.I) if hair_mask and strands else None
+                grad_name = None
+                if hair_mask and strands and not wig:
+                    grad_name = re.fullmatch(r"[fm]_hairgradation_(\d+)", a.get("hair_gradation_parts_name", ""), re.I)
                 gradient = selected_texture(CACHE, f"C000_gra_{grad_name[1]}_MASK", "Hair") if grad_name else None
                 from bp_lighting.materials import has_upper_shader, wedding_skirt
-                outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not extension
+                outfit = (slot in {"upper", "lower", "gloves", "shoes", "hat", "underwear", "underwear_upper"} or accessory) and "skin" not in lower and not hair
                 game_upper = outfit and (fixed_base
                                          or (recipe is not None and recipe["npc_channel"] is not None)
                                          or ({"Dye mask", "Packed detail"} <= maps.keys() and has_upper_shader(name))
@@ -418,7 +447,7 @@ def apply_colors(a, presets, hair_tables, eye_rows, hair_mesh=None, *, meshes=No
                      height_setting=a.get("hair_gradation_height", 170.0),
                      range_setting=a.get("hair_gradation_range", 15.0),
                      shadows=shadow if hair_mask else None,
-                     switches=a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
+                     switches=(0,0,0,0) if wig else a.get("hair_mesh_switch", (0,0,0,0)), iris=bool(eye),
                      game_upper=game_upper, fabric_tint=bool(recipe and override),
                      skirt=slot == "upper" and game_upper and wedding_skirt(obj.data, mat, maps),
                      vertex_color=(obj.data.color_attributes[0].name if game_upper and obj.data.color_attributes else ""),
