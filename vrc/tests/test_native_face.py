@@ -126,7 +126,7 @@ class SkinSpecularTest(unittest.TestCase):
         from unittest.mock import patch
         import sys
         with patch.dict(sys.modules, {"bpy": SimpleNamespace()}):
-            from vrc import export
+            from vrc import atlas_mesh, export
 
         class Atlas(dict):
             label = "BP VRChat hair highlight"
@@ -134,7 +134,8 @@ class SkinSpecularTest(unittest.TestCase):
 
         params = dict(exponent=3., fraction=.01, power=15., scale=1.5, intensity=.5)
         tree = SimpleNamespace(nodes=[Atlas(uv="UV1", **params)])
-        with patch.object(export, "write_native_map", return_value="highlight.tga") as write:
+        self.assertIs(export.native_hair, atlas_mesh.native_hair)
+        with patch.object(atlas_mesh, "write_native_map", return_value="highlight.tga") as write:
             lit, (info, uv) = export.native_hair(tree, "base", None, 0, "UV0")
         self.assertEqual((lit, uv), ("base", "UV1"))
         write.assert_called_once_with(Atlas.image, None, "BP_Hair_0_HI2")

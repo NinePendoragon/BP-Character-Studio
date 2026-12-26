@@ -128,6 +128,9 @@
 !/vrc/legacy_role1/
 !/vrc/tests/
 !/vrc/export.py
+!/vrc/rig_export.py
+!/vrc/atlas_mesh.py
+!/vrc/atlas_bake.py
 !/vrc/studio_export.py
 !/vrc/emotes.py
 !/vrc/garment_chains.py

@@ -358,6 +358,12 @@ class StudioExportTests(unittest.TestCase):
                     key = paths[ROOT + "/Editor/" + name]
                     self.assertEqual(archive.extractfile(key + "/asset").read(), source.read_bytes())
 
+    def test_blender_converter_modules_ship_together(self):
+        release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()
+        for name in ("export", "rig_export", "atlas_mesh", "atlas_bake"):
+            self.assertIn(f"vrc/{name}.py", release)
+            self.assertTrue((studio.HERE / f"{name}.py").is_file())
+
     def test_daylight_extension_is_complete_in_both_package_modes(self):
         from vrc.package_tryon import ROOT
         release = (studio.HERE.parent / "release-files.txt").read_text().splitlines()

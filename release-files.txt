@@ -95,6 +95,9 @@ toon_lighting.py
 角色导出工具.cmd
 feedback-config.json
 vrc/export.py
+vrc/rig_export.py
+vrc/atlas_mesh.py
+vrc/atlas_bake.py
 vrc/studio_export.py
 vrc/emotes.py
 vrc/motion_cache.py

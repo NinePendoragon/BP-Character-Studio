@@ -42,6 +42,8 @@ def package(model, target, face_poses=None, garment_chains=None, emotes=None, co
         "Editor/BPGarmentPhysics.cs": HERE / "Editor/BPGarmentPhysics.cs",
         "Editor/BPWinterHem.cs": HERE / "Editor/BPWinterHem.cs",
         "Editor/Converter.txt": HERE / "export.py",
+        **{f"Editor/{name}.txt": HERE / f"{name}.py"
+           for name in ("rig_export", "atlas_mesh", "atlas_bake")},
         "Editor/BPCharacterOneTryOn.cs": HERE / "Editor/BPCharacterOneTryOn.cs",
         "Editor/BPHandPoseCheck.cs": HERE / "Editor/BPHandPoseCheck.cs",
         "Editor/BPAvatarBuilder.cs": HERE / "Editor/BPAvatarBuilder.cs",
